@@ -1,0 +1,287 @@
+import type { ComponentType } from 'react';
+
+export type LocaleCode = 'zh-CN' | 'en-US' | 'ja-JP';
+
+export type LocalizedText = string | Partial<Record<LocaleCode, string>>;
+
+export type AppLaunchMode = 'window' | 'modal' | 'embedded';
+
+export type ExtensionSource = 'system' | 'user' | 'dynamic';
+
+export type ExtensionCategory =
+  | 'system'
+  | 'developer'
+  | 'utilities'
+  | 'productivity'
+  | 'themes'
+  | 'custom';
+
+export interface ActivityBarContribution {
+  id: string;
+  title: LocalizedText;
+  icon: string;
+  order?: number;
+  position?: 'top' | 'bottom';
+  actionType: 'view' | 'app';
+  targetId: string;
+}
+
+export interface ViewContribution {
+  id: string;
+  title: LocalizedText;
+  entry?: string;
+  component?: ComponentType;
+}
+
+export interface CommandContribution {
+  command: string;
+  title: LocalizedText;
+  category?: LocalizedText;
+  icon?: string;
+}
+
+export interface StatusBarContribution {
+  id: string;
+  alignment: 'left' | 'right';
+  priority?: number;
+  icon?: string;
+  text: LocalizedText;
+  tooltip?: LocalizedText;
+  widgetEntry?: string;
+  render?: ComponentType<{ onAction?: () => void }>;
+  onClick?: (api: WorkbenchRuntimeActions) => void;
+  /** Any built-in or extension-registered command ID (e.g. `obox.openApp`, `myExt.run`) */
+  command?: string;
+  commandArg?: string;
+  commandArgs?: unknown[];
+}
+
+export interface AppContribution {
+  id: string;
+  name: LocalizedText;
+  shortDescription: LocalizedText;
+  icon: string;
+  category: ExtensionCategory;
+  defaultLaunchMode?: AppLaunchMode;
+  defaultSize?: { width: number; height: number };
+  entry?: string;
+  component?: ComponentType<MicroAppProps>;
+  remoteUrl?: string;
+  inlineHtml?: string;
+  i18nBundles?: Partial<Record<LocaleCode, Record<string, string>>>;
+  /** Automatically attached by the host from the owning extension */
+  extensionId?: string;
+}
+
+export interface ThemeTokens {
+  bg: string;
+  surface: string;
+  surfaceElevated: string;
+  surfaceHover: string;
+  titlebar: string;
+  activitybar: string;
+  sidebar: string;
+  statusbar: string;
+  statusbarText: string;
+  border: string;
+  borderStrong: string;
+  text: string;
+  textSecondary: string;
+  textMuted: string;
+  accent: string;
+  accentHover: string;
+  accentFg: string;
+  accentSoft: string;
+  inputBg: string;
+}
+
+export interface ThemeContribution {
+  id: string;
+  label: LocalizedText;
+  description?: LocalizedText;
+  type: 'dark' | 'light';
+  tokens: ThemeTokens;
+}
+
+export interface SettingSchemaContribution {
+  key: string;
+  section: 'appearance' | 'localization' | 'windows' | 'extensions';
+  title: LocalizedText;
+  description: LocalizedText;
+  type: 'boolean' | 'string' | 'number' | 'select';
+  defaultValue: boolean | string | number;
+  options?: { value: string; label: LocalizedText }[];
+  /** Automatically attached by the host from the owning extension */
+  extensionId?: string;
+  /** Automatically attached by the host from the owning extension */
+  extensionName?: LocalizedText;
+}
+
+export type ExtensionRuntime = 'js' | 'ts' | 'python' | 'rust';
+
+export interface SearchProviderContribution {
+  id: string;
+  title: LocalizedText;
+  placeholder?: LocalizedText;
+  searchCommand: string;
+  openCommand?: string;
+  revealCommand?: string;
+  statusCommand?: string;
+  rebuildCommand?: string;
+  priority?: number;
+  /** Automatically attached by the host from the owning extension */
+  extensionId?: string;
+}
+
+export interface SearchProviderEntry {
+  id?: string;
+  name: string;
+  path: string;
+  parentDir: string;
+  isDir: boolean;
+  ext: string;
+  size: number;
+  modifiedMs: number;
+  score: number;
+  detail?: string;
+  providerId?: string;
+}
+
+export interface SearchProviderResponse {
+  query: string;
+  entries: SearchProviderEntry[];
+  totalMatches: number;
+  indexedCount: number;
+  indexing: boolean;
+  durationMs: number;
+}
+
+export interface SearchIndexStatus {
+  ready: boolean;
+  indexing: boolean;
+  indexedCount: number;
+  roots: string[];
+  lastDurationMs: number;
+  error?: string;
+}
+
+export interface ExtensionContributes {
+  activityBar?: ActivityBarContribution[];
+  views?: ViewContribution[];
+  commands?: CommandContribution[];
+  statusBar?: StatusBarContribution[];
+  apps?: AppContribution[];
+  themes?: ThemeContribution[];
+  settings?: SettingSchemaContribution[];
+  searchProviders?: SearchProviderContribution[];
+}
+
+export interface ExtensionManifest {
+  /** Canonical extension identifier (`{name}.{author}`, e.g. `apps.obox`) */
+  id: string;
+  /** Base extension name used as dev directory name under `./extensions/{name}` (without author) */
+  extensionName?: string;
+  name: LocalizedText;
+  /** Author identifier: `obox` = System Extension, all others = User Extension */
+  author: string;
+  publisher: string;
+  version: string;
+  description: LocalizedText;
+  icon: string;
+  category: ExtensionCategory;
+  source: ExtensionSource;
+  /** Extension implementation runtime (`js`/`ts` default, `python` Nuitka `.pyd`/`.so`, or `rust` `.dll`/`.so`/`.dylib`/`.rlib`) */
+  runtime?: ExtensionRuntime;
+  /** Declared target platform/arch (required for `rust` and `python`, omitted for `ts`/`js`) */
+  target?: string;
+  /** Optional list of supported target platforms/arches for native extensions */
+  targets?: string[];
+  /** Optional list of supported operating systems (e.g. `["win32"]` for Windows-only extensions) */
+  platforms?: string[];
+  /** Optional lifecycle entrypoint (`extensions.js` for JS/TS; `index.dll`/`.so`/`.dylib`/`.rlib` or `index.pyd`/`.so` for Rust/Python) */
+  main?: string;
+  /** Resolved JS/TS `extensions.js` lifecycle source code (unused for Rust/Python native extensions) */
+  lifecycleScript?: string;
+  /** Relative path of the resolved JS/TS lifecycle script (e.g. `extensions.js`) */
+  lifecycleScriptPath?: string;
+  /** Whether this extension starts installed by default (marketplace templates set `false`) */
+  defaultInstalled?: boolean;
+  /** Actual scanned folder name (`{name}` in dev, `{name}.{author}` when packaged/installed) */
+  folderName?: string;
+  /** Real absolute directory path on disk when scanned in Electron */
+  extensionDir?: string;
+  /** Target installation path (`<obox>/extensions/{name}.obox` or `~/obox/extensions/{name}.{author}`) */
+  installPath?: string;
+  /** True when `author === 'obox'` (System Extension); false for User Extensions */
+  system?: boolean;
+  /** Core system extensions (`apps`, `extensions`, `settings`) cannot be disabled/uninstalled */
+  locked?: boolean;
+  /** Extension-scoped i18n bundles loaded from `i18n/<locale>.json` */
+  i18nBundles?: Partial<Record<LocaleCode, Record<string, string>>>;
+  contributes: ExtensionContributes;
+}
+
+export interface ExtensionRecord {
+  manifest: ExtensionManifest;
+  installed: boolean;
+  enabled: boolean;
+  installedAt: number;
+}
+
+export type WindowCloseAction = 'tray' | 'quit';
+
+export interface WorkbenchSettings {
+  'workbench.locale': LocaleCode;
+  'workbench.colorTheme': string;
+  'workbench.fontSize': number;
+  'workbench.statusBar.visible': boolean;
+  'workbench.activityBar.tooltipDelay': number;
+  'apps.defaultLaunchMode': AppLaunchMode;
+  'apps.backdropBlur': boolean;
+  'window.closeAction': WindowCloseAction;
+  'window.quickLauncher.enabled': boolean;
+  'localization.use24HourClock': boolean;
+  'extensions.allowDynamicMicroApps': boolean;
+  [customKey: string]: unknown;
+}
+
+export interface OpenWindowInstance {
+  instanceId: string;
+  appId: string;
+  mode: 'window' | 'modal';
+  minimized: boolean;
+  maximized: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  zIndex: number;
+}
+
+export interface MicroAppProps {
+  appId: string;
+  instanceId: string;
+  mode: AppLaunchMode;
+  locale: LocaleCode;
+  themeType: 'dark' | 'light';
+  /** VS Code-style ExtensionContext scoped to the owning extension */
+  context?: import('../api/types').ExtensionContext;
+  close: () => void;
+  switchMode: (mode: AppLaunchMode) => void;
+}
+
+export interface WorkbenchToast {
+  id: string;
+  message: string;
+  tone?: 'info' | 'success' | 'warning' | 'error';
+  actions?: string[];
+  onAction?: (action: string | undefined) => void;
+}
+
+export interface WorkbenchRuntimeActions {
+  setActiveView: (viewId: string) => void;
+  openApp: (appId: string, preferredMode?: AppLaunchMode) => void;
+  openSettingsSection: (section: string) => void;
+  cycleLocale: () => void;
+  notify: (message: string, tone?: WorkbenchToast['tone']) => void;
+}

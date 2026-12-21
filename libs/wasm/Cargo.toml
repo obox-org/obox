@@ -1,0 +1,20 @@
+[package]
+name = "obox-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Rust WebAssembly compute module for obox Electron Renderer Web Worker (fuzzy search, LTTB downsampling, JSON formatting, log filtering)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+wasm-bindgen = "0.2"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

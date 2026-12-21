@@ -1,0 +1,5 @@
+{
+  "ext.name": "設定と基本テーマ (システム拡張)",
+  "ext.description": "obox の独立システム拡張機能 (extensions/settings.obox)。VS Code 風の設定画面と標準テーマを提供。",
+  "nav.title": "設定"
+}

@@ -1,0 +1,99 @@
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useObox } from '../core/ExtensionHost';
+import type { AppContribution, LocaleCode, ThemeContribution } from '../core/types';
+import { dispatchSandboxRpc, injectOboxShim, postSandboxHostContext } from './sandboxRpc';
+
+export function SandboxMicroApp({
+  app,
+  theme,
+  locale,
+}: {
+  app: AppContribution;
+  theme: ThemeContribution;
+  locale: LocaleCode;
+}) {
+  const obox = useObox();
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  const enhancedHtml = useMemo(
+    () => (app.inlineHtml ? injectOboxShim(app.inlineHtml) : undefined),
+    [app.inlineHtml],
+  );
+
+  const syncHostContext = useCallback(() => {
+    postSandboxHostContext(iframeRef.current?.contentWindow, app, theme, locale);
+  }, [app, locale, theme]);
+
+  useEffect(() => {
+    syncHostContext();
+  }, [syncHostContext]);
+
+  useEffect(() => {
+    const onMessage = async (event: MessageEvent) => {
+      const contentWindow = iframeRef.current?.contentWindow;
+      if (!contentWindow || event.source !== contentWindow) return;
+
+      const data = event.data as
+        | { type?: string; requestId?: string; method?: string; args?: unknown[] }
+        | undefined;
+      if (!data || data.type !== 'obox:rpc' || !data.requestId || !data.method) return;
+
+      const args = Array.isArray(data.args) ? data.args : [];
+      try {
+        const result = await dispatchSandboxRpc(obox, data.method, args, {
+          extensionId: app.extensionId || app.id,
+        });
+        contentWindow.postMessage(
+          { type: 'obox:rpc:result', requestId: data.requestId, result },
+          '*',
+        );
+      } catch (err) {
+        contentWindow.postMessage(
+          {
+            type: 'obox:rpc:result',
+            requestId: data.requestId,
+            error: err instanceof Error ? err.message : String(err),
+          },
+          '*',
+        );
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [obox]);
+
+  const title = typeof app.name === 'string' ? app.name : app.id;
+
+  if (enhancedHtml) {
+    return (
+      <iframe
+        ref={iframeRef}
+        title={title}
+        srcDoc={enhancedHtml}
+        sandbox="allow-scripts allow-forms"
+        onLoad={syncHostContext}
+        className="w-full h-full border-0 bg-[var(--wb-bg)]"
+      />
+    );
+  }
+
+  if (app.remoteUrl) {
+    return (
+      <iframe
+        ref={iframeRef}
+        title={title}
+        src={app.remoteUrl}
+        sandbox="allow-scripts allow-same-origin allow-forms"
+        onLoad={syncHostContext}
+        className="w-full h-full border-0 bg-[var(--wb-bg)]"
+      />
+    );
+  }
+
+  return (
+    <div className="h-full flex items-center justify-center p-6 text-xs text-[var(--wb-text-muted)]">
+      No micro-frontend entry defined for {app.id}
+    </div>
+  );
+}

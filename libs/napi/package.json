@@ -1,0 +1,21 @@
+{
+  "name": "@obox/native",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NAPI-RS native Rust libraries for obox (obox-oix, obox-scanner, obox-fs)",
+  "types": "index.d.ts",
+  "napi": {
+    "name": "obox-native",
+    "triples": {
+      "defaults": false,
+      "additional": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ]
+    }
+  }
+}

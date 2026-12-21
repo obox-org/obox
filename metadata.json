@@ -1,0 +1,8 @@
+{
+  "name": "ForgeKit — Modular Desktop Toolbox",
+  "description": "An extensible Electron + React desktop workbench inspired by VS Code with custom frameless titlebar, icon-only activity bar, micro-frontend apps, dynamic extension loading, themes, and i18n settings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

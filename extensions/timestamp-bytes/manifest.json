@@ -1,0 +1,64 @@
+{
+  "id": "timestamp-bytes.community",
+  "name": {
+    "zh-CN": "时间戳与容量换算",
+    "en-US": "Timestamp & Byte Converter",
+    "ja-JP": "日時・バイト変換"
+  },
+  "author": "community",
+  "publisher": "community",
+  "source": "user",
+  "version": "1.0.0",
+  "description": {
+    "zh-CN": "在底部状态栏注册实时时钟组件，并提供 Unix 时间戳与 SI/IEC 字节单位互转工具。",
+    "en-US": "Contributes a live clock widget to the Status Bar alongside Unix timestamp and storage unit conversion.",
+    "ja-JP": "ステータスバーに時計を登録し、Unix 時間とバイト単位を変換。"
+  },
+  "icon": "Clock",
+  "category": "utilities",
+  "main": "extensions.js",
+  "contributes": {
+    "statusBar": [
+      {
+        "id": "timestamp-bytes.community.clock",
+        "alignment": "right",
+        "priority": 10,
+        "text": {
+          "zh-CN": "时钟",
+          "en-US": "Clock",
+          "ja-JP": "時計"
+        },
+        "tooltip": {
+          "zh-CN": "点击打开时间戳与容量换算工具",
+          "en-US": "Click to open Timestamp & Byte Converter",
+          "ja-JP": "クリックして変換ツールを開く"
+        },
+        "widgetEntry": "src/TimestampBytesApp.tsx",
+        "command": "open-app",
+        "commandArg": "app.timestamp-bytes"
+      }
+    ],
+    "apps": [
+      {
+        "id": "app.timestamp-bytes",
+        "name": {
+          "zh-CN": "时间戳与字节换算",
+          "en-US": "Timestamp & Bytes",
+          "ja-JP": "タイムスタンプ変換"
+        },
+        "shortDescription": {
+          "zh-CN": "Unix 秒/毫秒、ISO 8601 与 KB/KiB/MB/MiB 快速互转",
+          "en-US": "Convert Unix epochs, ISO 8601 dates, and SI/IEC storage units",
+          "ja-JP": "Unix 時間とストレージ単位の即時変換"
+        },
+        "icon": "Clock",
+        "category": "utilities",
+        "entry": "src/TimestampBytesApp.tsx",
+        "defaultSize": {
+          "width": 700,
+          "height": 500
+        }
+      }
+    ]
+  }
+}

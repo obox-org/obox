@@ -1,0 +1,5 @@
+{
+  "ext.name": "系统设置与默认主题 (系统扩展)",
+  "ext.description": "obox 独立系统扩展 (extensions/settings.obox)，提供仿 VS Code 分层设置中心、i18n 语言切换与默认暗色/浅色主题。",
+  "nav.title": "设置"
+}

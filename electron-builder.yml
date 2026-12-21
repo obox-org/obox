@@ -1,0 +1,127 @@
+appId: com.obox.desktop
+productName: obox
+asar: true
+compression: maximum
+removePackageScripts: true
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/**/*
+  - package.json
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!docs/*'
+  - '!scripts/*'
+  - '!python/*'
+  - '!libs/*'
+  - '!extensions/*'
+  - '!electron.vite.config.*'
+  - '!**/*.map'
+# System extensions (author === "obox") are staged by `npm run stage:extensions`
+# from dev `./extensions/{name}` into `build/extensions/{name}.obox`, then placed
+# directly inside the obox installation directory's `extensions/` folder.
+# User extensions (author !== "obox") are installed at runtime into `~/obox/extensions/{name}.{author}`.
+extraFiles:
+  - from: build/extensions
+    to: extensions
+    filter:
+      - '**/*'
+      - '!**/*.map'
+# Embedded Python 3.14t runtime (matching target x64/arm64 arch) and Rust PyO3 native library
+# are bundled directly into `<app>/resources/` so installed apps run completely offline & isolated.
+extraResources:
+  - from: resources
+    to: resources
+    filter:
+      - '**/*'
+  - from: python/3.14t
+    to: python/3.14t
+    filter:
+      - '**/*'
+      - '!**/__pycache__/**'
+      - '!**/*.pyc'
+      - '!**/*.pyo'
+      - '!**/*.pyi'
+      - '!**/*.pdb'
+      - '!**/*.lib'
+      - '!**/*.a'
+      - '!**/tests/**'
+      - '!**/test/**'
+      - '!**/sample_data/**'
+      - '!**/f2py/**'
+      - '!pythonw*.exe'
+      - '!python.exe'
+  - from: python/obox_ext_sdk.py
+    to: python/obox_ext_sdk.py
+  - from: libs/py/dist
+    to: libs/py/dist
+    filter:
+      - '**/*'
+      - '!**/*.pdb'
+  - from: libs/napi/dist
+    to: libs/napi/dist
+    filter:
+      - '**/*.node'
+      - '!**/*.pdb'
+      - '!**/*.lib'
+      - '!**/*.exp'
+asarUnpack:
+  - resources/**
+fileAssociations:
+  - ext: oix
+    name: obox Extension Package
+    description: obox User Extension Archive (.oix)
+    role: Viewer
+win:
+  executableName: obox
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+nsis:
+  artifactName: ${name}-${version}-win-${arch}-setup.${ext}
+  shortcutName: obox
+  uninstallDisplayName: obox ${version}
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  unicode: true
+  language: '2052'
+  displayLanguageSelector: true
+  installerLanguages:
+    - zh_CN
+    - en_US
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+mac:
+  icon: resources/icon.png
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+dmg:
+  artifactName: ${name}-${version}-mac-${arch}.${ext}
+linux:
+  icon: resources/icon.png
+  target:
+    - target: AppImage
+      arch:
+        - x64
+        - arm64
+    - target: deb
+      arch:
+        - x64
+        - arm64
+  artifactName: ${name}-${version}-linux-${arch}.${ext}
+  maintainer: obox
+  category: Utility

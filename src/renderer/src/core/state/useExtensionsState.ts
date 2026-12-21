@@ -1,0 +1,318 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ExtensionScanResponse, OboxElectronAPI } from '../electronBridge';
+import { parseOixBuffer } from '../oixParser';
+import {
+  parseExtensionManifest,
+  parseScannedExtensions,
+  type ExtensionLoadDiagnostic,
+} from '../pluginLoader';
+import type { ExtensionManifest, LocaleCode, LocalizedText, WorkbenchToast } from '../types';
+import {
+  buildExtensionRecords,
+  type PersistedExtFlags,
+  type RegisteredAppItem,
+  type RegisteredViewItem,
+} from './extensionSelectors';
+
+export type { RegisteredAppItem, RegisteredViewItem };
+
+const STORAGE_EXT_STATE_KEY = 'obox.extensions.state.v1';
+const STORAGE_OIX_EXTS_KEY = 'obox.extensions.oix.v1';
+
+export interface OixInstallActionResult {
+  ok: boolean;
+  canceled?: boolean;
+  extensionId?: string;
+  error?: string;
+}
+
+function loadStoredExtFlags(): PersistedExtFlags {
+  try {
+    const raw = localStorage.getItem(STORAGE_EXT_STATE_KEY);
+    return raw ? (JSON.parse(raw) as PersistedExtFlags) : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadStoredOixManifests(): ExtensionManifest[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_OIX_EXTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as ExtensionManifest[]).filter(
+      (m) => m && !m.system && m.author?.toLowerCase() !== 'obox',
+    );
+  } catch {
+    return [];
+  }
+}
+
+function formatScanSummary(locale: LocaleCode, okCount: number, errCount: number): string {
+  if (locale === 'zh-CN') {
+    return `已扫描扩展目录：成功加载 ${okCount} 个扩展${errCount > 0 ? `，${errCount} 个失败` : ''}`;
+  }
+  return `Scanned extensions: loaded ${okCount} extension(s)${errCount > 0 ? `, ${errCount} failed` : ''}`;
+}
+
+export function useExtensionsState(deps: {
+  electronBridge: OboxElectronAPI;
+  locale: LocaleCode;
+  t: (key: string, params?: Record<string, string | number>) => string;
+  rt: (value: LocalizedText) => string;
+  notify: (message: string, tone?: WorkbenchToast['tone']) => void;
+}) {
+  const { electronBridge, locale, t, rt, notify } = deps;
+  const [extFlags, setExtFlags] = useState<PersistedExtFlags>(loadStoredExtFlags);
+  const [oixManifests, setOixManifests] = useState<ExtensionManifest[]>(loadStoredOixManifests);
+  const [scannedExtensions, setScannedExtensions] = useState<ExtensionManifest[]>([]);
+  const [extensionsDirectory, setExtensionsDirectory] = useState('./extensions');
+  const [userExtensionsDirectory, setUserExtensionsDirectory] = useState('~/obox/extensions');
+  const [extensionDiagnostics, setExtensionDiagnostics] = useState<ExtensionLoadDiagnostic[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_EXT_STATE_KEY, JSON.stringify(extFlags));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [extFlags]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_OIX_EXTS_KEY, JSON.stringify(oixManifests));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [oixManifests]);
+
+  // Keep extension enable/disable & install state synchronized across Main, Quick Launcher, and Child windows
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_EXT_STATE_KEY || event.key === null) {
+        setExtFlags(loadStoredExtFlags());
+      }
+      if (event.key === STORAGE_OIX_EXTS_KEY || event.key === null) {
+        setOixManifests(loadStoredOixManifests());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const applyScanResponse = useCallback(
+    (response: ExtensionScanResponse, silent = false) => {
+      setExtensionsDirectory(response.directory);
+      if (response.userDirectory) setUserExtensionsDirectory(response.userDirectory);
+      const { manifests, diagnostics } = parseScannedExtensions(response.entries);
+      setScannedExtensions(manifests);
+      setExtensionDiagnostics(diagnostics);
+
+      // Re-sync persisted flags from localStorage and heal any stale `installed: false`
+      // tombstone for user extensions currently present on disk (e.g. reinstalled in Main window).
+      const storedFlags = loadStoredExtFlags();
+      let flagsChanged = false;
+      const nextFlags: PersistedExtFlags = { ...storedFlags };
+      for (const m of manifests) {
+        if (!m.system && nextFlags[m.id]?.installed === false) {
+          nextFlags[m.id] = { installed: true, enabled: true };
+          flagsChanged = true;
+        }
+      }
+      setExtFlags((prev) => {
+        const prevRaw = JSON.stringify(prev);
+        const nextRaw = JSON.stringify(nextFlags);
+        return prevRaw === nextRaw ? prev : nextFlags;
+      });
+      if (flagsChanged) {
+        try {
+          localStorage.setItem(STORAGE_EXT_STATE_KEY, JSON.stringify(nextFlags));
+        } catch {
+          // Ignore storage error
+        }
+      }
+
+      if (!silent) {
+        const okCount = diagnostics.filter((d) => d.status === 'loaded').length;
+        const errCount = diagnostics.filter((d) => d.status === 'error').length;
+        notify(formatScanSummary(locale, okCount, errCount), errCount > 0 ? 'warning' : 'success');
+      }
+    },
+    [locale, notify],
+  );
+
+  const rescanLocalExtensions = useCallback(
+    async (silent = false) => {
+      applyScanResponse(await electronBridge.scanExtensionsDirectory(), silent);
+    },
+    [applyScanResponse, electronBridge],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void electronBridge.scanExtensionsDirectory().then((res) => {
+      if (active) applyScanResponse(res, true);
+    });
+    const unsub = electronBridge.onExtensionsChanged((payload) => applyScanResponse(payload, true));
+    return () => {
+      active = false;
+      unsub();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [electronBridge]);
+
+  const extensions = useMemo(
+    () => buildExtensionRecords(oixManifests, scannedExtensions, extFlags),
+    [extFlags, oixManifests, scannedExtensions],
+  );
+  const enabledExtensions = useMemo(
+    () => extensions.filter((rec) => rec.installed && rec.enabled),
+    [extensions],
+  );
+
+  const toggleExtensionEnabled = useCallback(
+    (extId: string) => {
+      const target = extensions.find((e) => e.manifest.id === extId);
+      if (!target || target.manifest.locked) return;
+      const nextEnabled = !target.enabled;
+      setExtFlags((prev) => {
+        const next = { ...prev, [extId]: { installed: true, enabled: nextEnabled } };
+        try {
+          localStorage.setItem(STORAGE_EXT_STATE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+      notify(
+        t(nextEnabled ? 'ext.toast.enabled' : 'ext.toast.disabled', { name: rt(target.manifest.name) }),
+        nextEnabled ? 'success' : 'info',
+      );
+    },
+    [extensions, notify, rt, t],
+  );
+
+  const registerInstalledOixManifest = useCallback(
+    (payload: {
+      folderName?: string;
+      manifestRaw: string;
+      entryFiles?: Record<string, string>;
+      i18nFiles?: Record<string, string>;
+    }): OixInstallActionResult => {
+      const manifest = parseExtensionManifest(payload.manifestRaw, {
+        ...payload,
+        defaultSource: 'user',
+      });
+      if (manifest.system || manifest.author.toLowerCase() === 'obox' || manifest.locked) {
+        const error = t('ext.oix.systemForbidden');
+        notify(error, 'error');
+        return { ok: false, error };
+      }
+      if (!electronBridge.isElectron) {
+        setOixManifests((prev) => [manifest, ...prev.filter((item) => item.id !== manifest.id)]);
+      }
+      setExtFlags((prev) => {
+        const next = { ...prev, [manifest.id]: { installed: true, enabled: true } };
+        try {
+          localStorage.setItem(STORAGE_EXT_STATE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+      notify(t('ext.oix.installedSuccess', { name: rt(manifest.name) }), 'success');
+      return { ok: true, extensionId: manifest.id };
+    },
+    [electronBridge.isElectron, notify, rt, t],
+  );
+
+  const installOixFile = useCallback(
+    async (file: File): Promise<OixInstallActionResult> => {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const check = parseOixBuffer(file.name, bytes);
+        if (!check.ok) {
+          notify(check.error, 'error');
+          return { ok: false, error: check.error };
+        }
+        const res = await electronBridge.installOixBuffer(file.name, bytes);
+        if (!res.ok || !res.manifestRaw) {
+          const error = res.error || t('ext.oix.invalidFile');
+          notify(error, 'error');
+          return { ok: false, error };
+        }
+        return registerInstalledOixManifest({
+          folderName: res.folderName,
+          manifestRaw: res.manifestRaw,
+          entryFiles: res.entryFiles,
+          i18nFiles: res.i18nFiles,
+        });
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        notify(error, 'error');
+        return { ok: false, error };
+      }
+    },
+    [electronBridge, notify, registerInstalledOixManifest, t],
+  );
+
+  const pickAndInstallOixFile = useCallback(async (): Promise<OixInstallActionResult> => {
+    if (!electronBridge.isElectron) return { ok: false, canceled: true };
+    const res = await electronBridge.pickAndInstallOix();
+    if (res.canceled) return { ok: false, canceled: true };
+    if (!res.ok || !res.manifestRaw) {
+      const error = res.error || t('ext.oix.invalidFile');
+      notify(error, 'error');
+      return { ok: false, error };
+    }
+    return registerInstalledOixManifest({
+      folderName: res.folderName,
+      manifestRaw: res.manifestRaw,
+      entryFiles: res.entryFiles,
+      i18nFiles: res.i18nFiles,
+    });
+  }, [electronBridge, notify, registerInstalledOixManifest, t]);
+
+  const uninstallExtension = useCallback(
+    async (extId: string) => {
+      const target = extensions.find((e) => e.manifest.id === extId);
+      if (!target || target.manifest.locked || target.manifest.system) {
+        notify(t('ext.oix.uninstallSystemForbidden'), 'warning');
+        return;
+      }
+      if (electronBridge.isElectron) {
+        await electronBridge.uninstallUserExtension(target.manifest.folderName || target.manifest.id);
+      }
+      setOixManifests((prev) => prev.filter((m) => m.id !== extId));
+      setExtFlags((prev) => {
+        const next: PersistedExtFlags = { ...prev };
+        if (electronBridge.isElectron) {
+          delete next[extId];
+        } else {
+          next[extId] = { installed: false, enabled: false };
+        }
+        try {
+          localStorage.setItem(STORAGE_EXT_STATE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+      notify(t('ext.toast.uninstalled', { name: rt(target.manifest.name) }), 'info');
+    },
+    [electronBridge, extensions, notify, rt, t],
+  );
+
+  return {
+    extensions,
+    enabledExtensions,
+    extensionsDirectory,
+    userExtensionsDirectory,
+    extensionDiagnostics,
+    rescanLocalExtensions,
+    toggleExtensionEnabled,
+    installOixFile,
+    pickAndInstallOixFile,
+    uninstallExtension,
+  };
+}

@@ -1,0 +1,5 @@
+{
+  "ext.name": "アプリハブ (システム拡張)",
+  "ext.description": "obox の独立システム拡張機能 (extensions/apps.obox)。左ナビ入口とマイクロフロントエンドアプリハブを提供。",
+  "nav.title": "アプリ"
+}

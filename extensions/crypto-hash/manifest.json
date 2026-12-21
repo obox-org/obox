@@ -1,0 +1,44 @@
+{
+  "id": "crypto-hash.community",
+  "name": {
+    "zh-CN": "加密摘要与 JWT 解析",
+    "en-US": "Crypto, UUID & JWT Utility",
+    "ja-JP": "暗号ハッシュ・JWT解析"
+  },
+  "author": "community",
+  "publisher": "community",
+  "source": "user",
+  "version": "1.0.0",
+  "description": {
+    "zh-CN": "基于 Web Crypto API 的 SHA-1/256/512 计算、UUID v4 批量生成及 JWT 令牌载荷检查工具。",
+    "en-US": "Web Crypto SHA digest calculator, batch UUID v4 generator, and offline JWT payload inspector.",
+    "ja-JP": "SHA ハッシュ計算、UUID 生成、JWT ペイロード検証ユーティリティ。"
+  },
+  "icon": "KeyRound",
+  "category": "developer",
+  "main": "extensions.js",
+  "contributes": {
+    "apps": [
+      {
+        "id": "app.crypto-hash",
+        "name": {
+          "zh-CN": "哈希与 JWT 工具",
+          "en-US": "Hash & JWT Studio",
+          "ja-JP": "ハッシュ・JWT"
+        },
+        "shortDescription": {
+          "zh-CN": "SHA-256/512 摘要、UUID v4 生成与 JWT 解码",
+          "en-US": "SHA digests, UUID v4 batch generator, and JWT decoder",
+          "ja-JP": "SHA 計算・UUID 生成・JWT デコーダ"
+        },
+        "icon": "KeyRound",
+        "category": "developer",
+        "entry": "src/CryptoHashApp.tsx",
+        "defaultSize": {
+          "width": 780,
+          "height": 540
+        }
+      }
+    ]
+  }
+}

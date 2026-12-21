@@ -1,0 +1,33 @@
+{
+  "id": "extensions.obox",
+  "name": "%ext.name%",
+  "author": "obox",
+  "publisher": "obox",
+  "version": "1.0.0",
+  "description": "%ext.description%",
+  "icon": "Blocks",
+  "category": "system",
+  "system": true,
+  "locked": true,
+  "main": "extensions.js",
+  "contributes": {
+    "activityBar": [
+      {
+        "id": "extensions.obox.nav",
+        "title": "%nav.title%",
+        "icon": "Blocks",
+        "order": 2,
+        "position": "top",
+        "actionType": "view",
+        "targetId": "extensions"
+      }
+    ],
+    "views": [
+      {
+        "id": "extensions",
+        "title": "%nav.title%",
+        "entry": "src/ExtensionsView.tsx"
+      }
+    ]
+  }
+}

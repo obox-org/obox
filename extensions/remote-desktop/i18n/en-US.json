@@ -1,0 +1,6 @@
+{
+  "ext.name": "Remote Desktop",
+  "ext.description": "Windows Remote Desktop (mstsc) connection manager with full RDP parameters and local SQLite3 storage.",
+  "app.name": "Remote Desktop",
+  "app.shortDescription": "Manage Windows RDP connections and launch mstsc with one click"
+}

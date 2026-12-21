@@ -1,0 +1,163 @@
+import { useCallback, useState } from 'react';
+import type {
+  DynamicStatusBarRecord,
+  InputBoxOptions,
+  InputBoxRequest,
+  ProgressNotificationItem,
+  ProgressOptions,
+  QuickPickItem,
+  QuickPickOptions,
+  QuickPickRequest,
+} from '../../api/types';
+import type { WorkbenchToast } from '../types';
+
+export function useOverlaysState() {
+  const [toasts, setToasts] = useState<WorkbenchToast[]>([]);
+  const [dynamicStatusBarItems, setDynamicStatusBarItems] = useState<DynamicStatusBarRecord[]>([]);
+  const [quickPickRequest, setQuickPickRequest] = useState<QuickPickRequest | null>(null);
+  const [inputBoxRequest, setInputBoxRequest] = useState<InputBoxRequest | null>(null);
+  const [progressItems, setProgressItems] = useState<ProgressNotificationItem[]>([]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target?.onAction) target.onAction(undefined);
+      return prev.filter((item) => item.id !== id);
+    });
+  }, []);
+
+  const notify = useCallback((message: string, tone: WorkbenchToast['tone'] = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 3400);
+  }, []);
+
+  const showInteractiveMessage = useCallback(
+    (tone: 'info' | 'warning' | 'error', message: string, actions: string[]) => {
+      return new Promise<string | undefined>((resolve) => {
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        let settled = false;
+        const finish = (picked: string | undefined) => {
+          if (settled) return;
+          settled = true;
+          setToasts((prev) => prev.filter((item) => item.id !== id));
+          resolve(picked);
+        };
+
+        setToasts((prev) => [
+          ...prev.slice(-3),
+          {
+            id,
+            message,
+            tone,
+            actions: actions.length > 0 ? actions : undefined,
+            onAction: finish,
+          },
+        ]);
+
+        if (actions.length === 0) {
+          setTimeout(() => finish(undefined), 3600);
+        }
+      });
+    },
+    [],
+  );
+
+  const openQuickPick = useCallback(
+    <T extends QuickPickItem | string>(items: readonly T[], options?: QuickPickOptions) =>
+      new Promise<T | undefined>((resolve) => {
+        setQuickPickRequest({
+          items: [...items],
+          options,
+          resolve: (picked) => resolve(picked as T | undefined),
+        });
+      }),
+    [],
+  );
+
+  const resolveQuickPick = useCallback((item: QuickPickItem | string | undefined) => {
+    setQuickPickRequest((prev) => {
+      if (prev) prev.resolve(item);
+      return null;
+    });
+  }, []);
+
+  const openInputBox = useCallback(
+    (options?: InputBoxOptions) =>
+      new Promise<string | undefined>((resolve) => {
+        setInputBoxRequest({ options, resolve });
+      }),
+    [],
+  );
+
+  const resolveInputBox = useCallback((value: string | undefined) => {
+    setInputBoxRequest((prev) => {
+      if (prev) prev.resolve(value);
+      return null;
+    });
+  }, []);
+
+  const beginProgress = useCallback((options: ProgressOptions, onCancel: () => void) => {
+    const id = `prog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setProgressItems((prev) => [
+      ...prev,
+      {
+        id,
+        title: options.title ?? 'Working...',
+        percent: 0,
+        cancellable: options.cancellable,
+        cancel: onCancel,
+      },
+    ]);
+    return {
+      id,
+      report: (value: { message?: string; increment?: number }) => {
+        setProgressItems((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  message: value.message ?? item.message,
+                  percent:
+                    typeof value.increment === 'number'
+                      ? Math.min(100, (item.percent ?? 0) + value.increment)
+                      : item.percent,
+                }
+              : item,
+          ),
+        );
+      },
+      end: () => {
+        setProgressItems((prev) => prev.filter((item) => item.id !== id));
+      },
+    };
+  }, []);
+
+  const upsertStatusBarItem = useCallback((record: DynamicStatusBarRecord) => {
+    setDynamicStatusBarItems((prev) => [...prev.filter((item) => item.id !== record.id), record]);
+  }, []);
+
+  const removeStatusBarItem = useCallback((id: string) => {
+    setDynamicStatusBarItems((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  return {
+    toasts,
+    notify,
+    dismissToast,
+    showInteractiveMessage,
+    dynamicStatusBarItems,
+    upsertStatusBarItem,
+    removeStatusBarItem,
+    quickPickRequest,
+    openQuickPick,
+    resolveQuickPick,
+    inputBoxRequest,
+    openInputBox,
+    resolveInputBox,
+    progressItems,
+    beginProgress,
+  };
+}

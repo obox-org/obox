@@ -1,0 +1,11 @@
+[package]
+name = "obox-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust native offscreen RGBA rasterizer (waveforms, heatmaps, image filters, PNG encoder) for obox"
+
+[dependencies]
+flate2 = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }

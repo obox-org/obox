@@ -1,0 +1,7 @@
+{
+  "ext.name": "Matplotlib チャートスタジオ",
+  "ext.description": "Python 3.14t (Rust ミドルウェア経由の PyO3 obox_py.pyd) と Matplotlib WebAgg を利用した対話型チャート拡張機能（カスタムツールバー付き）。",
+  "nav.title": "Matplotlib チャート",
+  "app.name": "Matplotlib チャートスタジオ",
+  "app.shortDesc": "Matplotlib WebAgg による対話型チャートとカスタムツールバー"
+}

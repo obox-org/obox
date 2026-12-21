@@ -1,0 +1,257 @@
+import { EventEmitter } from '../primitives/EventEmitter';
+import type { OboxHostBridge } from '../runtime/hostBridge';
+import {
+  StatusBarAlignment,
+  type OboxWindowHandle,
+  type OpenNewWindowOptions,
+  type OpenWindowTarget,
+  type OutputChannel,
+  type StatusBarItem,
+  type WebviewPanel,
+  type WebviewPanelOptions,
+} from '../types';
+
+export interface TrackedWindowEntry {
+  handle: OboxWindowHandle;
+  closeEmitter: EventEmitter<void>;
+}
+
+export async function openNativeChildWindowHandle(params: {
+  host: OboxHostBridge;
+  options: OpenNewWindowOptions;
+  handles: Map<string, TrackedWindowEntry>;
+  onOpened: (handle: OboxWindowHandle) => void;
+}): Promise<OboxWindowHandle> {
+  const { host, options, handles, onOpened } = params;
+  const res = await host.electronBridge.openChildWindow({
+    id: options.id,
+    title: options.title,
+    width: options.width,
+    height: options.height,
+    minWidth: options.minWidth,
+    minHeight: options.minHeight,
+    x: options.x,
+    y: options.y,
+    resizable: options.resizable,
+    alwaysOnTop: options.alwaysOnTop,
+    modal: options.modal,
+    frame: options.frame,
+    appId: options.appId,
+    url: options.url,
+    html: options.html,
+    standaloneProcess: !options.modal,
+    themeId: host.getActiveTheme().id,
+    locale: host.getLocale(),
+    fontSize: host.getSettings()['workbench.fontSize'],
+  });
+
+  const existing = handles.get(res.id);
+  if (existing) return existing.handle;
+
+  const winId = res.id;
+  const closeEmitter = new EventEmitter<void>();
+  let currentTitle = options.title;
+  const handle: OboxWindowHandle = {
+    id: winId,
+    get title() {
+      return currentTitle;
+    },
+    target: 'native',
+    close: async () => {
+      await host.electronBridge.closeChildWindow(winId);
+    },
+    focus: async () => {
+      await host.electronBridge.focusChildWindow(winId);
+    },
+    minimize: async () => {
+      await host.electronBridge.updateChildWindow({ id: winId, action: 'minimize' });
+    },
+    maximize: async () => {
+      await host.electronBridge.updateChildWindow({ id: winId, action: 'maximize' });
+    },
+    setTitle: async (title: string) => {
+      currentTitle = title;
+      await host.electronBridge.updateChildWindow({ id: winId, title });
+    },
+    setAlwaysOnTop: async (flag: boolean) => {
+      await host.electronBridge.updateChildWindow({ id: winId, alwaysOnTop: flag });
+    },
+    postMessage: async (message: unknown) =>
+      host.electronBridge.postMessageToChildWindow(winId, message),
+    onDidClose: closeEmitter.event,
+  };
+
+  handles.set(winId, { handle, closeEmitter });
+  onOpened(handle);
+  return handle;
+}
+
+export function openWorkbenchWindowHandle(params: {
+  host: OboxHostBridge;
+  options: OpenNewWindowOptions;
+  target: OpenWindowTarget;
+  handles: Map<string, TrackedWindowEntry>;
+  onOpened: (handle: OboxWindowHandle) => void;
+  onClosed: (windowId: string) => void;
+}): OboxWindowHandle {
+  const { host, options, target, handles, onOpened, onClosed } = params;
+  const wbWin = host.openWorkbenchWindow({ ...options, target });
+  const closeEmitter = new EventEmitter<void>();
+  let currentTitle = options.title;
+
+  const handle: OboxWindowHandle = {
+    id: wbWin.id,
+    get title() {
+      return currentTitle;
+    },
+    target: wbWin.target,
+    close: async () => wbWin.close(),
+    focus: async () => wbWin.focus(),
+    minimize: async () => wbWin.minimize(),
+    maximize: async () => wbWin.maximize(),
+    setTitle: async (title: string) => {
+      currentTitle = title;
+      wbWin.setTitle(title);
+    },
+    setAlwaysOnTop: async (flag: boolean) => wbWin.setAlwaysOnTop(flag),
+    postMessage: async () => true,
+    onDidClose: closeEmitter.event,
+  };
+
+  wbWin.onClose(() => {
+    handles.delete(wbWin.id);
+    closeEmitter.fire();
+    closeEmitter.dispose();
+    onClosed(wbWin.id);
+  });
+
+  handles.set(wbWin.id, { handle, closeEmitter });
+  onOpened(handle);
+  return handle;
+}
+
+export function createManagedOutputChannel(
+  name: string,
+  host: OboxHostBridge,
+  channels: Map<string, OutputChannel>,
+): OutputChannel {
+  const existing = channels.get(name);
+  if (existing) return existing;
+
+  const lines: string[] = [];
+  const channel: OutputChannel = {
+    name,
+    get lines() {
+      return lines;
+    },
+    append(value: string) {
+      if (lines.length === 0) lines.push(value);
+      else lines[lines.length - 1] += value;
+    },
+    appendLine(value: string) {
+      lines.push(value);
+    },
+    clear() {
+      lines.length = 0;
+    },
+    show() {
+      void host.showMessage('info', `[${name}] ${lines.slice(-1)[0] || '(empty)'}`, []);
+    },
+    hide() {},
+    dispose() {
+      channels.delete(name);
+    },
+  };
+  channels.set(name, channel);
+  return channel;
+}
+
+export function createManagedStatusBarItem(
+  host: OboxHostBridge,
+  id: string,
+  alignment: StatusBarAlignment,
+  priority: number,
+): StatusBarItem {
+  const state = {
+    visible: false,
+    text: '',
+    tooltip: undefined as string | undefined,
+    icon: undefined as string | undefined,
+    command: undefined as string | undefined,
+    commandArgs: undefined as unknown[] | undefined,
+  };
+
+  const sync = () => {
+    if (!state.visible) {
+      host.removeStatusBarItem(id);
+      return;
+    }
+    host.upsertStatusBarItem({
+      id,
+      alignment: alignment === StatusBarAlignment.Right ? 'right' : 'left',
+      priority,
+      text: state.text,
+      tooltip: state.tooltip,
+      icon: state.icon,
+      command: state.command,
+      commandArgs: state.commandArgs,
+      visible: true,
+    });
+  };
+
+  return {
+    id,
+    alignment,
+    priority,
+    get text() { return state.text; },
+    set text(v: string) { state.text = v; sync(); },
+    get tooltip() { return state.tooltip; },
+    set tooltip(v: string | undefined) { state.tooltip = v; sync(); },
+    get icon() { return state.icon; },
+    set icon(v: string | undefined) { state.icon = v; sync(); },
+    get command() { return state.command; },
+    set command(v: string | undefined) { state.command = v; sync(); },
+    get commandArgs() { return state.commandArgs; },
+    set commandArgs(v: unknown[] | undefined) { state.commandArgs = v; sync(); },
+    show() { state.visible = true; sync(); },
+    hide() { state.visible = false; sync(); },
+    dispose() { state.visible = false; host.removeStatusBarItem(id); },
+  };
+}
+
+export function createManagedWebviewPanel(
+  host: OboxHostBridge,
+  viewType: string,
+  title: string,
+  options?: WebviewPanelOptions,
+): WebviewPanel {
+  const wbWin = host.openWorkbenchWindow({
+    title,
+    icon: options?.icon ?? 'AppWindow',
+    target: options?.mode === 'modal' ? 'modal' : 'floating',
+    width: options?.width ?? 760,
+    height: options?.height ?? 520,
+    html: '<!doctype html><html><body></body></html>',
+  });
+  const disposeEmitter = new EventEmitter<void>();
+  let currentTitle = title;
+  let currentHtml = '';
+
+  wbWin.onClose(() => {
+    disposeEmitter.fire();
+    disposeEmitter.dispose();
+  });
+
+  return {
+    id: wbWin.id,
+    viewType,
+    get title() { return currentTitle; },
+    set title(v: string) { currentTitle = v; wbWin.setTitle(v); },
+    get html() { return currentHtml; },
+    set html(v: string) { currentHtml = v; wbWin.setHtml(v); },
+    async postMessage() { return true; },
+    onDidDispose: disposeEmitter.event,
+    reveal() { wbWin.focus(); },
+    dispose() { wbWin.close(); },
+  };
+}

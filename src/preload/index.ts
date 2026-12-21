@@ -1,0 +1,180 @@
+/**
+ * obox — Electron Preload Bridge (electron-vite: src/preload/index.ts)
+ * Compiled to CommonJS (`out/preload/index.cjs`) so it runs cleanly under `sandbox: true`.
+ * Exposes safe, context-isolated IPC methods on `window.electronAPI`.
+ */
+
+declare const require: (id: string) => unknown;
+
+interface ElectronPreloadModule {
+  contextBridge: {
+    exposeInMainWorld: (apiKey: string, api: Record<string, unknown>) => void;
+  };
+  ipcRenderer: {
+    invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
+    on: (channel: string, listener: (_event: unknown, ...args: unknown[]) => void) => void;
+    removeListener: (channel: string, listener: (_event: unknown, ...args: unknown[]) => void) => void;
+  };
+}
+
+const { contextBridge, ipcRenderer } = require('electron') as ElectronPreloadModule;
+
+const api = {
+  isElectron: true,
+  platform: process.platform,
+  // Main window & Tray / Quick Launcher controls
+  minimize: () => ipcRenderer.invoke('window:minimize'),
+  toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
+  close: () => ipcRenderer.invoke('window:close'),
+  showMainWindow: () => ipcRenderer.invoke('window:show-main'),
+  showLauncher: () => ipcRenderer.invoke('window:show-launcher'),
+  hideLauncher: () => ipcRenderer.invoke('window:hide-launcher'),
+  resizeLauncher: (height: number) => ipcRenderer.invoke('window:resize-launcher', height),
+  updateWindowPreferences: (prefs: { closeAction?: 'tray' | 'quit'; quickLauncherEnabled?: boolean }) =>
+    ipcRenderer.invoke('window:update-preferences', prefs),
+  dispatchLauncherAction: (payload: Record<string, unknown>) =>
+    ipcRenderer.invoke('launcher:dispatch-action', payload),
+  onLauncherAction: (callback: (payload: unknown) => void) => {
+    const handler = (_event: unknown, payload: unknown) => callback(payload);
+    ipcRenderer.on('launcher:action', handler);
+    return () => ipcRenderer.removeListener('launcher:action', handler);
+  },
+  onLauncherShown: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('launcher:shown', handler);
+    return () => ipcRenderer.removeListener('launcher:shown', handler);
+  },
+  quitApp: () => ipcRenderer.invoke('app:quit'),
+  togglePin: () => ipcRenderer.invoke('window:toggle-pin'),
+  getWindowState: () => ipcRenderer.invoke('window:get-state'),
+  onMaximizeChange: (callback: (isMaximized: boolean) => void) => {
+    const handler = (_event: unknown, maximized: unknown) => callback(Boolean(maximized));
+    ipcRenderer.on('window:maximize-changed', handler);
+    return () => ipcRenderer.removeListener('window:maximize-changed', handler);
+  },
+
+  // Child / New Window API (`obox.window.openWindow`)
+  openChildWindow: (options: Record<string, unknown>) =>
+    ipcRenderer.invoke('window:open-child', options),
+  closeChildWindow: (id: string) => ipcRenderer.invoke('window:close-child', id),
+  focusChildWindow: (id: string) => ipcRenderer.invoke('window:focus-child', id),
+  updateChildWindow: (payload: Record<string, unknown>) =>
+    ipcRenderer.invoke('window:update-child', payload),
+  postMessageToChildWindow: (id: string, message: unknown) =>
+    ipcRenderer.invoke('window:post-message-child', { id, message }),
+  listChildWindows: () => ipcRenderer.invoke('window:list-children'),
+  onChildWindowClosed: (callback: (windowId: string) => void) => {
+    const handler = (_event: unknown, windowId: unknown) => callback(String(windowId));
+    ipcRenderer.on('window:child-closed', handler);
+    return () => ipcRenderer.removeListener('window:child-closed', handler);
+  },
+
+  // Dialogs, Shell, Clipboard
+  showOpenDialog: (options?: Record<string, unknown>) =>
+    ipcRenderer.invoke('dialog:show-open', options ?? {}),
+  showSaveDialog: (options?: Record<string, unknown>) =>
+    ipcRenderer.invoke('dialog:show-save', options ?? {}),
+  openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
+  openPath: (targetPath: string) => ipcRenderer.invoke('shell:open-path', targetPath),
+  showItemInFolder: (targetPath: string) =>
+    ipcRenderer.invoke('shell:show-in-folder', targetPath),
+  readClipboardText: () => ipcRenderer.invoke('clipboard:read-text'),
+  writeClipboardText: (text: string) => ipcRenderer.invoke('clipboard:write-text', text),
+  launchMstsc: (options: Record<string, unknown>) =>
+    ipcRenderer.invoke('system:launch-mstsc', options),
+
+  // Workspace FileSystem
+  fsReadFile: (filePath: string) => ipcRenderer.invoke('fs:read-file', filePath),
+  fsWriteFile: (filePath: string, content: string) =>
+    ipcRenderer.invoke('fs:write-file', filePath, content),
+  fsStat: (filePath: string) => ipcRenderer.invoke('fs:stat', filePath),
+  fsReadDirectory: (dirPath: string) => ipcRenderer.invoke('fs:read-directory', dirPath),
+  fsCreateDirectory: (dirPath: string) => ipcRenderer.invoke('fs:create-directory', dirPath),
+  fsDelete: (targetPath: string, recursive?: boolean) =>
+    ipcRenderer.invoke('fs:delete', targetPath, recursive),
+
+  // Extensions management
+  getExtensionsDirectory: () => ipcRenderer.invoke('extensions:get-directory'),
+  getUserExtensionsDirectory: () => ipcRenderer.invoke('extensions:get-user-directory'),
+  scanExtensionsDirectory: () => ipcRenderer.invoke('extensions:scan'),
+  chooseExtensionsDirectory: () => ipcRenderer.invoke('extensions:choose-directory'),
+  installUserExtension: (payload: Record<string, unknown>) =>
+    ipcRenderer.invoke('extensions:install-user-extension', payload),
+  pickAndInstallOix: () => ipcRenderer.invoke('extensions:pick-and-install-oix'),
+  installOixBuffer: (fileName: string, bytes: Uint8Array) =>
+    ipcRenderer.invoke('extensions:install-oix-buffer', { fileName, bytes }),
+  uninstallUserExtension: (folderName: string) =>
+    ipcRenderer.invoke('extensions:uninstall-user-extension', folderName),
+  onExtensionsChanged: (callback: (payload: unknown) => void) => {
+    const handler = (_event: unknown, payload: unknown) => callback(payload);
+    ipcRenderer.on('extensions:changed', handler);
+    return () => ipcRenderer.removeListener('extensions:changed', handler);
+  },
+
+  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg
+  pyExec: (payload: Record<string, unknown>) => ipcRenderer.invoke('py:exec', payload),
+  pyGetRuntimeInfo: () => ipcRenderer.invoke('py:runtime-info'),
+  pyWebAggCommand: (command: Record<string, unknown>) => ipcRenderer.invoke('py:webagg', command),
+
+  // Extension Debugger & DevTools (`obox.debug`)
+  openDevTools: (mode?: 'right' | 'bottom' | 'undocked' | 'detach') =>
+    ipcRenderer.invoke('debug:open-devtools', mode ?? 'right'),
+  closeDevTools: () => ipcRenderer.invoke('debug:close-devtools'),
+  toggleDevTools: () => ipcRenderer.invoke('debug:toggle-devtools'),
+  getProcessMetrics: () => ipcRenderer.invoke('debug:get-process-metrics'),
+
+  // Rust NAPI Native Status, Background Task Queue (`obox-tasks`) & Offscreen Renderer (`obox-render`)
+  getNativeInfo: () => ipcRenderer.invoke('native:info'),
+  submitBackgroundTask: (kind: string, payload?: unknown) =>
+    ipcRenderer.invoke('tasks:submit', kind, payload),
+  getBackgroundTask: (taskId: string) => ipcRenderer.invoke('tasks:get', taskId),
+  listBackgroundTasks: () => ipcRenderer.invoke('tasks:list'),
+  cancelBackgroundTask: (taskId: string) => ipcRenderer.invoke('tasks:cancel', taskId),
+  clearFinishedBackgroundTasks: () => ipcRenderer.invoke('tasks:clear-finished'),
+  renderWaveformOffscreen: (options: Record<string, unknown>) =>
+    ipcRenderer.invoke('render:waveform', options),
+  renderHeatmapOffscreen: (options: Record<string, unknown>) =>
+    ipcRenderer.invoke('render:heatmap', options),
+  processRgbaOffscreen: (
+    rgba: Uint8Array,
+    width: number,
+    height: number,
+    options: Record<string, unknown>,
+  ) => ipcRenderer.invoke('render:process-rgba', { rgba, width, height, options }),
+  encodeRgbaToPng: (rgba: Uint8Array, width: number, height: number) =>
+    ipcRenderer.invoke('render:encode-png', { rgba, width, height }),
+
+  // Native Rust (`index.dll`/`index.so`/`index.dylib`) & Python Nuitka (`index.pyd`/`index.so`) Extension Host
+  activateNativeExtension: (payload: {
+    extensionId: string;
+    runtime: 'rust' | 'python';
+    extensionDir: string;
+    entryRel?: string;
+    contextJson: string;
+  }) => ipcRenderer.invoke('native-ext:activate', payload),
+  invokeNativeExtensionCommand: (payload: {
+    extensionId: string;
+    runtime: 'rust' | 'python';
+    commandId: string;
+    argsJson: string;
+    contextJson?: string;
+  }) => ipcRenderer.invoke('native-ext:invoke-command', payload),
+  deactivateNativeExtension: (payload: { extensionId: string; runtime: 'rust' | 'python' }) =>
+    ipcRenderer.invoke('native-ext:deactivate', payload),
+
+  // Local SQLite3 database API (auto-scoped inside extension directory)
+  dbOpen: (payload: { extensionId: string; dbName?: string }) =>
+    ipcRenderer.invoke('db:open', payload),
+  dbExec: (payload: { extensionId: string; sql: string; dbName?: string }) =>
+    ipcRenderer.invoke('db:exec', payload),
+  dbRun: (payload: { extensionId: string; sql: string; params?: unknown[]; dbName?: string }) =>
+    ipcRenderer.invoke('db:run', payload),
+  dbQuery: (payload: { extensionId: string; sql: string; params?: unknown[]; dbName?: string }) =>
+    ipcRenderer.invoke('db:query', payload),
+  dbGet: (payload: { extensionId: string; sql: string; params?: unknown[]; dbName?: string }) =>
+    ipcRenderer.invoke('db:get', payload),
+  dbClose: (payload: { extensionId: string; dbName?: string }) =>
+    ipcRenderer.invoke('db:close', payload),
+};
+
+contextBridge.exposeInMainWorld('electronAPI', api);

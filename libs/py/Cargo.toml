@@ -1,0 +1,32 @@
+[package]
+name = "obox_py"
+version = "0.1.0"
+edition = "2021"
+description = "Rust + PyO3 native library connecting obox directly to embedded python/3.14t via python314t._pth"
+
+[lib]
+name = "obox_py"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["extension-module"]
+# Build as a Python `.pyd` extension module imported by embedded python/3.14t
+extension-module = ["pyo3/extension-module"]
+# Build as a standalone Rust/C-ABI host library that embeds python314t.dll directly via ._pth + Py_InitializeFromConfig
+embed-host = []
+
+[dependencies]
+libc = "0.2"
+pyo3 = { version = "0.27", features = ["generate-import-lib"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[build-dependencies]
+pyo3-build-config = "0.27"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

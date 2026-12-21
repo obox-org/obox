@@ -1,0 +1,7 @@
+{
+  "ext.name": "Matplotlib 图表工作室",
+  "ext.description": "基于 Python 3.14t (Rust 中间件调用 PyO3 obox_py.pyd) 与原生 Matplotlib WebAgg 的交互式图表扩展，内置自绘完整导航工具栏与 NumPy/Pandas 图表画廊。",
+  "nav.title": "Matplotlib 图表",
+  "app.name": "Matplotlib 图表工作室",
+  "app.shortDesc": "交互式 Matplotlib WebAgg 图表渲染、自绘完整工具栏与 Python/NumPy/Pandas 示例"
+}

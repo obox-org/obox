@@ -1,0 +1,502 @@
+export interface RawExtensionScanEntry {
+  folderName: string;
+  extensionDir: string;
+  manifestPath: string;
+  manifestRaw: string;
+  entryFiles: Record<string, string>;
+  i18nFiles: Record<string, string>;
+  origin: 'system' | 'user';
+  error?: string;
+}
+
+export interface ExtensionScanResponse {
+  /** System extensions directory (`<obox-install-dir>/extensions` in packaged app, `./extensions` in dev) */
+  directory: string;
+  /** User extensions directory (`~/obox/extensions`) */
+  userDirectory: string;
+  entries: RawExtensionScanEntry[];
+}
+
+export interface InstallUserExtensionPayload {
+  extensionName: string;
+  author: string;
+  manifestRaw: string;
+  entryFiles?: Record<string, string>;
+  i18nFiles?: Record<string, string>;
+}
+
+export interface NativeChildWindowOptions {
+  id?: string;
+  title?: string;
+  width?: number;
+  height?: number;
+  minWidth?: number;
+  minHeight?: number;
+  x?: number;
+  y?: number;
+  resizable?: boolean;
+  alwaysOnTop?: boolean;
+  modal?: boolean;
+  frame?: boolean;
+  url?: string;
+  html?: string;
+  appId?: string;
+  standaloneProcess?: boolean;
+  themeId?: string;
+  locale?: string;
+  fontSize?: number;
+}
+
+export interface NativeFsStat {
+  isFile: boolean;
+  isDirectory: boolean;
+  size: number;
+  ctime: number;
+  mtime: number;
+}
+
+export interface NativeFsDirectoryEntry {
+  name: string;
+  type: 'file' | 'directory' | 'symlink';
+}
+
+export interface LauncherActionPayload {
+  kind: 'command' | 'app' | 'view' | 'theme' | 'locale';
+  targetId: string;
+  restoreMain?: boolean;
+}
+
+export interface OboxElectronAPI {
+  isElectron: boolean;
+  platform: string;
+  minimize: () => Promise<void>;
+  toggleMaximize: () => Promise<boolean>;
+  close: () => Promise<void>;
+  showMainWindow: () => Promise<void>;
+  showLauncher: () => Promise<void>;
+  hideLauncher: () => Promise<void>;
+  resizeLauncher: (height: number) => Promise<void>;
+  updateWindowPreferences: (prefs: {
+    closeAction?: 'tray' | 'quit';
+    quickLauncherEnabled?: boolean;
+  }) => Promise<void>;
+  dispatchLauncherAction: (payload: LauncherActionPayload) => Promise<boolean>;
+  onLauncherAction: (callback: (payload: LauncherActionPayload) => void) => () => void;
+  onLauncherShown: (callback: () => void) => () => void;
+  quitApp: () => Promise<void>;
+  togglePin: () => Promise<boolean>;
+  getWindowState: () => Promise<{ isMaximized: boolean; isPinned: boolean; platform: string }>;
+  onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void;
+
+  // Native child / standalone independent process window API
+  openChildWindow: (
+    options: NativeChildWindowOptions,
+  ) => Promise<{ ok: boolean; id: string; reused?: boolean; pid?: number; error?: string }>;
+  closeChildWindow: (id: string) => Promise<boolean>;
+  focusChildWindow: (id: string) => Promise<boolean>;
+  updateChildWindow: (payload: {
+    id: string;
+    title?: string;
+    alwaysOnTop?: boolean;
+    action?: 'minimize' | 'maximize' | 'unmaximize';
+  }) => Promise<boolean>;
+  postMessageToChildWindow: (id: string, message: unknown) => Promise<boolean>;
+  listChildWindows: () => Promise<string[]>;
+  onChildWindowClosed: (callback: (windowId: string) => void) => () => void;
+
+  // Dialogs, Shell, Clipboard
+  showOpenDialog: (
+    options?: Record<string, unknown>,
+  ) => Promise<{ canceled: boolean; filePaths: string[] }>;
+  showSaveDialog: (
+    options?: Record<string, unknown>,
+  ) => Promise<{ canceled: boolean; filePath?: string }>;
+  openExternal: (url: string) => Promise<boolean>;
+  openPath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
+  showItemInFolder: (targetPath: string) => Promise<boolean>;
+  readClipboardText: () => Promise<string>;
+  writeClipboardText: (text: string) => Promise<void>;
+  launchMstsc: (options: MstscLaunchOptions) => Promise<MstscLaunchResult>;
+
+  // Workspace FileSystem
+  fsReadFile: (filePath: string) => Promise<string>;
+  fsWriteFile: (filePath: string, content: string) => Promise<boolean>;
+  fsStat: (filePath: string) => Promise<NativeFsStat>;
+  fsReadDirectory: (dirPath: string) => Promise<NativeFsDirectoryEntry[]>;
+  fsCreateDirectory: (dirPath: string) => Promise<boolean>;
+  fsDelete: (targetPath: string, recursive?: boolean) => Promise<boolean>;
+
+  // Extensions
+  getExtensionsDirectory: () => Promise<string>;
+  getUserExtensionsDirectory: () => Promise<string>;
+  scanExtensionsDirectory: () => Promise<ExtensionScanResponse>;
+  chooseExtensionsDirectory: () => Promise<{ canceled: boolean } & ExtensionScanResponse>;
+  installUserExtension: (
+    payload: InstallUserExtensionPayload,
+  ) => Promise<{ ok: boolean; installedDir?: string; folderName?: string; error?: string }>;
+  pickAndInstallOix: () => Promise<OixInstallResponse>;
+  installOixBuffer: (fileName: string, bytes: Uint8Array) => Promise<OixInstallResponse>;
+  uninstallUserExtension: (folderName: string) => Promise<{ ok: boolean; error?: string }>;
+  onExtensionsChanged: (callback: (payload: ExtensionScanResponse) => void) => () => void;
+
+  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg
+  pyExec: (payload: PyExecPayload) => Promise<PyExecResponse>;
+  pyGetRuntimeInfo: () => Promise<PyRuntimeInfoResponse>;
+  pyWebAggCommand: (command: Record<string, unknown>) => Promise<PyWebAggResponse>;
+
+  // Extension Debugger & DevTools (`obox.debug`)
+  openDevTools: (mode?: 'right' | 'bottom' | 'undocked' | 'detach') => Promise<boolean>;
+  closeDevTools: () => Promise<boolean>;
+  toggleDevTools: () => Promise<boolean>;
+  getProcessMetrics: () => Promise<DebugProcessMetrics>;
+
+  // Rust NAPI Native Status, Background Task Queue (`obox-tasks`) & Offscreen Renderer (`obox-render`)
+  getNativeInfo: () => Promise<NativeRuntimeStatus>;
+  submitBackgroundTask: (kind: string, payload?: unknown) => Promise<BackgroundTaskSnapshot>;
+  getBackgroundTask: (taskId: string) => Promise<BackgroundTaskSnapshot | null>;
+  listBackgroundTasks: () => Promise<BackgroundTaskSnapshot[]>;
+  cancelBackgroundTask: (taskId: string) => Promise<boolean>;
+  clearFinishedBackgroundTasks: () => Promise<number>;
+  renderWaveformOffscreen: (options: OffscreenWaveformOptions) => Promise<OffscreenRenderFrame>;
+  renderHeatmapOffscreen: (options: OffscreenHeatmapOptions) => Promise<OffscreenRenderFrame>;
+  processRgbaOffscreen: (
+    rgba: Uint8Array,
+    width: number,
+    height: number,
+    options: OffscreenImageFilterOptions,
+  ) => Promise<OffscreenRenderFrame>;
+  encodeRgbaToPng: (rgba: Uint8Array, width: number, height: number) => Promise<Uint8Array>;
+
+  // Native Rust (`index.dll`/`index.so`/`index.dylib`) & Python Nuitka (`index.pyd`/`index.so`) Extension Host
+  activateNativeExtension: (payload: {
+    extensionId: string;
+    runtime: 'rust' | 'python';
+    extensionDir: string;
+    entryRel?: string;
+    contextJson: string;
+  }) => Promise<NativeExtActionOutcome>;
+  invokeNativeExtensionCommand: (payload: {
+    extensionId: string;
+    runtime: 'rust' | 'python';
+    commandId: string;
+    argsJson: string;
+    contextJson?: string;
+  }) => Promise<NativeExtActionOutcome>;
+  deactivateNativeExtension: (payload: {
+    extensionId: string;
+    runtime: 'rust' | 'python';
+  }) => Promise<NativeExtActionOutcome>;
+
+  // Local SQLite3 database API (auto-created inside extension directory)
+  dbOpen: (payload: { extensionId: string; dbName?: string }) => Promise<DbOpenResponse>;
+  dbExec: (payload: {
+    extensionId: string;
+    sql: string;
+    dbName?: string;
+  }) => Promise<DbExecResponse>;
+  dbRun: (payload: {
+    extensionId: string;
+    sql: string;
+    params?: unknown[];
+    dbName?: string;
+  }) => Promise<DbRunResponse>;
+  dbQuery: (payload: {
+    extensionId: string;
+    sql: string;
+    params?: unknown[];
+    dbName?: string;
+  }) => Promise<DbQueryResponse>;
+  dbGet: (payload: {
+    extensionId: string;
+    sql: string;
+    params?: unknown[];
+    dbName?: string;
+  }) => Promise<DbGetResponse>;
+  dbClose: (payload: { extensionId: string; dbName?: string }) => Promise<DbCloseResponse>;
+}
+
+export interface DebugProcessMetrics {
+  pid: number;
+  platform: string;
+  arch: string;
+  uptimeSec: number;
+  nodeVersion: string;
+  electronVersion: string | null;
+  isPackaged: boolean;
+  heapUsedMb: number;
+  heapTotalMb: number;
+  rssMb: number;
+}
+
+export interface NativeRuntimeStatus {
+  loaded: boolean;
+  addonPath: string | null;
+  version?: string;
+  os: string;
+  arch: string;
+  crates: string[];
+}
+
+export type BackgroundTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface BackgroundTaskSnapshot {
+  id: string;
+  kind: string;
+  status: BackgroundTaskStatus;
+  progress: number;
+  message?: string;
+  createdAtMs: number;
+  startedAtMs?: number;
+  finishedAtMs?: number;
+  resultJson?: string;
+  error?: string;
+}
+
+export interface OffscreenWaveformOptions {
+  width: number;
+  height: number;
+  samples: number[];
+  bgRgba?: [number, number, number, number];
+  lineRgba?: [number, number, number, number];
+  gridRgba?: [number, number, number, number];
+  showGrid?: boolean;
+  fillUnderCurve?: boolean;
+}
+
+export interface OffscreenHeatmapOptions {
+  width: number;
+  height: number;
+  cols: number;
+  rows: number;
+  values: number[];
+  colormap?: 'viridis' | 'plasma' | 'inferno' | 'coolwarm' | 'grayscale';
+  minVal?: number;
+  maxVal?: number;
+}
+
+export interface OffscreenImageFilterOptions {
+  targetWidth?: number;
+  targetHeight?: number;
+  grayscale?: boolean;
+  invert?: boolean;
+  brightness?: number;
+  contrast?: number;
+  blurRadius?: number;
+}
+
+export interface OffscreenRenderFrame {
+  width: number;
+  height: number;
+  rgba: Uint8Array;
+  durationMs: number;
+  renderer: string;
+}
+
+export interface PyExecPayload {
+  code: string;
+  globals?: Record<string, unknown>;
+  timeoutMs?: number;
+  forceNative?: boolean;
+}
+
+export interface PyExecResponse {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  resultRepr?: string | null;
+  usesMatplotlib: boolean;
+  recommendedBackend: 'python3.14t-pyo3' | 'matplotlib-webagg';
+  durationMs: number;
+  runtime: string;
+  error?: string;
+}
+
+export interface PyRuntimeInfoResponse {
+  pythonDir: string;
+  pythonExecutable: string | null;
+  pydPath: string | null;
+  ready: boolean;
+  pythonVersion?: string;
+  freeThreaded?: boolean;
+  packages: {
+    numpy: string | null;
+    pandas: string | null;
+    matplotlib: string | null;
+  };
+  error?: string;
+}
+
+export type PyWebAggMessage =
+  | { kind: 'json'; data: Record<string, unknown> }
+  | { kind: 'binary'; mime: string; data: string };
+
+export interface PyWebAggResponse {
+  ok: boolean;
+  stdout?: string;
+  stderr?: string;
+  error?: string | null;
+  durationMs?: number;
+  figureCount?: number;
+  width?: number;
+  height?: number;
+  dpr?: number;
+  subplots?: {
+    left: number;
+    right: number;
+    bottom: number;
+    top: number;
+    wspace: number;
+    hspace: number;
+  };
+  toolbarState?: {
+    mode: 'none' | 'pan' | 'zoom';
+    canBack: boolean;
+    canForward: boolean;
+    subplots: {
+      left: number;
+      right: number;
+      bottom: number;
+      top: number;
+      wspace: number;
+      hspace: number;
+    };
+  };
+  messages?: PyWebAggMessage[];
+  pngBase64?: string;
+  backend?: string;
+}
+
+export interface NativeHostCall {
+  method: string;
+  paramsJson: string;
+}
+
+export interface NativeExtActionOutcome {
+  ok: boolean;
+  entryPath?: string;
+  registeredCommands: string[];
+  hostCalls: NativeHostCall[];
+  resultJson?: string;
+  error?: string;
+}
+
+export interface OixInstallResponse {
+  ok: boolean;
+  canceled?: boolean;
+  installedDir?: string;
+  folderName?: string;
+  extensionId?: string;
+  extensionName?: string;
+  author?: string;
+  manifestRaw?: string;
+  entryFiles?: Record<string, string>;
+  i18nFiles?: Record<string, string>;
+  error?: string;
+}
+
+export interface DbOpenResponse {
+  ok: boolean;
+  dbPath: string;
+  engine: 'rust-rusqlite' | 'node-sqlite' | 'web-localstorage';
+}
+
+export interface DbExecResponse {
+  ok: boolean;
+  dbPath: string;
+}
+
+export interface DbRunResponse {
+  ok: boolean;
+  changes: number;
+  lastInsertRowid: number;
+  dbPath: string;
+}
+
+export interface DbQueryResponse<T = Record<string, unknown>> {
+  ok: boolean;
+  rows: T[];
+  dbPath: string;
+}
+
+export interface DbGetResponse<T = Record<string, unknown>> {
+  ok: boolean;
+  row: T | null;
+  dbPath: string;
+}
+
+export interface DbCloseResponse {
+  ok: boolean;
+  closed: boolean;
+}
+
+export interface MstscLaunchOptions {
+  host: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  domain?: string;
+  saveCredentials?: boolean;
+  screenMode?: 'fullscreen' | 'windowed';
+  fullscreen?: boolean;
+  desktopWidth?: number;
+  desktopHeight?: number;
+  smartSizing?: boolean;
+  dynamicResolution?: boolean;
+  multimon?: boolean;
+  span?: boolean;
+  colorDepth?: number;
+  desktopScaleFactor?: number;
+  displayConnectionBar?: boolean;
+  pinConnectionBar?: boolean;
+  audioMode?: number;
+  audioCaptureMode?: boolean;
+  keyboardHook?: number;
+  redirectClipboard?: boolean;
+  redirectPrinters?: boolean;
+  redirectComPorts?: boolean;
+  redirectSmartCards?: boolean;
+  redirectPosDevices?: boolean;
+  redirectDrives?: string;
+  redirectWebAuthn?: boolean;
+  compression?: boolean;
+  bitmapCache?: boolean;
+  allowFontSmoothing?: boolean;
+  allowDesktopComposition?: boolean;
+  disableWallpaper?: boolean;
+  disableFullWindowDrag?: boolean;
+  disableMenuAnims?: boolean;
+  disableThemes?: boolean;
+  autoReconnection?: boolean;
+  networkAutoDetect?: boolean;
+  connectionType?: number;
+  admin?: boolean;
+  publicMode?: boolean;
+  restrictedAdmin?: boolean;
+  remoteGuard?: boolean;
+  promptForCredentials?: boolean;
+  authenticationLevel?: number;
+  enableCredSspSupport?: boolean;
+  negotiateSecurityLayer?: boolean;
+  gatewayHostname?: string;
+  gatewayUsageMethod?: number;
+  gatewayCredentialSource?: number;
+  gatewayProfileUsageMethod?: number;
+  gatewayBypassLocal?: boolean;
+  alternateShell?: string;
+  shellWorkingDirectory?: string;
+  extraRdpLines?: string;
+}
+
+export interface MstscLaunchResult {
+  ok: boolean;
+  pid?: number;
+  address?: string;
+  rdpFile?: string;
+  error?: string;
+}
+
+declare global {
+  interface Window {
+    electronAPI?: OboxElectronAPI;
+  }
+}

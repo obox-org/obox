@@ -1,0 +1,2271 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>远程桌面</title>
+    <style>
+      :root {
+        --wb-bg: #121417;
+        --wb-surface: #181b20;
+        --wb-surface-elevated: #1e2229;
+        --wb-surface-hover: #252a33;
+        --wb-border: #2a303b;
+        --wb-border-strong: #3a4252;
+        --wb-text: #f3f4f6;
+        --wb-text-secondary: #b6becb;
+        --wb-text-muted: #7c8596;
+        --wb-accent: #3b82f6;
+        --wb-accent-hover: #2563eb;
+        --wb-accent-fg: #ffffff;
+        --wb-accent-soft: rgba(59, 130, 246, 0.14);
+        --wb-input-bg: #111317;
+        --rdp-danger: #ef4444;
+        --rdp-danger-hover: #dc2626;
+        --rdp-danger-soft: rgba(239, 68, 68, 0.14);
+        --rdp-success: #22c55e;
+        --rdp-warn: #f59e0b;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        background: var(--wb-bg);
+        color: var(--wb-text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .app-shell {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        overflow: hidden;
+      }
+
+      /* Header */
+      .header {
+        flex-shrink: 0;
+        padding: 18px 24px 14px;
+        border-bottom: 1px solid var(--wb-border);
+        background: var(--wb-surface);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .header-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .title-block {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      .title-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        background: var(--wb-accent-soft);
+        color: var(--wb-accent);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .title-text {
+        min-width: 0;
+      }
+
+      .title-text h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: var(--wb-text);
+      }
+
+      .meta-line {
+        margin: 2px 0 0;
+        font-size: 12px;
+        color: var(--wb-text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .search-box {
+        position: relative;
+        flex: 1;
+        min-width: 220px;
+        max-width: 360px;
+      }
+
+      .search-box svg {
+        position: absolute;
+        left: 10px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: var(--wb-text-muted);
+        pointer-events: none;
+      }
+
+      .search-input {
+        width: 100%;
+        height: 34px;
+        padding: 0 12px 0 32px;
+        border-radius: 6px;
+        border: 1px solid var(--wb-border);
+        background: var(--wb-input-bg);
+        color: var(--wb-text);
+        font-size: 13px;
+        outline: none;
+        transition: border-color 140ms ease;
+      }
+
+      .search-input:focus {
+        border-color: var(--wb-accent);
+      }
+
+      .search-input::placeholder {
+        color: var(--wb-text-muted);
+      }
+
+      .group-tabs {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        overflow-x: auto;
+        max-width: 100%;
+      }
+
+      .group-tab {
+        height: 30px;
+        padding: 0 10px;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        background: transparent;
+        color: var(--wb-text-muted);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: color 140ms ease, border-color 140ms ease;
+      }
+
+      .group-tab:hover {
+        color: var(--wb-text);
+      }
+
+      .group-tab.active {
+        color: var(--wb-accent);
+        border-bottom-color: var(--wb-accent);
+      }
+
+      /* Platform notice */
+      .platform-notice {
+        padding: 8px 24px;
+        background: var(--wb-surface-elevated);
+        border-bottom: 1px solid var(--wb-border);
+        color: var(--wb-text-secondary);
+        font-size: 12px;
+        display: none;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .platform-notice.visible {
+        display: flex;
+      }
+
+      .platform-notice strong {
+        color: var(--rdp-warn);
+        font-weight: 600;
+      }
+
+      /* Buttons */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 34px;
+        padding: 0 14px;
+        border-radius: 6px;
+        border: 1px solid var(--wb-border);
+        background: var(--wb-surface-elevated);
+        color: var(--wb-text);
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+      }
+
+      .btn:hover:not(:disabled) {
+        background: var(--wb-surface-hover);
+        border-color: var(--wb-border-strong);
+      }
+
+      .btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background: var(--wb-accent);
+        border-color: var(--wb-accent);
+        color: var(--wb-accent-fg);
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--wb-accent-hover);
+        border-color: var(--wb-accent-hover);
+      }
+
+      .btn-danger {
+        background: var(--rdp-danger);
+        border-color: var(--rdp-danger);
+        color: #ffffff;
+      }
+
+      .btn-danger:hover:not(:disabled) {
+        background: var(--rdp-danger-hover);
+        border-color: var(--rdp-danger-hover);
+      }
+
+      .btn-ghost {
+        height: 28px;
+        padding: 0 9px;
+        background: transparent;
+        border-color: transparent;
+        color: var(--wb-text-secondary);
+        font-size: 12px;
+      }
+
+      .btn-ghost:hover:not(:disabled) {
+        background: var(--wb-surface-hover);
+        border-color: var(--wb-border);
+        color: var(--wb-text);
+      }
+
+      .btn-ghost-danger {
+        height: 28px;
+        padding: 0 9px;
+        background: transparent;
+        border-color: transparent;
+        color: var(--wb-text-muted);
+        font-size: 12px;
+      }
+
+      .btn-ghost-danger:hover:not(:disabled) {
+        background: var(--rdp-danger-soft);
+        border-color: rgba(239, 68, 68, 0.3);
+        color: var(--rdp-danger);
+      }
+
+      /* Main Card Canvas */
+      .main-content {
+        flex: 1;
+        overflow-y: auto;
+        padding: 20px 24px 28px;
+      }
+
+      .card-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: 14px;
+      }
+
+      .rdp-card {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 16px;
+        border-radius: 10px;
+        border: 1px solid var(--wb-border);
+        background: var(--wb-surface);
+        cursor: pointer;
+        outline: none;
+        transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+      }
+
+      .rdp-card:hover {
+        border-color: var(--wb-accent);
+        background: var(--wb-surface-elevated);
+        transform: translateY(-1px);
+      }
+
+      .rdp-card:focus-visible {
+        border-color: var(--wb-accent);
+        box-shadow: 0 0 0 2px var(--wb-accent-soft);
+      }
+
+      .card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .card-title-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .card-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 7px;
+        background: var(--wb-surface-elevated);
+        border: 1px solid var(--wb-border);
+        color: var(--wb-accent);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .card-name-wrap {
+        min-width: 0;
+      }
+
+      .card-name {
+        margin: 0;
+        font-size: 14.5px;
+        font-weight: 600;
+        color: var(--wb-text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .card-group {
+        font-size: 11.5px;
+        color: var(--wb-text-muted);
+      }
+
+      .card-connect-hint {
+        font-size: 11.5px;
+        color: var(--wb-accent);
+        opacity: 0;
+        white-space: nowrap;
+        transition: opacity 140ms ease;
+      }
+
+      .rdp-card:hover .card-connect-hint {
+        opacity: 1;
+      }
+
+      .card-desc {
+        margin: 0;
+        font-size: 12.5px;
+        color: var(--wb-text-secondary);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        min-height: 19px;
+      }
+
+      .card-desc.empty {
+        color: var(--wb-text-muted);
+      }
+
+      .card-conn-info {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding-top: 10px;
+        border-top: 1px solid var(--wb-border);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+      }
+
+      .conn-primary {
+        color: var(--wb-text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .conn-secondary {
+        color: var(--wb-text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 11.5px;
+      }
+
+      .card-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--wb-border);
+      }
+
+      .card-stats {
+        font-size: 11px;
+        color: var(--wb-text-muted);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .card-actions {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+
+      /* Empty / Loading State */
+      .empty-state {
+        height: 100%;
+        min-height: 320px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 10px;
+        color: var(--wb-text-muted);
+        padding: 32px;
+      }
+
+      .empty-icon {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        background: var(--wb-surface);
+        border: 1px solid var(--wb-border);
+        color: var(--wb-text-muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .empty-state h2 {
+        margin: 4px 0 0;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--wb-text);
+      }
+
+      .empty-state p {
+        margin: 0 0 8px;
+        max-width: 380px;
+        font-size: 12.5px;
+        color: var(--wb-text-muted);
+      }
+
+      /* Modal Overlay */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.62);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        z-index: 100;
+      }
+
+      .modal-backdrop.open {
+        display: flex;
+      }
+
+      .modal {
+        width: 100%;
+        max-width: 720px;
+        max-height: 90vh;
+        background: var(--wb-surface);
+        border: 1px solid var(--wb-border-strong);
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+      }
+
+      .modal-sm {
+        max-width: 430px;
+      }
+
+      .modal-header {
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--wb-border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .modal-header h3 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--wb-text);
+      }
+
+      .modal-close {
+        width: 28px;
+        height: 28px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--wb-text-muted);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .modal-close:hover {
+        background: var(--wb-surface-hover);
+        color: var(--wb-text);
+      }
+
+      .modal-tabs {
+        display: flex;
+        gap: 4px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--wb-border);
+        background: var(--wb-bg);
+        overflow-x: auto;
+      }
+
+      .modal-tab {
+        padding: 10px 12px;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        background: transparent;
+        color: var(--wb-text-muted);
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .modal-tab:hover {
+        color: var(--wb-text);
+      }
+
+      .modal-tab.active {
+        color: var(--wb-accent);
+        border-bottom-color: var(--wb-accent);
+      }
+
+      .modal-body {
+        padding: 18px 20px;
+        overflow-y: auto;
+        flex: 1;
+      }
+
+      .modal-footer {
+        padding: 12px 20px;
+        border-top: 1px solid var(--wb-border);
+        background: var(--wb-bg);
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+      }
+
+      /* Form Controls */
+      .tab-panel {
+        display: none;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .tab-panel.active {
+        display: flex;
+      }
+
+      .form-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 14px;
+      }
+
+      .form-grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px 14px;
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .field-full {
+        grid-column: 1 / -1;
+      }
+
+      .field label {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--wb-text-secondary);
+      }
+
+      .field label .req {
+        color: var(--rdp-danger);
+        margin-left: 2px;
+      }
+
+      .input,
+      .select,
+      .textarea {
+        width: 100%;
+        padding: 7px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--wb-border);
+        background: var(--wb-input-bg);
+        color: var(--wb-text);
+        font-family: inherit;
+        font-size: 13px;
+        outline: none;
+        transition: border-color 140ms ease;
+      }
+
+      .input,
+      .select {
+        height: 34px;
+      }
+
+      .textarea {
+        min-height: 68px;
+        resize: vertical;
+        line-height: 1.45;
+      }
+
+      .input-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .input:focus,
+      .select:focus,
+      .textarea:focus {
+        border-color: var(--wb-accent);
+      }
+
+      .password-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+
+      .password-wrap .input {
+        padding-right: 36px;
+      }
+
+      .password-toggle {
+        position: absolute;
+        right: 6px;
+        width: 26px;
+        height: 26px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--wb-text-muted);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .password-toggle:hover {
+        color: var(--wb-text);
+        background: var(--wb-surface-hover);
+      }
+
+      .section-heading {
+        font-size: 11.5px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--wb-text-muted);
+        padding-top: 6px;
+        border-top: 1px solid var(--wb-border);
+        margin-top: 4px;
+      }
+
+      .section-heading:first-child {
+        border-top: 0;
+        padding-top: 0;
+        margin-top: 0;
+      }
+
+      .checkbox-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 14px;
+      }
+
+      .check-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--wb-text-secondary);
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .check-item input[type="checkbox"] {
+        width: 15px;
+        height: 15px;
+        accent-color: var(--wb-accent);
+        cursor: pointer;
+        margin: 0;
+      }
+
+      .preset-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .preset-btn {
+        height: 26px;
+        padding: 0 9px;
+        border-radius: 5px;
+        border: 1px solid var(--wb-border);
+        background: var(--wb-surface-elevated);
+        color: var(--wb-text-secondary);
+        font-size: 11.5px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        cursor: pointer;
+      }
+
+      .preset-btn:hover {
+        border-color: var(--wb-accent);
+        color: var(--wb-text);
+      }
+
+      .hint-text {
+        font-size: 11.5px;
+        color: var(--wb-text-muted);
+      }
+
+      /* Detail View */
+      .detail-section {
+        margin-bottom: 16px;
+      }
+
+      .detail-section:last-child {
+        margin-bottom: 0;
+      }
+
+      .detail-section-title {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--wb-text-muted);
+        letter-spacing: 0.03em;
+        margin: 0 0 8px;
+        padding-bottom: 5px;
+        border-bottom: 1px solid var(--wb-border);
+      }
+
+      .detail-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 16px;
+      }
+
+      .detail-row {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .detail-row.full {
+        grid-column: 1 / -1;
+      }
+
+      .detail-label {
+        font-size: 11.5px;
+        color: var(--wb-text-muted);
+      }
+
+      .detail-value {
+        font-size: 13px;
+        color: var(--wb-text);
+        word-break: break-all;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .detail-value.mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Delete Confirmation */
+      .confirm-text {
+        margin: 0 0 10px;
+        font-size: 13px;
+        color: var(--wb-text-secondary);
+        line-height: 1.6;
+      }
+
+      .confirm-target {
+        padding: 10px 12px;
+        border-radius: 7px;
+        border: 1px solid var(--wb-border);
+        background: var(--wb-bg);
+        font-size: 12.5px;
+      }
+
+      .confirm-target strong {
+        display: block;
+        color: var(--wb-text);
+        margin-bottom: 2px;
+      }
+
+      .confirm-target span {
+        color: var(--wb-text-muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Toast */
+      .toast-stack {
+        position: fixed;
+        right: 18px;
+        bottom: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        z-index: 200;
+        pointer-events: none;
+      }
+
+      .toast {
+        padding: 9px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--wb-border-strong);
+        background: var(--wb-surface-elevated);
+        color: var(--wb-text);
+        font-size: 12.5px;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+        max-width: 360px;
+        pointer-events: auto;
+      }
+
+      .toast.error {
+        border-color: rgba(239, 68, 68, 0.5);
+      }
+
+      .toast.success {
+        border-color: rgba(34, 197, 94, 0.5);
+      }
+
+      @media (max-width: 640px) {
+        .header {
+          padding: 14px 16px;
+        }
+        .main-content {
+          padding: 14px 16px;
+        }
+        .form-grid,
+        .form-grid-3,
+        .checkbox-grid,
+        .detail-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="header">
+        <div class="header-top">
+          <div class="title-block">
+            <div class="title-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+              </svg>
+            </div>
+            <div class="title-text">
+              <h1 id="appTitle">远程桌面</h1>
+              <p class="meta-line" id="headerMeta">Windows mstsc · 本地 SQLite3 数据库初始化中...</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn btn-primary" id="btnNewConnection">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>新建连接</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search-box">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              id="searchInput"
+              class="search-input"
+              type="search"
+              placeholder="搜索连接名称、主机地址、用户名或描述..."
+              autocomplete="off"
+            />
+          </div>
+          <div class="group-tabs" id="groupTabs" role="tablist" aria-label="分组筛选"></div>
+        </div>
+      </header>
+
+      <div class="platform-notice" id="platformNotice" role="status">
+        <strong>仅支持 Windows：</strong>
+        <span id="platformNoticeText">
+          当前运行环境不是 Windows 桌面端，连接卡片管理与 SQLite3 数据读写可正常使用，点击卡片调用系统 mstsc.exe 需在 Windows 版 obox 中执行。
+        </span>
+      </div>
+
+      <main class="main-content" id="mainContent">
+        <div class="empty-state" id="loadingState">
+          <p>正在加载本地 SQLite3 连接数据...</p>
+        </div>
+        <div class="card-grid" id="cardGrid" style="display: none"></div>
+        <div class="empty-state" id="emptyState" style="display: none">
+          <div class="empty-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="3" width="20" height="14" rx="2" />
+              <line x1="8" y1="21" x2="16" y2="21" />
+              <line x1="12" y1="17" x2="12" y2="21" />
+            </svg>
+          </div>
+          <h2 id="emptyTitle">还没有远程桌面连接</h2>
+          <p id="emptyDesc">点击下方按钮添加第一台 Windows 远程主机，配置会自动保存到当前扩展目录的 SQLite3 数据库中。</p>
+          <button type="button" class="btn btn-primary" id="btnEmptyAdd">新建连接</button>
+        </div>
+      </main>
+    </div>
+
+    <!-- Create / Edit Connection Modal -->
+    <div class="modal-backdrop" id="editorBackdrop" role="dialog" aria-modal="true" aria-labelledby="editorTitle">
+      <div class="modal">
+        <div class="modal-header">
+          <h3 id="editorTitle">新建远程桌面连接</h3>
+          <button type="button" class="modal-close" data-close-modal="editorBackdrop" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-tabs" role="tablist">
+          <button type="button" class="modal-tab active" data-tab="basic">基础连接</button>
+          <button type="button" class="modal-tab" data-tab="display">显示设置</button>
+          <button type="button" class="modal-tab" data-tab="resources">本地资源与体验</button>
+          <button type="button" class="modal-tab" data-tab="security">安全与网关</button>
+        </div>
+
+        <form id="connectionForm" class="modal-body" novalidate>
+          <input type="hidden" id="f_id" />
+
+          <!-- Tab 1: Basic -->
+          <div class="tab-panel active" data-panel="basic">
+            <div class="form-grid">
+              <div class="field">
+                <label for="f_name">名称<span class="req">*</span></label>
+                <input id="f_name" class="input" type="text" placeholder="例如：生产跳板机-华东01" required />
+              </div>
+              <div class="field">
+                <label for="f_group_name">分组</label>
+                <input id="f_group_name" class="input" type="text" placeholder="默认分组" />
+              </div>
+              <div class="field field-full">
+                <label for="f_description">描述</label>
+                <textarea id="f_description" class="textarea" placeholder="简要说明服务器用途、业务环境或维护备注"></textarea>
+              </div>
+              <div class="field">
+                <label for="f_host">远程主机 (Host / IP)<span class="req">*</span></label>
+                <input id="f_host" class="input input-mono" type="text" placeholder="192.168.1.100 或 server.example.com" required />
+              </div>
+              <div class="field">
+                <label for="f_port">端口 (Port)</label>
+                <input id="f_port" class="input input-mono" type="number" min="1" max="65535" value="3389" />
+              </div>
+              <div class="field">
+                <label for="f_username">用户名 (Username)</label>
+                <input id="f_username" class="input" type="text" placeholder="Administrator" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="f_domain">域 (Domain)</label>
+                <input id="f_domain" class="input" type="text" placeholder="可选，如 CORP" autocomplete="off" />
+              </div>
+              <div class="field field-full">
+                <label for="f_password">密码 (Password)</label>
+                <div class="password-wrap">
+                  <input id="f_password" class="input input-mono" type="password" placeholder="可选；连接时通过 Windows cmdkey 安全注入，卡片上永不展示" autocomplete="new-password" />
+                  <button type="button" class="password-toggle" id="btnToggleFormPwd" title="显示/隐藏密码" aria-label="显示或隐藏密码">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-heading">mstsc 启动开关</div>
+            <div class="checkbox-grid">
+              <label class="check-item">
+                <input type="checkbox" id="f_save_credentials" />
+                <span>保留凭据到 Windows 凭据管理器</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_prompt_for_credentials" />
+                <span>连接时总是提示输入凭据 (/prompt)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_admin_session" />
+                <span>管理员控制台会话 (/admin)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_public_mode" />
+                <span>公用模式运行 (/public)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_restricted_admin" />
+                <span>受限管理员模式 (/restrictedAdmin)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_remote_guard" />
+                <span>Remote Credential Guard (/remoteGuard)</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Tab 2: Display -->
+          <div class="tab-panel" data-panel="display">
+            <div class="form-grid">
+              <div class="field">
+                <label for="f_screen_mode">显示模式</label>
+                <select id="f_screen_mode" class="select">
+                  <option value="fullscreen">全屏模式 (screen mode id: 2)</option>
+                  <option value="windowed">窗口模式 (screen mode id: 1)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="f_color_depth">颜色深度 (session bpp)</label>
+                <select id="f_color_depth" class="select">
+                  <option value="32">最高质量 (32 位)</option>
+                  <option value="24">真彩色 (24 位)</option>
+                  <option value="16">增强色 (16 位)</option>
+                  <option value="15">15 位色</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>快捷分辨率预设</label>
+              <div class="preset-row">
+                <button type="button" class="preset-btn" data-res="1280x720">1280×720</button>
+                <button type="button" class="preset-btn" data-res="1440x900">1440×900</button>
+                <button type="button" class="preset-btn" data-res="1920x1080">1920×1080</button>
+                <button type="button" class="preset-btn" data-res="2560x1440">2560×1440</button>
+                <button type="button" class="preset-btn" data-res="3840x2160">3840×2160</button>
+              </div>
+            </div>
+
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="f_desktop_width">桌面宽度 (px)</label>
+                <input id="f_desktop_width" class="input input-mono" type="number" min="640" max="7680" value="1920" />
+              </div>
+              <div class="field">
+                <label for="f_desktop_height">桌面高度 (px)</label>
+                <input id="f_desktop_height" class="input input-mono" type="number" min="480" max="4320" value="1080" />
+              </div>
+              <div class="field">
+                <label for="f_desktop_scale_factor">DPI 缩放 (%)</label>
+                <select id="f_desktop_scale_factor" class="select">
+                  <option value="100">100%</option>
+                  <option value="125">125%</option>
+                  <option value="150">150%</option>
+                  <option value="175">175%</option>
+                  <option value="200">200%</option>
+                  <option value="250">250%</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="section-heading">窗口与多屏选项</div>
+            <div class="checkbox-grid">
+              <label class="check-item">
+                <input type="checkbox" id="f_smart_sizing" checked />
+                <span>智能缩放窗口内容 (smart sizing)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_dynamic_resolution" checked />
+                <span>随窗口动态调整分辨率</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_multimon" />
+                <span>使用所有显示器 (/multimon)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_span" />
+                <span>跨多显示器合并画面 (/span)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_display_connection_bar" checked />
+                <span>全屏时显示顶部连接栏</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_pin_connection_bar" />
+                <span>固定顶部连接栏</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Tab 3: Local Resources & Experience -->
+          <div class="tab-panel" data-panel="resources">
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="f_audio_mode">远程音频播放</label>
+                <select id="f_audio_mode" class="select">
+                  <option value="0">在此计算机播放</option>
+                  <option value="1">不播放声音</option>
+                  <option value="2">在远程计算机播放</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="f_keyboard_hook">Windows 快捷键应用</label>
+                <select id="f_keyboard_hook" class="select">
+                  <option value="2">仅在全屏时</option>
+                  <option value="1">在此远程计算机</option>
+                  <option value="0">在此本地计算机</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="f_connection_type">连接速度预设</label>
+                <select id="f_connection_type" class="select">
+                  <option value="7">自动检测连接质量</option>
+                  <option value="6">局域网 (10 Mbps+)</option>
+                  <option value="5">高速宽带 (2–10 Mbps)</option>
+                  <option value="4">低速宽带 (256 kbps–2 Mbps)</option>
+                  <option value="3">卫星 / 高延迟网络</option>
+                  <option value="2">低速宽带 (256 kbps)</option>
+                  <option value="1">调制解调器 (56 kbps)</option>
+                </select>
+              </div>
+              <div class="field field-full">
+                <label for="f_redirect_drives">驱动器重定向 (drivestoredirect)</label>
+                <input id="f_redirect_drives" class="input input-mono" type="text" placeholder="留空表示不映射；填写 * 映射全部本地盘，或 C:;D: 指定盘符" />
+              </div>
+            </div>
+
+            <div class="section-heading">设备与外设重定向</div>
+            <div class="checkbox-grid">
+              <label class="check-item">
+                <input type="checkbox" id="f_redirect_clipboard" checked />
+                <span>共享剪贴板 (redirectclipboard)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_audio_capture_mode" />
+                <span>重定向本地麦克风录音</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_redirect_printers" />
+                <span>重定向本地打印机</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_redirect_com_ports" />
+                <span>重定向串行 COM 端口</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_redirect_smart_cards" />
+                <span>重定向智能卡</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_redirect_pos_devices" />
+                <span>重定向 POS 设备</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_redirect_webauthn" checked />
+                <span>重定向 WebAuthn 安全密钥</span>
+              </label>
+            </div>
+
+            <div class="section-heading">性能与视觉体验</div>
+            <div class="checkbox-grid">
+              <label class="check-item">
+                <input type="checkbox" id="f_auto_reconnection" checked />
+                <span>断线自动重连</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_network_auto_detect" checked />
+                <span>自动检测网络带宽</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_compression" checked />
+                <span>启用 RDP 数据流压缩</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_bitmap_cache" checked />
+                <span>启用持久位图缓存</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_allow_font_smoothing" checked />
+                <span>启用字体平滑 (ClearType)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_allow_desktop_composition" checked />
+                <span>启用桌面组合</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_disable_wallpaper" />
+                <span>禁用远程桌面背景壁纸</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_disable_full_window_drag" />
+                <span>拖动时禁用显示窗口内容</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_disable_menu_anims" />
+                <span>禁用菜单与窗口动画</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_disable_themes" />
+                <span>禁用远程视觉主题</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Tab 4: Security, Gateway & Advanced -->
+          <div class="tab-panel" data-panel="security">
+            <div class="form-grid">
+              <div class="field">
+                <label for="f_authentication_level">服务器身份验证级别</label>
+                <select id="f_authentication_level" class="select">
+                  <option value="2">验证失败时警告我 (2)</option>
+                  <option value="0">始终连接且不提示警告 (0)</option>
+                  <option value="1">验证失败时拒绝连接 (1)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="f_gateway_hostname">RD 网关服务器 (Gateway)</label>
+                <input id="f_gateway_hostname" class="input input-mono" type="text" placeholder="可选，如 rdg.example.com" />
+              </div>
+              <div class="field">
+                <label for="f_gateway_usage_method">网关使用方式</label>
+                <select id="f_gateway_usage_method" class="select">
+                  <option value="0">不使用 RD 网关服务器 (0)</option>
+                  <option value="1">始终使用 RD 网关 (1)</option>
+                  <option value="2">本地地址绕过 RD 网关 (2)</option>
+                  <option value="3">使用默认 RD 网关设置 (3)</option>
+                  <option value="4">自动检测网关设置 (4)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="f_gateway_credential_source">网关凭据来源</label>
+                <select id="f_gateway_credential_source" class="select">
+                  <option value="4">允许稍后选择 (4)</option>
+                  <option value="0">要求输入密码 NTLM (0)</option>
+                  <option value="1">智能卡 (1)</option>
+                  <option value="2">使用登录凭据 (2)</option>
+                  <option value="3">提示输入凭据 (3)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="checkbox-grid">
+              <label class="check-item">
+                <input type="checkbox" id="f_enable_credssp" checked />
+                <span>启用 CredSSP / NLA 支持</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="f_negotiate_security_layer" checked />
+                <span>协商安全层 (TLS/Negotiate)</span>
+              </label>
+            </div>
+
+            <div class="section-heading">启动程序与自定义 RDP 参数</div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="f_alternate_shell">连接时启动程序 (alternate shell)</label>
+                <input id="f_alternate_shell" class="input input-mono" type="text" placeholder="可选，如 C:\Tools\app.exe" />
+              </div>
+              <div class="field">
+                <label for="f_shell_working_directory">程序工作目录</label>
+                <input id="f_shell_working_directory" class="input input-mono" type="text" placeholder="可选，如 C:\Tools" />
+              </div>
+              <div class="field field-full">
+                <label for="f_extra_rdp_lines">自定义 .rdp 扩展行（每行一条 key:type:value）</label>
+                <textarea id="f_extra_rdp_lines" class="textarea input-mono" placeholder="例如：&#10;camerastoredirect:s:*&#10;usbdevicestoredirect:s:*"></textarea>
+                <span class="hint-text">仅允许标准 key:s:value 或 key:i:value 格式，非法内容会自动过滤。</span>
+              </div>
+            </div>
+          </div>
+        </form>
+
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="editorBackdrop">取消</button>
+          <button type="button" class="btn btn-primary" id="btnSaveConnection">保存配置</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- View Details Modal -->
+    <div class="modal-backdrop" id="viewerBackdrop" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
+      <div class="modal">
+        <div class="modal-header">
+          <h3 id="viewerTitle">连接详情</h3>
+          <button type="button" class="modal-close" data-close-modal="viewerBackdrop" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body" id="viewerBody"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="viewerBackdrop">关闭</button>
+          <button type="button" class="btn" id="btnViewerEdit">修改配置</button>
+          <button type="button" class="btn btn-primary" id="btnViewerConnect">立即连接</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delete Confirmation Modal -->
+    <div class="modal-backdrop" id="deleteBackdrop" role="dialog" aria-modal="true" aria-labelledby="deleteTitle">
+      <div class="modal modal-sm">
+        <div class="modal-header">
+          <h3 id="deleteTitle">确认删除远程桌面连接</h3>
+          <button type="button" class="modal-close" data-close-modal="deleteBackdrop" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <p class="confirm-text">此操作将从本地 SQLite3 数据库永久删除该连接配置，删除后无法恢复。确认继续吗？</p>
+          <div class="confirm-target">
+            <strong id="deleteTargetName">-</strong>
+            <span id="deleteTargetHost">-</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="deleteBackdrop">取消</button>
+          <button type="button" class="btn btn-danger" id="btnConfirmDelete">确认删除</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+    <script>
+      (function () {
+        var DB_FILE = 'remote-desktop.db';
+        var dbHandle = null;
+        var connections = [];
+        var activeGroup = '__ALL__';
+        var searchQuery = '';
+        var pendingDeleteId = null;
+        var viewingConnectionId = null;
+        var viewerPasswordVisible = false;
+        var runtimeInfo = { platform: 'unknown', isElectron: false };
+
+        var CREATE_TABLE_SQL = [
+          'CREATE TABLE IF NOT EXISTS rdp_connections (',
+          '  id INTEGER PRIMARY KEY AUTOINCREMENT,',
+          '  name TEXT NOT NULL,',
+          "  description TEXT DEFAULT '',",
+          "  group_name TEXT DEFAULT '默认分组',",
+          '  host TEXT NOT NULL,',
+          '  port INTEGER DEFAULT 3389,',
+          "  username TEXT DEFAULT '',",
+          "  password TEXT DEFAULT '',",
+          "  domain TEXT DEFAULT '',",
+          '  save_credentials INTEGER DEFAULT 0,',
+          "  screen_mode TEXT DEFAULT 'fullscreen',",
+          '  desktop_width INTEGER DEFAULT 1920,',
+          '  desktop_height INTEGER DEFAULT 1080,',
+          '  smart_sizing INTEGER DEFAULT 1,',
+          '  dynamic_resolution INTEGER DEFAULT 1,',
+          '  multimon INTEGER DEFAULT 0,',
+          '  span INTEGER DEFAULT 0,',
+          '  color_depth INTEGER DEFAULT 32,',
+          '  desktop_scale_factor INTEGER DEFAULT 100,',
+          '  display_connection_bar INTEGER DEFAULT 1,',
+          '  pin_connection_bar INTEGER DEFAULT 0,',
+          '  audio_mode INTEGER DEFAULT 0,',
+          '  audio_capture_mode INTEGER DEFAULT 0,',
+          '  keyboard_hook INTEGER DEFAULT 2,',
+          '  redirect_clipboard INTEGER DEFAULT 1,',
+          '  redirect_printers INTEGER DEFAULT 0,',
+          '  redirect_com_ports INTEGER DEFAULT 0,',
+          '  redirect_smart_cards INTEGER DEFAULT 0,',
+          '  redirect_pos_devices INTEGER DEFAULT 0,',
+          "  redirect_drives TEXT DEFAULT '',",
+          '  redirect_webauthn INTEGER DEFAULT 1,',
+          '  compression INTEGER DEFAULT 1,',
+          '  bitmap_cache INTEGER DEFAULT 1,',
+          '  allow_font_smoothing INTEGER DEFAULT 1,',
+          '  allow_desktop_composition INTEGER DEFAULT 1,',
+          '  disable_wallpaper INTEGER DEFAULT 0,',
+          '  disable_full_window_drag INTEGER DEFAULT 0,',
+          '  disable_menu_anims INTEGER DEFAULT 0,',
+          '  disable_themes INTEGER DEFAULT 0,',
+          '  auto_reconnection INTEGER DEFAULT 1,',
+          '  network_auto_detect INTEGER DEFAULT 1,',
+          '  connection_type INTEGER DEFAULT 7,',
+          '  admin_session INTEGER DEFAULT 0,',
+          '  public_mode INTEGER DEFAULT 0,',
+          '  restricted_admin INTEGER DEFAULT 0,',
+          '  remote_guard INTEGER DEFAULT 0,',
+          '  prompt_for_credentials INTEGER DEFAULT 0,',
+          '  authentication_level INTEGER DEFAULT 2,',
+          '  enable_credssp INTEGER DEFAULT 1,',
+          '  negotiate_security_layer INTEGER DEFAULT 1,',
+          "  gateway_hostname TEXT DEFAULT '',",
+          '  gateway_usage_method INTEGER DEFAULT 0,',
+          '  gateway_credential_source INTEGER DEFAULT 4,',
+          '  gateway_profile_usage_method INTEGER DEFAULT 1,',
+          "  alternate_shell TEXT DEFAULT '',",
+          "  shell_working_directory TEXT DEFAULT '',",
+          "  extra_rdp_lines TEXT DEFAULT '',",
+          '  connect_count INTEGER DEFAULT 0,',
+          '  last_connected_at INTEGER DEFAULT 0,',
+          '  created_at INTEGER NOT NULL,',
+          '  updated_at INTEGER NOT NULL',
+          ');'
+        ].join('\n');
+
+        function $(id) {
+          return document.getElementById(id);
+        }
+
+        function escapeHtml(val) {
+          return String(val == null ? '' : val)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        }
+
+        function showToast(message, tone) {
+          var stack = $('toastStack');
+          var el = document.createElement('div');
+          el.className = 'toast' + (tone ? ' ' + tone : '');
+          el.textContent = message;
+          stack.appendChild(el);
+          setTimeout(function () {
+            if (el.parentNode) el.parentNode.removeChild(el);
+          }, 3400);
+        }
+
+        function applyThemeTokens(tokens) {
+          if (!tokens || typeof tokens !== 'object') return;
+          var root = document.documentElement;
+          var map = {
+            bg: '--wb-bg',
+            surface: '--wb-surface',
+            surfaceElevated: '--wb-surface-elevated',
+            surfaceHover: '--wb-surface-hover',
+            border: '--wb-border',
+            borderStrong: '--wb-border-strong',
+            text: '--wb-text',
+            textSecondary: '--wb-text-secondary',
+            textMuted: '--wb-text-muted',
+            accent: '--wb-accent',
+            accentHover: '--wb-accent-hover',
+            accentFg: '--wb-accent-fg',
+            accentSoft: '--wb-accent-soft',
+            inputBg: '--wb-input-bg'
+          };
+          Object.keys(map).forEach(function (k) {
+            if (tokens[k]) root.style.setProperty(map[k], tokens[k]);
+          });
+        }
+
+        window.addEventListener('message', function (e) {
+          if (!e.data || typeof e.data !== 'object') return;
+          if (e.data.type === 'obox:theme') {
+            applyThemeTokens(e.data.tokens);
+          }
+        });
+
+        function formatAddress(row) {
+          var host = String(row.host || '').trim();
+          var port = Number(row.port) || 3389;
+          return port === 3389 ? host : host + ':' + port;
+        }
+
+        function formatRelativeTime(ts) {
+          if (!ts) return '尚未连接';
+          var diff = Date.now() - Number(ts);
+          if (diff < 60000) return '刚刚连接';
+          if (diff < 3600000) return Math.floor(diff / 60000) + ' 分钟前';
+          if (diff < 86400000) return Math.floor(diff / 3600000) + ' 小时前';
+          var d = new Date(Number(ts));
+          return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        }
+
+        function updateHeaderMeta() {
+          var dbLabel = dbHandle && dbHandle.dbPath ? dbHandle.dbPath : DB_FILE;
+          var engineLabel = dbHandle && dbHandle.engine === 'rust-rusqlite'
+            ? 'SQLite3 (Native)'
+            : dbHandle && dbHandle.engine === 'node-sqlite'
+              ? 'SQLite3'
+              : 'SQLite3 (预览模式)';
+          $('headerMeta').textContent =
+            'Windows mstsc · ' + connections.length + ' 项连接 · ' + engineLabel + ' · ' + dbLabel;
+        }
+
+        function getFilteredConnections() {
+          var q = searchQuery.trim().toLowerCase();
+          return connections.filter(function (item) {
+            var grp = (item.group_name || '默认分组').trim() || '默认分组';
+            if (activeGroup !== '__ALL__' && grp !== activeGroup) return false;
+            if (!q) return true;
+            var haystack = [
+              item.name,
+              item.description,
+              item.host,
+              String(item.port || 3389),
+              item.username,
+              item.domain,
+              grp
+            ].join(' ').toLowerCase();
+            return haystack.indexOf(q) >= 0;
+          });
+        }
+
+        function renderGroupTabs() {
+          var container = $('groupTabs');
+          var counts = {};
+          connections.forEach(function (c) {
+            var grp = (c.group_name || '默认分组').trim() || '默认分组';
+            counts[grp] = (counts[grp] || 0) + 1;
+          });
+          var groups = Object.keys(counts).sort();
+          if (activeGroup !== '__ALL__' && !counts[activeGroup]) {
+            activeGroup = '__ALL__';
+          }
+
+          var html = '<button type="button" class="group-tab' + (activeGroup === '__ALL__' ? ' active' : '') + '" data-group="__ALL__">全部 (' + connections.length + ')</button>';
+          groups.forEach(function (g) {
+            html += '<button type="button" class="group-tab' + (activeGroup === g ? ' active' : '') + '" data-group="' + escapeHtml(g) + '">' + escapeHtml(g) + ' (' + counts[g] + ')</button>';
+          });
+          container.innerHTML = html;
+        }
+
+        function renderCards() {
+          $('loadingState').style.display = 'none';
+          renderGroupTabs();
+          updateHeaderMeta();
+
+          var list = getFilteredConnections();
+          var grid = $('cardGrid');
+          var empty = $('emptyState');
+
+          if (list.length === 0) {
+            grid.style.display = 'none';
+            empty.style.display = 'flex';
+            if (connections.length > 0) {
+              $('emptyTitle').textContent = '没有匹配的远程桌面连接';
+              $('emptyDesc').textContent = '尝试调整搜索关键词或切换左侧分组筛选。';
+              $('btnEmptyAdd').style.display = 'none';
+            } else {
+              $('emptyTitle').textContent = '还没有远程桌面连接';
+              $('emptyDesc').textContent = '点击下方按钮添加第一台 Windows 远程主机，配置会自动保存到当前扩展目录的 SQLite3 数据库中。';
+              $('btnEmptyAdd').style.display = 'inline-flex';
+            }
+            return;
+          }
+
+          empty.style.display = 'none';
+          grid.style.display = 'grid';
+
+          var html = list.map(function (item) {
+            var addr = formatAddress(item);
+            var userLabel = item.username
+              ? (item.domain && item.username.indexOf('\\') < 0 ? item.domain + '\\' + item.username : item.username)
+              : '未指定用户';
+            var modeLabel = item.screen_mode === 'windowed'
+              ? (item.desktop_width || 1920) + '×' + (item.desktop_height || 1080)
+              : '全屏';
+            var extras = [userLabel, modeLabel];
+            if (Number(item.admin_session)) extras.push('Admin');
+            if (Number(item.multimon)) extras.push('多屏');
+            if (item.gateway_hostname) extras.push('网关');
+
+            var descText = (item.description || '').trim();
+            var groupLabel = (item.group_name || '默认分组').trim() || '默认分组';
+            var statsText = formatRelativeTime(item.last_connected_at) +
+              (Number(item.connect_count) > 0 ? ' · 已连接 ' + Number(item.connect_count) + ' 次' : '');
+
+            // Strictly NO password anywhere on the card
+            return (
+              '<article class="rdp-card" tabindex="0" role="button" data-card-id="' + escapeHtml(item.id) + '" aria-label="连接 ' + escapeHtml(item.name) + '">' +
+                '<div>' +
+                  '<div class="card-head">' +
+                    '<div class="card-title-row">' +
+                      '<div class="card-icon" aria-hidden="true">' +
+                        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+                          '<rect x="2" y="3" width="20" height="14" rx="2" />' +
+                          '<line x1="8" y1="21" x2="16" y2="21" />' +
+                          '<line x1="12" y1="17" x2="12" y2="21" />' +
+                        '</svg>' +
+                      '</div>' +
+                      '<div class="card-name-wrap">' +
+                        '<h2 class="card-name" title="' + escapeHtml(item.name) + '">' + escapeHtml(item.name) + '</h2>' +
+                        '<div class="card-group">' + escapeHtml(groupLabel) + '</div>' +
+                      '</div>' +
+                    '</div>' +
+                    '<span class="card-connect-hint">点击连接 →</span>' +
+                  '</div>' +
+                '</div>' +
+                '<p class="card-desc' + (descText ? '' : ' empty') + '">' + escapeHtml(descText || '暂无描述') + '</p>' +
+                '<div class="card-conn-info">' +
+                  '<div class="conn-primary" title="' + escapeHtml(addr) + '">' + escapeHtml(addr) + '</div>' +
+                  '<div class="conn-secondary" title="' + escapeHtml(extras.join(' · ')) + '">' + escapeHtml(extras.join(' · ')) + '</div>' +
+                '</div>' +
+                '<div class="card-footer">' +
+                  '<span class="card-stats">' + escapeHtml(statsText) + '</span>' +
+                  '<div class="card-actions">' +
+                    '<button type="button" class="btn btn-ghost" data-action="view" data-id="' + escapeHtml(item.id) + '">查看</button>' +
+                    '<button type="button" class="btn btn-ghost" data-action="edit" data-id="' + escapeHtml(item.id) + '">修改</button>' +
+                    '<button type="button" class="btn btn-ghost-danger" data-action="delete" data-id="' + escapeHtml(item.id) + '">删除</button>' +
+                  '</div>' +
+                '</div>' +
+              '</article>'
+            );
+          }).join('');
+
+          grid.innerHTML = html;
+        }
+
+        async function initDatabase() {
+          dbHandle = await window.obox.db.open(DB_FILE);
+          await dbHandle.exec(CREATE_TABLE_SQL);
+          try {
+            runtimeInfo = await window.obox.env.getRuntimeInfo();
+          } catch (err) {
+            runtimeInfo = { platform: 'unknown', isElectron: false };
+          }
+          if (!runtimeInfo.isElectron || runtimeInfo.platform !== 'win32') {
+            $('platformNotice').classList.add('visible');
+          }
+          await loadConnections();
+        }
+
+        async function loadConnections() {
+          var rows = await dbHandle.query(
+            'SELECT * FROM rdp_connections ORDER BY updated_at DESC, id DESC'
+          );
+          connections = Array.isArray(rows) ? rows : [];
+          renderCards();
+        }
+
+        function findById(id) {
+          var target = Number(id);
+          return connections.find(function (c) {
+            return Number(c.id) === target;
+          }) || null;
+        }
+
+        function openModal(id) {
+          $(id).classList.add('open');
+        }
+
+        function closeModal(id) {
+          $(id).classList.remove('open');
+        }
+
+        function setEditorTab(tabName) {
+          document.querySelectorAll('.modal-tab').forEach(function (btn) {
+            btn.classList.toggle('active', btn.getAttribute('data-tab') === tabName);
+          });
+          document.querySelectorAll('.tab-panel').forEach(function (panel) {
+            panel.classList.toggle('active', panel.getAttribute('data-panel') === tabName);
+          });
+        }
+
+        function resetForm(record) {
+          var r = record || {};
+          $('f_id').value = r.id != null ? String(r.id) : '';
+          $('f_name').value = r.name || '';
+          $('f_group_name').value = r.group_name || '默认分组';
+          $('f_description').value = r.description || '';
+          $('f_host').value = r.host || '';
+          $('f_port').value = r.port != null ? String(r.port) : '3389';
+          $('f_username').value = r.username || '';
+          $('f_domain').value = r.domain || '';
+          $('f_password').value = r.password || '';
+          $('f_password').type = 'password';
+
+          $('f_save_credentials').checked = Boolean(Number(r.save_credentials || 0));
+          $('f_prompt_for_credentials').checked = Boolean(Number(r.prompt_for_credentials || 0));
+          $('f_admin_session').checked = Boolean(Number(r.admin_session || 0));
+          $('f_public_mode').checked = Boolean(Number(r.public_mode || 0));
+          $('f_restricted_admin').checked = Boolean(Number(r.restricted_admin || 0));
+          $('f_remote_guard').checked = Boolean(Number(r.remote_guard || 0));
+
+          $('f_screen_mode').value = r.screen_mode || 'fullscreen';
+          $('f_color_depth').value = String(r.color_depth != null ? r.color_depth : 32);
+          $('f_desktop_width').value = String(r.desktop_width != null ? r.desktop_width : 1920);
+          $('f_desktop_height').value = String(r.desktop_height != null ? r.desktop_height : 1080);
+          $('f_desktop_scale_factor').value = String(r.desktop_scale_factor != null ? r.desktop_scale_factor : 100);
+
+          $('f_smart_sizing').checked = r.smart_sizing === undefined ? true : Boolean(Number(r.smart_sizing));
+          $('f_dynamic_resolution').checked = r.dynamic_resolution === undefined ? true : Boolean(Number(r.dynamic_resolution));
+          $('f_multimon').checked = Boolean(Number(r.multimon || 0));
+          $('f_span').checked = Boolean(Number(r.span || 0));
+          $('f_display_connection_bar').checked = r.display_connection_bar === undefined ? true : Boolean(Number(r.display_connection_bar));
+          $('f_pin_connection_bar').checked = Boolean(Number(r.pin_connection_bar || 0));
+
+          $('f_audio_mode').value = String(r.audio_mode != null ? r.audio_mode : 0);
+          $('f_keyboard_hook').value = String(r.keyboard_hook != null ? r.keyboard_hook : 2);
+          $('f_connection_type').value = String(r.connection_type != null ? r.connection_type : 7);
+          $('f_redirect_drives').value = r.redirect_drives || '';
+
+          $('f_redirect_clipboard').checked = r.redirect_clipboard === undefined ? true : Boolean(Number(r.redirect_clipboard));
+          $('f_audio_capture_mode').checked = Boolean(Number(r.audio_capture_mode || 0));
+          $('f_redirect_printers').checked = Boolean(Number(r.redirect_printers || 0));
+          $('f_redirect_com_ports').checked = Boolean(Number(r.redirect_com_ports || 0));
+          $('f_redirect_smart_cards').checked = Boolean(Number(r.redirect_smart_cards || 0));
+          $('f_redirect_pos_devices').checked = Boolean(Number(r.redirect_pos_devices || 0));
+          $('f_redirect_webauthn').checked = r.redirect_webauthn === undefined ? true : Boolean(Number(r.redirect_webauthn));
+
+          $('f_auto_reconnection').checked = r.auto_reconnection === undefined ? true : Boolean(Number(r.auto_reconnection));
+          $('f_network_auto_detect').checked = r.network_auto_detect === undefined ? true : Boolean(Number(r.network_auto_detect));
+          $('f_compression').checked = r.compression === undefined ? true : Boolean(Number(r.compression));
+          $('f_bitmap_cache').checked = r.bitmap_cache === undefined ? true : Boolean(Number(r.bitmap_cache));
+          $('f_allow_font_smoothing').checked = r.allow_font_smoothing === undefined ? true : Boolean(Number(r.allow_font_smoothing));
+          $('f_allow_desktop_composition').checked = r.allow_desktop_composition === undefined ? true : Boolean(Number(r.allow_desktop_composition));
+          $('f_disable_wallpaper').checked = Boolean(Number(r.disable_wallpaper || 0));
+          $('f_disable_full_window_drag').checked = Boolean(Number(r.disable_full_window_drag || 0));
+          $('f_disable_menu_anims').checked = Boolean(Number(r.disable_menu_anims || 0));
+          $('f_disable_themes').checked = Boolean(Number(r.disable_themes || 0));
+
+          $('f_authentication_level').value = String(r.authentication_level != null ? r.authentication_level : 2);
+          $('f_gateway_hostname').value = r.gateway_hostname || '';
+          $('f_gateway_usage_method').value = String(r.gateway_usage_method != null ? r.gateway_usage_method : 0);
+          $('f_gateway_credential_source').value = String(r.gateway_credential_source != null ? r.gateway_credential_source : 4);
+          $('f_enable_credssp').checked = r.enable_credssp === undefined ? true : Boolean(Number(r.enable_credssp));
+          $('f_negotiate_security_layer').checked = r.negotiate_security_layer === undefined ? true : Boolean(Number(r.negotiate_security_layer));
+          $('f_alternate_shell').value = r.alternate_shell || '';
+          $('f_shell_working_directory').value = r.shell_working_directory || '';
+          $('f_extra_rdp_lines').value = r.extra_rdp_lines || '';
+
+          $('editorTitle').textContent = r.id != null ? '修改远程桌面连接' : '新建远程桌面连接';
+          setEditorTab('basic');
+        }
+
+        function collectFormPayload() {
+          var name = $('f_name').value.trim();
+          var host = $('f_host').value.trim();
+          if (!name) {
+            setEditorTab('basic');
+            $('f_name').focus();
+            throw new Error('请填写连接名称。');
+          }
+          if (!host || !/^[a-zA-Z0-9._:\[\]-]{1,253}$/.test(host) || host.charAt(0) === '-') {
+            setEditorTab('basic');
+            $('f_host').focus();
+            throw new Error('请填写合法的远程主机地址（IP 或域名）。');
+          }
+          var port = parseInt($('f_port').value, 10);
+          if (!Number.isFinite(port) || port < 1 || port > 65535) {
+            setEditorTab('basic');
+            $('f_port').focus();
+            throw new Error('端口号必须在 1 到 65535 之间。');
+          }
+          var w = parseInt($('f_desktop_width').value, 10) || 1920;
+          var h = parseInt($('f_desktop_height').value, 10) || 1080;
+
+          return {
+            id: $('f_id').value ? Number($('f_id').value) : null,
+            name: name,
+            description: $('f_description').value.trim(),
+            group_name: $('f_group_name').value.trim() || '默认分组',
+            host: host,
+            port: port,
+            username: $('f_username').value.trim(),
+            password: $('f_password').value,
+            domain: $('f_domain').value.trim(),
+            save_credentials: $('f_save_credentials').checked ? 1 : 0,
+            screen_mode: $('f_screen_mode').value === 'windowed' ? 'windowed' : 'fullscreen',
+            desktop_width: Math.max(640, Math.min(7680, w)),
+            desktop_height: Math.max(480, Math.min(4320, h)),
+            smart_sizing: $('f_smart_sizing').checked ? 1 : 0,
+            dynamic_resolution: $('f_dynamic_resolution').checked ? 1 : 0,
+            multimon: $('f_multimon').checked ? 1 : 0,
+            span: $('f_span').checked ? 1 : 0,
+            color_depth: parseInt($('f_color_depth').value, 10) || 32,
+            desktop_scale_factor: parseInt($('f_desktop_scale_factor').value, 10) || 100,
+            display_connection_bar: $('f_display_connection_bar').checked ? 1 : 0,
+            pin_connection_bar: $('f_pin_connection_bar').checked ? 1 : 0,
+            audio_mode: parseInt($('f_audio_mode').value, 10) || 0,
+            audio_capture_mode: $('f_audio_capture_mode').checked ? 1 : 0,
+            keyboard_hook: parseInt($('f_keyboard_hook').value, 10) || 2,
+            redirect_clipboard: $('f_redirect_clipboard').checked ? 1 : 0,
+            redirect_printers: $('f_redirect_printers').checked ? 1 : 0,
+            redirect_com_ports: $('f_redirect_com_ports').checked ? 1 : 0,
+            redirect_smart_cards: $('f_redirect_smart_cards').checked ? 1 : 0,
+            redirect_pos_devices: $('f_redirect_pos_devices').checked ? 1 : 0,
+            redirect_drives: $('f_redirect_drives').value.trim(),
+            redirect_webauthn: $('f_redirect_webauthn').checked ? 1 : 0,
+            compression: $('f_compression').checked ? 1 : 0,
+            bitmap_cache: $('f_bitmap_cache').checked ? 1 : 0,
+            allow_font_smoothing: $('f_allow_font_smoothing').checked ? 1 : 0,
+            allow_desktop_composition: $('f_allow_desktop_composition').checked ? 1 : 0,
+            disable_wallpaper: $('f_disable_wallpaper').checked ? 1 : 0,
+            disable_full_window_drag: $('f_disable_full_window_drag').checked ? 1 : 0,
+            disable_menu_anims: $('f_disable_menu_anims').checked ? 1 : 0,
+            disable_themes: $('f_disable_themes').checked ? 1 : 0,
+            auto_reconnection: $('f_auto_reconnection').checked ? 1 : 0,
+            network_auto_detect: $('f_network_auto_detect').checked ? 1 : 0,
+            connection_type: parseInt($('f_connection_type').value, 10) || 7,
+            admin_session: $('f_admin_session').checked ? 1 : 0,
+            public_mode: $('f_public_mode').checked ? 1 : 0,
+            restricted_admin: $('f_restricted_admin').checked ? 1 : 0,
+            remote_guard: $('f_remote_guard').checked ? 1 : 0,
+            prompt_for_credentials: $('f_prompt_for_credentials').checked ? 1 : 0,
+            authentication_level: parseInt($('f_authentication_level').value, 10),
+            enable_credssp: $('f_enable_credssp').checked ? 1 : 0,
+            negotiate_security_layer: $('f_negotiate_security_layer').checked ? 1 : 0,
+            gateway_hostname: $('f_gateway_hostname').value.trim(),
+            gateway_usage_method: parseInt($('f_gateway_usage_method').value, 10) || 0,
+            gateway_credential_source: parseInt($('f_gateway_credential_source').value, 10),
+            gateway_profile_usage_method: 1,
+            alternate_shell: $('f_alternate_shell').value.trim(),
+            shell_working_directory: $('f_shell_working_directory').value.trim(),
+            extra_rdp_lines: $('f_extra_rdp_lines').value.trim()
+          };
+        }
+
+        async function saveConnection() {
+          var data;
+          try {
+            data = collectFormPayload();
+          } catch (err) {
+            showToast(err.message || String(err), 'error');
+            return;
+          }
+
+          var now = Date.now();
+          var columns = [
+            'name', 'description', 'group_name', 'host', 'port', 'username', 'password', 'domain',
+            'save_credentials', 'screen_mode', 'desktop_width', 'desktop_height', 'smart_sizing',
+            'dynamic_resolution', 'multimon', 'span', 'color_depth', 'desktop_scale_factor',
+            'display_connection_bar', 'pin_connection_bar', 'audio_mode', 'audio_capture_mode',
+            'keyboard_hook', 'redirect_clipboard', 'redirect_printers', 'redirect_com_ports',
+            'redirect_smart_cards', 'redirect_pos_devices', 'redirect_drives', 'redirect_webauthn',
+            'compression', 'bitmap_cache', 'allow_font_smoothing', 'allow_desktop_composition',
+            'disable_wallpaper', 'disable_full_window_drag', 'disable_menu_anims', 'disable_themes',
+            'auto_reconnection', 'network_auto_detect', 'connection_type', 'admin_session',
+            'public_mode', 'restricted_admin', 'remote_guard', 'prompt_for_credentials',
+            'authentication_level', 'enable_credssp', 'negotiate_security_layer',
+            'gateway_hostname', 'gateway_usage_method', 'gateway_credential_source',
+            'gateway_profile_usage_method', 'alternate_shell', 'shell_working_directory',
+            'extra_rdp_lines', 'updated_at'
+          ];
+          var values = columns.map(function (c) {
+            return c === 'updated_at' ? now : data[c];
+          });
+
+          try {
+            if (data.id != null) {
+              var setSql = columns.map(function (c) { return c + ' = ?'; }).join(', ');
+              await dbHandle.run(
+                'UPDATE rdp_connections SET ' + setSql + ' WHERE id = ?',
+                values.concat([data.id])
+              );
+              showToast('已更新连接配置：' + data.name, 'success');
+            } else {
+              var insertCols = columns.concat(['created_at']);
+              var placeholders = insertCols.map(function () { return '?'; }).join(', ');
+              await dbHandle.run(
+                'INSERT INTO rdp_connections (' + insertCols.join(', ') + ') VALUES (' + placeholders + ')',
+                values.concat([now])
+              );
+              showToast('已创建远程桌面连接：' + data.name, 'success');
+            }
+            closeModal('editorBackdrop');
+            await loadConnections();
+          } catch (err) {
+            showToast('保存失败：' + (err.message || String(err)), 'error');
+          }
+        }
+
+        function renderViewerModal(item) {
+          viewingConnectionId = item.id;
+          $('viewerTitle').textContent = item.name + ' — 连接详情';
+
+          var audioLabels = { 0: '本机播放', 1: '不播放', 2: '远程播放' };
+          var kbLabels = { 0: '本地计算机', 1: '远程计算机', 2: '仅全屏时' };
+          var authLabels = { 0: '始终连接不提示', 1: '验证失败拒绝连接', 2: '验证失败警告' };
+          var gwLabels = { 0: '不使用', 1: '始终使用', 2: '本地绕过', 3: '默认设置', 4: '自动检测' };
+
+          var flags = [];
+          if (Number(item.admin_session)) flags.push('/admin');
+          if (Number(item.public_mode)) flags.push('/public');
+          if (Number(item.restricted_admin)) flags.push('/restrictedAdmin');
+          if (Number(item.remote_guard)) flags.push('/remoteGuard');
+          if (Number(item.prompt_for_credentials)) flags.push('/prompt');
+          if (Number(item.multimon)) flags.push('/multimon');
+          if (Number(item.span)) flags.push('/span');
+
+          var redirects = [];
+          if (Number(item.redirect_clipboard)) redirects.push('剪贴板');
+          if (Number(item.audio_capture_mode)) redirects.push('麦克风');
+          if (Number(item.redirect_printers)) redirects.push('打印机');
+          if (Number(item.redirect_com_ports)) redirects.push('COM 端口');
+          if (Number(item.redirect_smart_cards)) redirects.push('智能卡');
+          if (Number(item.redirect_pos_devices)) redirects.push('POS 设备');
+          if (Number(item.redirect_webauthn)) redirects.push('WebAuthn');
+          if (item.redirect_drives) redirects.push('驱动器 (' + item.redirect_drives + ')');
+
+          var hasPwd = Boolean(item.password && String(item.password).length > 0);
+          var pwdDisplay = !hasPwd
+            ? '未设置'
+            : viewerPasswordVisible
+              ? escapeHtml(item.password)
+              : '••••••••••••';
+
+          var pwdButton = hasPwd
+            ? '<button type="button" class="btn btn-ghost" id="btnToggleViewerPwd">' + (viewerPasswordVisible ? '隐藏' : '显示') + '</button>'
+            : '';
+
+          $('viewerBody').innerHTML =
+            '<div class="detail-section">' +
+              '<h4 class="detail-section-title">基础连接信息</h4>' +
+              '<div class="detail-grid">' +
+                '<div class="detail-row"><span class="detail-label">名称</span><span class="detail-value">' + escapeHtml(item.name) + '</span></div>' +
+                '<div class="detail-row"><span class="detail-label">分组</span><span class="detail-value">' + escapeHtml(item.group_name || '默认分组') + '</span></div>' +
+                '<div class="detail-row"><span class="detail-label">主机与端口</span><span class="detail-value mono">' + escapeHtml(formatAddress(item)) + '</span></div>' +
+                '<div class="detail-row"><span class="detail-label">用户名 / 域</span><span class="detail-value mono">' + escapeHtml((item.domain ? item.domain + '\\' : '') + (item.username || '未指定')) + '</span></div>' +
+                '<div class="detail-row"><span class="detail-label">密码</span><span class="detail-value mono"><span>' + pwdDisplay + '</span>' + pwdButton + '</span></div>' +
+                '<div class="detail-row"><span class="detail-label">凭据保留</span><span class="detail-value">' + (Number(item.save_credentials) ? '保留在 Windows 凭据管理器' : '连接后自动清理临时凭据') + '</span></div>' +
+                '<div class="detail-row full"><span class="detail-label">描述</span><span class="detail-value">' + escapeHtml(item.description || '无') + '</span></div>' +
+                '<div class="detail-row full"><span class="detail-label">命令行开关</span><span class="detail-value mono">' + escapeHtml(flags.length ? flags.join(' ') : '无额外开关') + '</span></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="detail-section">' +
+              '<h4 class="detail-section-title">显示与本地资源</h4>' +
+              '<div class="detail-grid">' +
+                '<div class="detail-row"><span class="detail-label">显示模式与分辨率</span><span class="detail-value mono">' + escapeHtml((item.screen_mode === 'windowed' ? '窗口' : '全屏') + ' · ' + (item.desktop_width || 1920) + '×' + (item.desktop_height || 1080) + ' · ' + (item.color_depth || 32) + 'bpp · ' + (item.desktop_scale_factor || 100) + '%') + '</span></div>' +
+                '<div class="detail-row"><span class="detail-label">音频 / 快捷键</span><span class="detail-value">' + escapeHtml((audioLabels[Number(item.audio_mode)] || '本机播放') + ' · ' + (kbLabels[Number(item.keyboard_hook)] || '仅全屏时')) + '</span></div>' +
+                '<div class="detail-row full"><span class="detail-label">重定向资源</span><span class="detail-value">' + escapeHtml(redirects.length ? redirects.join('、') : '未启用') + '</span></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="detail-section">' +
+              '<h4 class="detail-section-title">安全、网关与高级</h4>' +
+              '<div class="detail-grid">' +
+                '<div class="detail-row"><span class="detail-label">身份验证 / CredSSP</span><span class="detail-value">' + escapeHtml((authLabels[Number(item.authentication_level)] || '默认') + ' · ' + (Number(item.enable_credssp) ? '启用 CredSSP' : '禁用 CredSSP')) + '</span></div>' +
+                '<div class="detail-row"><span class="detail-label">RD 网关</span><span class="detail-value mono">' + escapeHtml(item.gateway_hostname ? item.gateway_hostname + ' (' + (gwLabels[Number(item.gateway_usage_method)] || '') + ')' : '未配置') + '</span></div>' +
+                (item.alternate_shell ? '<div class="detail-row full"><span class="detail-label">启动程序</span><span class="detail-value mono">' + escapeHtml(item.alternate_shell) + (item.shell_working_directory ? ' @ ' + escapeHtml(item.shell_working_directory) : '') + '</span></div>' : '') +
+                (item.extra_rdp_lines ? '<div class="detail-row full"><span class="detail-label">自定义 .rdp 参数</span><span class="detail-value mono">' + escapeHtml(item.extra_rdp_lines) + '</span></div>' : '') +
+              '</div>' +
+            '</div>';
+
+          var toggleBtn = $('btnToggleViewerPwd');
+          if (toggleBtn) {
+            toggleBtn.addEventListener('click', function () {
+              viewerPasswordVisible = !viewerPasswordVisible;
+              renderViewerModal(item);
+            });
+          }
+        }
+
+        function openViewer(id) {
+          var item = findById(id);
+          if (!item) return;
+          viewerPasswordVisible = false;
+          renderViewerModal(item);
+          openModal('viewerBackdrop');
+        }
+
+        function openDeleteConfirm(id) {
+          var item = findById(id);
+          if (!item) return;
+          pendingDeleteId = item.id;
+          $('deleteTargetName').textContent = item.name;
+          $('deleteTargetHost').textContent = formatAddress(item) + (item.username ? ' · ' + item.username : '');
+          openModal('deleteBackdrop');
+        }
+
+        async function confirmDelete() {
+          if (pendingDeleteId == null) return;
+          var target = findById(pendingDeleteId);
+          try {
+            await dbHandle.run('DELETE FROM rdp_connections WHERE id = ?', [pendingDeleteId]);
+            pendingDeleteId = null;
+            closeModal('deleteBackdrop');
+            await loadConnections();
+            showToast('已删除连接：' + (target ? target.name : ''), 'success');
+          } catch (err) {
+            showToast('删除失败：' + (err.message || String(err)), 'error');
+          }
+        }
+
+        async function connectItem(id) {
+          var item = findById(id);
+          if (!item) return;
+
+          var options = {
+            host: item.host,
+            port: Number(item.port) || 3389,
+            username: item.username || undefined,
+            password: item.password || undefined,
+            domain: item.domain || undefined,
+            saveCredentials: Boolean(Number(item.save_credentials)),
+            screenMode: item.screen_mode === 'windowed' ? 'windowed' : 'fullscreen',
+            fullscreen: item.screen_mode !== 'windowed',
+            desktopWidth: Number(item.desktop_width) || 1920,
+            desktopHeight: Number(item.desktop_height) || 1080,
+            smartSizing: Boolean(Number(item.smart_sizing)),
+            dynamicResolution: Boolean(Number(item.dynamic_resolution)),
+            multimon: Boolean(Number(item.multimon)),
+            span: Boolean(Number(item.span)),
+            colorDepth: Number(item.color_depth) || 32,
+            desktopScaleFactor: Number(item.desktop_scale_factor) || 100,
+            displayConnectionBar: Boolean(Number(item.display_connection_bar)),
+            pinConnectionBar: Boolean(Number(item.pin_connection_bar)),
+            audioMode: Number(item.audio_mode) || 0,
+            audioCaptureMode: Boolean(Number(item.audio_capture_mode)),
+            keyboardHook: Number(item.keyboard_hook != null ? item.keyboard_hook : 2),
+            redirectClipboard: Boolean(Number(item.redirect_clipboard)),
+            redirectPrinters: Boolean(Number(item.redirect_printers)),
+            redirectComPorts: Boolean(Number(item.redirect_com_ports)),
+            redirectSmartCards: Boolean(Number(item.redirect_smart_cards)),
+            redirectPosDevices: Boolean(Number(item.redirect_pos_devices)),
+            redirectDrives: item.redirect_drives || undefined,
+            redirectWebAuthn: Boolean(Number(item.redirect_webauthn)),
+            compression: Boolean(Number(item.compression)),
+            bitmapCache: Boolean(Number(item.bitmap_cache)),
+            allowFontSmoothing: Boolean(Number(item.allow_font_smoothing)),
+            allowDesktopComposition: Boolean(Number(item.allow_desktop_composition)),
+            disableWallpaper: Boolean(Number(item.disable_wallpaper)),
+            disableFullWindowDrag: Boolean(Number(item.disable_full_window_drag)),
+            disableMenuAnims: Boolean(Number(item.disable_menu_anims)),
+            disableThemes: Boolean(Number(item.disable_themes)),
+            autoReconnection: Boolean(Number(item.auto_reconnection)),
+            networkAutoDetect: Boolean(Number(item.network_auto_detect)),
+            connectionType: Number(item.connection_type) || 7,
+            admin: Boolean(Number(item.admin_session)),
+            publicMode: Boolean(Number(item.public_mode)),
+            restrictedAdmin: Boolean(Number(item.restricted_admin)),
+            remoteGuard: Boolean(Number(item.remote_guard)),
+            promptForCredentials: Boolean(Number(item.prompt_for_credentials)),
+            authenticationLevel: Number(item.authentication_level != null ? item.authentication_level : 2),
+            enableCredSspSupport: Boolean(Number(item.enable_credssp)),
+            negotiateSecurityLayer: Boolean(Number(item.negotiate_security_layer)),
+            gatewayHostname: item.gateway_hostname || undefined,
+            gatewayUsageMethod: Number(item.gateway_usage_method) || 0,
+            gatewayCredentialSource: Number(item.gateway_credential_source != null ? item.gateway_credential_source : 4),
+            gatewayProfileUsageMethod: Number(item.gateway_profile_usage_method != null ? item.gateway_profile_usage_method : 1),
+            alternateShell: item.alternate_shell || undefined,
+            shellWorkingDirectory: item.shell_working_directory || undefined,
+            extraRdpLines: item.extra_rdp_lines || undefined
+          };
+
+          showToast('正在启动远程桌面：' + item.name + ' (' + formatAddress(item) + ') ...');
+
+          try {
+            var res = await window.obox.env.launchMstsc(options);
+            if (res && res.ok) {
+              var now = Date.now();
+              await dbHandle.run(
+                'UPDATE rdp_connections SET connect_count = ?, last_connected_at = ? WHERE id = ?',
+                [Number(item.connect_count || 0) + 1, now, item.id]
+              );
+              await loadConnections();
+              showToast('已启动 mstsc 连接：' + item.name, 'success');
+            } else {
+              showToast((res && res.error) || '无法启动远程桌面连接。', 'error');
+            }
+          } catch (err) {
+            showToast('连接失败：' + (err.message || String(err)), 'error');
+          }
+        }
+
+        // Event Bindings
+        $('btnNewConnection').addEventListener('click', function () {
+          resetForm(null);
+          openModal('editorBackdrop');
+          setTimeout(function () { $('f_name').focus(); }, 30);
+        });
+
+        $('btnEmptyAdd').addEventListener('click', function () {
+          resetForm(null);
+          openModal('editorBackdrop');
+          setTimeout(function () { $('f_name').focus(); }, 30);
+        });
+
+        $('searchInput').addEventListener('input', function (e) {
+          searchQuery = e.target.value || '';
+          renderCards();
+        });
+
+        $('groupTabs').addEventListener('click', function (e) {
+          var btn = e.target.closest('[data-group]');
+          if (!btn) return;
+          activeGroup = btn.getAttribute('data-group') || '__ALL__';
+          renderCards();
+        });
+
+        $('cardGrid').addEventListener('click', function (e) {
+          var actionBtn = e.target.closest('[data-action]');
+          if (actionBtn) {
+            e.stopPropagation();
+            var act = actionBtn.getAttribute('data-action');
+            var id = actionBtn.getAttribute('data-id');
+            if (act === 'view') openViewer(id);
+            else if (act === 'edit') {
+              var rec = findById(id);
+              if (rec) {
+                resetForm(rec);
+                openModal('editorBackdrop');
+              }
+            } else if (act === 'delete') {
+              openDeleteConfirm(id);
+            }
+            return;
+          }
+          var card = e.target.closest('[data-card-id]');
+          if (card) {
+            connectItem(card.getAttribute('data-card-id'));
+          }
+        });
+
+        $('cardGrid').addEventListener('keydown', function (e) {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          if (e.target.closest('button')) return;
+          var card = e.target.closest('[data-card-id]');
+          if (card) {
+            e.preventDefault();
+            connectItem(card.getAttribute('data-card-id'));
+          }
+        });
+
+        document.querySelectorAll('.modal-tab').forEach(function (tab) {
+          tab.addEventListener('click', function () {
+            setEditorTab(tab.getAttribute('data-tab'));
+          });
+        });
+
+        document.querySelectorAll('[data-res]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var parts = btn.getAttribute('data-res').split('x');
+            $('f_desktop_width').value = parts[0];
+            $('f_desktop_height').value = parts[1];
+            $('f_screen_mode').value = 'windowed';
+          });
+        });
+
+        $('btnToggleFormPwd').addEventListener('click', function () {
+          var input = $('f_password');
+          input.type = input.type === 'password' ? 'text' : 'password';
+        });
+
+        $('btnSaveConnection').addEventListener('click', saveConnection);
+        $('btnConfirmDelete').addEventListener('click', confirmDelete);
+
+        $('btnViewerEdit').addEventListener('click', function () {
+          if (viewingConnectionId == null) return;
+          var rec = findById(viewingConnectionId);
+          closeModal('viewerBackdrop');
+          if (rec) {
+            resetForm(rec);
+            openModal('editorBackdrop');
+          }
+        });
+
+        $('btnViewerConnect').addEventListener('click', function () {
+          if (viewingConnectionId == null) return;
+          var targetId = viewingConnectionId;
+          closeModal('viewerBackdrop');
+          connectItem(targetId);
+        });
+
+        document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            closeModal(btn.getAttribute('data-close-modal'));
+          });
+        });
+
+        document.querySelectorAll('.modal-backdrop').forEach(function (backdrop) {
+          backdrop.addEventListener('click', function (e) {
+            if (e.target === backdrop) backdrop.classList.remove('open');
+          });
+        });
+
+        window.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape') {
+            ['deleteBackdrop', 'viewerBackdrop', 'editorBackdrop'].forEach(closeModal);
+          }
+        });
+
+        // Boot
+        initDatabase().catch(function (err) {
+          $('loadingState').innerHTML =
+            '<h2>本地数据库初始化失败</h2><p>' + escapeHtml(err.message || String(err)) + '</p>';
+          showToast('数据库初始化失败：' + (err.message || String(err)), 'error');
+        });
+      })();
+    </script>
+  </body>
+</html>

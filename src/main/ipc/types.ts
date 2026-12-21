@@ -1,0 +1,38 @@
+import type { ExtensionSqliteManager } from '../db/sqliteManager';
+import type { createNativeExtensionManager } from '../extensions/nativeExtManager';
+import type { ElectronBrowserWindow, ElectronModule, WindowPreferences } from '../types';
+import type { createChildWindowManager } from '../windows/childWindowManager';
+
+export interface ExtensionScanBundle {
+  directory: string;
+  userDirectory: string;
+  entries: unknown[];
+}
+
+export interface RegisterIpcDeps {
+  app?: ElectronModule['app'];
+  ipcMain: ElectronModule['ipcMain'];
+  dialog: ElectronModule['dialog'];
+  shell: ElectronModule['shell'];
+  clipboard: ElectronModule['clipboard'];
+  getMainWindow: () => ElectronBrowserWindow | null;
+  broadcastToAllWindows: (channel: string, payload?: unknown) => void;
+  childManager: ReturnType<typeof createChildWindowManager>;
+  onHandleMainWindowClose: () => Promise<void>;
+  onEnterLauncherMode: () => Promise<void>;
+  onHideLauncher: () => void;
+  onShowMainWindow: () => void;
+  onResizeLauncher: (height: number) => void;
+  onUpdateWindowPreferences: (prefs: Partial<WindowPreferences>) => void;
+  onQuitApp: () => void;
+  systemExtensionsDir: string;
+  getUserExtensionsDir: () => string;
+  setUserExtensionsDir: (dir: string) => void;
+  collectAllExtensions: () => Promise<ExtensionScanBundle>;
+  nativeExtManager: ReturnType<typeof createNativeExtensionManager>;
+  sqliteManager: ExtensionSqliteManager;
+}
+
+export function asRecord<T extends object>(value: unknown): Partial<T> {
+  return (value && typeof value === 'object' ? value : {}) as Partial<T>;
+}

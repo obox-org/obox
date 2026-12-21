@@ -1,0 +1,547 @@
+import type { PyWebAggMessage, PyWebAggResponse } from '../../../preload/index.d';
+import { getElectronBridge } from './electronBridge';
+
+export type MplToolbarMode = 'none' | 'pan' | 'zoom';
+
+export interface MplSubplotParams {
+  left: number;
+  right: number;
+  bottom: number;
+  top: number;
+  wspace: number;
+  hspace: number;
+}
+
+export interface MplToolbarState {
+  mode: MplToolbarMode;
+  canBack: boolean;
+  canForward: boolean;
+  subplots: MplSubplotParams;
+}
+
+export interface MplThemeStyle {
+  dark: boolean;
+  bg: string;
+  surface: string;
+  text: string;
+  muted: string;
+  border: string;
+  accent: string;
+}
+
+export interface MplRenderResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  figureCount: number;
+  subplots: MplSubplotParams;
+  error?: string;
+}
+
+export interface MplLoadProgress {
+  stage: 'idle' | 'loading-runtime' | 'loading-packages' | 'ready' | 'error';
+  message: string;
+}
+
+const DEFAULT_SUBPLOTS: MplSubplotParams = {
+  left: 0.125,
+  right: 0.9,
+  bottom: 0.11,
+  top: 0.88,
+  wspace: 0.2,
+  hspace: 0.2,
+};
+
+const DEFAULT_TOOLBAR_STATE: MplToolbarState = {
+  mode: 'none',
+  canBack: false,
+  canForward: false,
+  subplots: { ...DEFAULT_SUBPLOTS },
+};
+
+const progressListeners = new Set<(p: MplLoadProgress) => void>();
+let currentProgress: MplLoadProgress = { stage: 'idle', message: '' };
+
+function emitProgress(next: MplLoadProgress): void {
+  currentProgress = next;
+  progressListeners.forEach((fn) => fn(next));
+}
+
+export function subscribeMplProgress(listener: (p: MplLoadProgress) => void): () => void {
+  progressListeners.add(listener);
+  listener(currentProgress);
+  return () => {
+    progressListeners.delete(listener);
+  };
+}
+
+interface ActiveWebAggSurface {
+  wrapper: HTMLDivElement;
+  canvas: HTMLCanvasElement;
+  rubberband: HTMLCanvasElement;
+  cssWidth: number;
+  cssHeight: number;
+  dpr: number;
+  imageMode: 'full' | 'diff';
+  onCoordinatesChange?: (coords: string) => void;
+  onToolbarStateChange?: (state: MplToolbarState) => void;
+  dispose: () => void;
+}
+
+let activeSurface: ActiveWebAggSurface | null = null;
+
+function mapWebAggCursor(cursorCode: unknown): string {
+  switch (Number(cursorCode)) {
+    case 0:
+      return 'pointer';
+    case 1:
+      return 'default';
+    case 2:
+      return 'crosshair';
+    case 3:
+      return 'move';
+    case 4:
+      return 'wait';
+    case 5:
+      return 'ew-resize';
+    case 6:
+      return 'ns-resize';
+    default:
+      return 'default';
+  }
+}
+
+function getEventModifiers(ev: MouseEvent | WheelEvent | KeyboardEvent): string[] {
+  const mods: string[] = [];
+  if (ev.ctrlKey) mods.push('ctrl');
+  if (ev.altKey) mods.push('alt');
+  if (ev.shiftKey) mods.push('shift');
+  if (ev.metaKey) mods.push('super');
+  return mods;
+}
+
+function resizeCanvasElements(
+  surface: ActiveWebAggSurface,
+  cssWidth: number,
+  cssHeight: number,
+  dpr: number,
+): void {
+  const safeW = Math.max(1, Math.round(cssWidth));
+  const safeH = Math.max(1, Math.round(cssHeight));
+  const safeDpr = Math.max(1, Math.min(3, dpr || 1));
+  const pxW = Math.max(1, Math.round(safeW * safeDpr));
+  const pxH = Math.max(1, Math.round(safeH * safeDpr));
+
+  surface.cssWidth = safeW;
+  surface.cssHeight = safeH;
+  surface.dpr = safeDpr;
+
+  surface.wrapper.style.width = `${safeW}px`;
+  surface.wrapper.style.height = `${safeH}px`;
+
+  if (surface.canvas.width !== pxW || surface.canvas.height !== pxH) {
+    surface.canvas.width = pxW;
+    surface.canvas.height = pxH;
+  }
+  surface.canvas.style.width = `${safeW}px`;
+  surface.canvas.style.height = `${safeH}px`;
+
+  if (surface.rubberband.width !== pxW || surface.rubberband.height !== pxH) {
+    surface.rubberband.width = pxW;
+    surface.rubberband.height = pxH;
+  }
+  surface.rubberband.style.width = `${safeW}px`;
+  surface.rubberband.style.height = `${safeH}px`;
+}
+
+function drawPngToCanvas(
+  surface: ActiveWebAggSurface,
+  base64Png: string,
+  mode: 'full' | 'diff',
+): Promise<void> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const ctx = surface.canvas.getContext('2d');
+      if (ctx) {
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          if (
+            surface.canvas.width !== img.naturalWidth ||
+            surface.canvas.height !== img.naturalHeight
+          ) {
+            surface.canvas.width = img.naturalWidth;
+            surface.canvas.height = img.naturalHeight;
+            surface.rubberband.width = img.naturalWidth;
+            surface.rubberband.height = img.naturalHeight;
+          }
+        }
+        if (mode === 'full') {
+          ctx.clearRect(0, 0, surface.canvas.width, surface.canvas.height);
+        }
+        ctx.drawImage(img, 0, 0);
+      }
+      resolve();
+    };
+    img.onerror = () => resolve();
+    img.src = `data:image/png;base64,${base64Png}`;
+  });
+}
+
+function drawRubberband(
+  surface: ActiveWebAggSurface,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): void {
+  const ctx = surface.rubberband.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, surface.rubberband.width, surface.rubberband.height);
+
+  if (x0 < 0 || y0 < 0 || x1 < 0 || y1 < 0) return;
+  const h = surface.rubberband.height;
+  const rx = Math.min(x0, x1);
+  const ry = Math.min(h - y0, h - y1);
+  const rw = Math.abs(x1 - x0);
+  const rh = Math.abs(y1 - y0);
+  if (rw < 1 && rh < 1) return;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(59, 130, 246, 0.14)';
+  ctx.strokeStyle = 'rgba(59, 130, 246, 0.92)';
+  ctx.lineWidth = Math.max(1, surface.dpr);
+  ctx.setLineDash([4 * surface.dpr, 3 * surface.dpr]);
+  ctx.fillRect(rx, ry, rw, rh);
+  ctx.strokeRect(rx, ry, rw, rh);
+  ctx.restore();
+}
+
+async function applyWebAggResponse(
+  surface: ActiveWebAggSurface | null,
+  res: PyWebAggResponse,
+): Promise<MplToolbarState> {
+  if (surface) {
+    if (res.width && res.height) {
+      resizeCanvasElements(surface, res.width, res.height, res.dpr ?? surface.dpr);
+    }
+    const messages: PyWebAggMessage[] = Array.isArray(res.messages) ? res.messages : [];
+    for (const msg of messages) {
+      if (msg.kind === 'json') {
+        const data = msg.data;
+        const type = data.type;
+        if (type === 'image_mode') {
+          surface.imageMode = data.mode === 'diff' ? 'diff' : 'full';
+        } else if (type === 'message') {
+          surface.onCoordinatesChange?.(String(data.message ?? ''));
+        } else if (type === 'cursor') {
+          surface.rubberband.style.cursor = mapWebAggCursor(data.cursor);
+        } else if (type === 'rubberband') {
+          drawRubberband(
+            surface,
+            Number(data.x0 ?? -1),
+            Number(data.y0 ?? -1),
+            Number(data.x1 ?? -1),
+            Number(data.y1 ?? -1),
+          );
+        } else if (type === 'resize') {
+          const size = Array.isArray(data.size) ? data.size : null;
+          if (size && size.length >= 2) {
+            resizeCanvasElements(surface, Number(size[0]), Number(size[1]), surface.dpr);
+          }
+        }
+      } else if (msg.kind === 'binary' && msg.data) {
+        await drawPngToCanvas(surface, msg.data, surface.imageMode);
+      }
+    }
+  }
+
+  const nextState: MplToolbarState = res.toolbarState
+    ? {
+        mode: res.toolbarState.mode,
+        canBack: Boolean(res.toolbarState.canBack),
+        canForward: Boolean(res.toolbarState.canForward),
+        subplots: { ...DEFAULT_SUBPLOTS, ...(res.toolbarState.subplots ?? {}) },
+      }
+    : { ...DEFAULT_TOOLBAR_STATE };
+
+  surface?.onToolbarStateChange?.(nextState);
+  return nextState;
+}
+
+function mountWebAggSurface(
+  container: HTMLElement,
+  dpr: number,
+  callbacks: {
+    onCoordinatesChange?: (coords: string) => void;
+    onToolbarStateChange?: (state: MplToolbarState) => void;
+  },
+): ActiveWebAggSurface {
+  if (activeSurface) {
+    activeSurface.dispose();
+    activeSurface = null;
+  }
+
+  container.innerHTML = '';
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'relative inline-block select-none outline-none';
+  wrapper.tabIndex = 0;
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'block rounded-md shadow-sm';
+
+  const rubberband = document.createElement('canvas');
+  rubberband.className = 'absolute inset-0 block rounded-md';
+
+  wrapper.appendChild(canvas);
+  wrapper.appendChild(rubberband);
+  container.appendChild(wrapper);
+
+  let disposed = false;
+  let inFlight = false;
+  let pendingMotionEvent: Record<string, unknown> | null = null;
+  const eventQueue: Record<string, unknown>[] = [];
+
+  const surface: ActiveWebAggSurface = {
+    wrapper,
+    canvas,
+    rubberband,
+    cssWidth: 640,
+    cssHeight: 420,
+    dpr,
+    imageMode: 'full',
+    onCoordinatesChange: callbacks.onCoordinatesChange,
+    onToolbarStateChange: callbacks.onToolbarStateChange,
+    dispose: () => {
+      disposed = true;
+      rubberband.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      rubberband.removeEventListener('wheel', onWheel);
+      rubberband.removeEventListener('contextmenu', onContextMenu);
+      wrapper.removeEventListener('keydown', onKeyDown);
+      wrapper.removeEventListener('keyup', onKeyUp);
+    },
+  };
+
+  const pumpQueue = async () => {
+    if (inFlight || disposed) return;
+    inFlight = true;
+    try {
+      while (!disposed) {
+        let nextEv = eventQueue.shift();
+        if (!nextEv && pendingMotionEvent) {
+          nextEv = pendingMotionEvent;
+          pendingMotionEvent = null;
+        }
+        if (!nextEv) break;
+        const res = await getElectronBridge().pyWebAggCommand({ op: 'event', event: nextEv });
+        if (!disposed && res.ok) {
+          await applyWebAggResponse(surface, res);
+        }
+      }
+    } finally {
+      inFlight = false;
+      if (!disposed && (eventQueue.length > 0 || pendingMotionEvent)) {
+        void pumpQueue();
+      }
+    }
+  };
+
+  const enqueueEvent = (ev: Record<string, unknown>, coalesceMotion = false) => {
+    if (disposed) return;
+    if (coalesceMotion) {
+      pendingMotionEvent = ev;
+    } else {
+      eventQueue.push(ev);
+    }
+    void pumpQueue();
+  };
+
+  const getMousePayload = (type: string, ev: MouseEvent) => {
+    const rect = rubberband.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) * surface.dpr;
+    const y = (ev.clientY - rect.top) * surface.dpr;
+    return {
+      type,
+      x,
+      y,
+      button: ev.button,
+      buttons: ev.buttons,
+      modifiers: getEventModifiers(ev),
+      guiEvent: null,
+    };
+  };
+
+  let pointerActive = false;
+
+  const onMouseDown = (ev: MouseEvent) => {
+    pointerActive = true;
+    wrapper.focus({ preventScroll: true });
+    enqueueEvent(getMousePayload('button_press', ev));
+  };
+
+  const onMouseMove = (ev: MouseEvent) => {
+    const rect = rubberband.getBoundingClientRect();
+    const inside =
+      ev.clientX >= rect.left &&
+      ev.clientX <= rect.right &&
+      ev.clientY >= rect.top &&
+      ev.clientY <= rect.bottom;
+    if (!inside && !pointerActive) return;
+    enqueueEvent(getMousePayload('motion_notify', ev), true);
+  };
+
+  const onMouseUp = (ev: MouseEvent) => {
+    if (!pointerActive) return;
+    pointerActive = false;
+    enqueueEvent(getMousePayload('button_release', ev));
+  };
+
+  const onWheel = (ev: WheelEvent) => {
+    ev.preventDefault();
+    const rect = rubberband.getBoundingClientRect();
+    enqueueEvent({
+      type: 'scroll',
+      x: (ev.clientX - rect.left) * surface.dpr,
+      y: (ev.clientY - rect.top) * surface.dpr,
+      step: ev.deltaY < 0 ? 1 : -1,
+      button: ev.deltaY < 0 ? 'up' : 'down',
+      buttons: ev.buttons,
+      modifiers: getEventModifiers(ev),
+      guiEvent: null,
+    });
+  };
+
+  const onContextMenu = (ev: MouseEvent) => {
+    ev.preventDefault();
+  };
+
+  const onKeyDown = (ev: KeyboardEvent) => {
+    enqueueEvent({
+      type: 'key_press',
+      key: ev.key,
+      modifiers: getEventModifiers(ev),
+      guiEvent: null,
+    });
+  };
+
+  const onKeyUp = (ev: KeyboardEvent) => {
+    enqueueEvent({
+      type: 'key_release',
+      key: ev.key,
+      modifiers: getEventModifiers(ev),
+      guiEvent: null,
+    });
+  };
+
+  rubberband.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('mousemove', onMouseMove);
+  window.addEventListener('mouseup', onMouseUp);
+  rubberband.addEventListener('wheel', onWheel, { passive: false });
+  rubberband.addEventListener('contextmenu', onContextMenu);
+  wrapper.addEventListener('keydown', onKeyDown);
+  wrapper.addEventListener('keyup', onKeyUp);
+
+  activeSurface = surface;
+  return surface;
+}
+
+export async function renderMatplotlibToCanvas(options: {
+  code: string;
+  container: HTMLElement;
+  theme?: MplThemeStyle | { classic: true };
+  onCoordinatesChange?: (coords: string) => void;
+  onToolbarStateChange?: (state: MplToolbarState) => void;
+}): Promise<MplRenderResult> {
+  const started = performance.now();
+  const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+
+  emitProgress({
+    stage: 'loading-runtime',
+    message: 'Connecting to Rust PyO3 (.pyd) + Matplotlib WebAgg...',
+  });
+
+  const surface = mountWebAggSurface(options.container, dpr, {
+    onCoordinatesChange: options.onCoordinatesChange,
+    onToolbarStateChange: options.onToolbarStateChange,
+  });
+
+  try {
+    const res = await getElectronBridge().pyWebAggCommand({
+      op: 'render',
+      code: options.code,
+      theme: options.theme ?? { classic: true },
+      dpr,
+    });
+
+    if (!res.ok) {
+      const errMsg = res.error || res.stderr || 'Matplotlib WebAgg render failed';
+      emitProgress({ stage: 'error', message: errMsg });
+      return {
+        ok: false,
+        stdout: res.stdout ?? '',
+        stderr: res.stderr ?? errMsg,
+        durationMs: Math.round(res.durationMs ?? performance.now() - started),
+        figureCount: res.figureCount ?? 0,
+        subplots: { ...DEFAULT_SUBPLOTS },
+        error: errMsg,
+      };
+    }
+
+    const toolbarState = await applyWebAggResponse(surface, res);
+    emitProgress({ stage: 'ready', message: 'Matplotlib WebAgg ready' });
+
+    return {
+      ok: true,
+      stdout: res.stdout ?? '',
+      stderr: res.stderr ?? '',
+      durationMs: Math.round(res.durationMs ?? performance.now() - started),
+      figureCount: res.figureCount ?? 0,
+      subplots: res.subplots ? { ...DEFAULT_SUBPLOTS, ...res.subplots } : toolbarState.subplots,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    emitProgress({ stage: 'error', message: errMsg });
+    return {
+      ok: false,
+      stdout: '',
+      stderr: errMsg,
+      durationMs: Math.round(performance.now() - started),
+      figureCount: 0,
+      subplots: { ...DEFAULT_SUBPLOTS },
+      error: errMsg,
+    };
+  }
+}
+
+export async function invokeMplToolbarAction(
+  action: 'home' | 'back' | 'forward' | 'pan' | 'zoom',
+): Promise<MplToolbarState> {
+  const res = await getElectronBridge().pyWebAggCommand({ op: 'toolbar', action });
+  return applyWebAggResponse(activeSurface, res);
+}
+
+export async function getMplToolbarState(): Promise<MplToolbarState> {
+  const res = await getElectronBridge().pyWebAggCommand({ op: 'get_state' });
+  return applyWebAggResponse(activeSurface, res);
+}
+
+export async function adjustMplSubplots(params: MplSubplotParams): Promise<MplToolbarState> {
+  const res = await getElectronBridge().pyWebAggCommand({ op: 'subplots', params });
+  return applyWebAggResponse(activeSurface, res);
+}
+
+export async function toggleMplGrid(enabled: boolean): Promise<void> {
+  const res = await getElectronBridge().pyWebAggCommand({ op: 'grid', enabled });
+  await applyWebAggResponse(activeSurface, res);
+}
+
+export async function exportMplFigurePngBase64(dpi = 200): Promise<string> {
+  const res = await getElectronBridge().pyWebAggCommand({ op: 'export_png', dpi });
+  if (!res.ok) {
+    throw new Error(res.error || 'Failed to export PNG from Matplotlib WebAgg');
+  }
+  return res.pngBase64 ?? '';
+}

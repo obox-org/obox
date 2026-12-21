@@ -1,0 +1,210 @@
+import { getOboxNativeAddon, getOboxNativeAddonPath } from '../native/oboxNative';
+import {
+  execPythonNative,
+  getPythonRuntimeInfo,
+  invokeMatplotlibWebAgg,
+} from '../python/pyRuntime';
+import { asRecord, type RegisterIpcDeps } from './types';
+
+function requireNativeAddon() {
+  const native = getOboxNativeAddon();
+  if (!native) {
+    throw new Error('Rust NAPI native addon is not loaded. Run "npm run build:native".');
+  }
+  return native;
+}
+
+function toNodeBuffer(bytes?: Uint8Array): Buffer {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array();
+  return Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength);
+}
+
+function mapFrameResponse(frame: {
+  width: number;
+  height: number;
+  rgba: Buffer | Uint8Array;
+  durationMs: number;
+  renderer: string;
+}) {
+  return {
+    width: frame.width,
+    height: frame.height,
+    rgba: new Uint8Array(frame.rgba),
+    durationMs: frame.durationMs,
+    renderer: frame.renderer,
+  };
+}
+
+function registerPythonAndDebugHandlers(deps: RegisterIpcDeps): void {
+  const { ipcMain } = deps;
+
+  ipcMain.handle('py:exec', async (_event, rawPayload) => {
+    const payload = asRecord<{
+      code?: string;
+      globals?: Record<string, unknown>;
+      timeoutMs?: number;
+      forceNative?: boolean;
+    }>(rawPayload);
+    return execPythonNative(
+      String(payload.code ?? ''),
+      {
+        globals: payload.globals,
+        timeoutMs: payload.timeoutMs,
+        forceNative: payload.forceNative,
+      },
+      deps.app,
+    );
+  });
+
+  ipcMain.handle('py:runtime-info', async () => getPythonRuntimeInfo(deps.app));
+
+  ipcMain.handle('py:webagg', async (_event, rawCommand) => {
+    const command = asRecord<Record<string, unknown>>(rawCommand);
+    return invokeMatplotlibWebAgg(command, deps.app);
+  });
+
+  ipcMain.handle('debug:open-devtools', (_event, rawMode) => {
+    const win = deps.getMainWindow();
+    if (!win || win.isDestroyed()) return false;
+    const mode =
+      rawMode === 'bottom' || rawMode === 'undocked' || rawMode === 'detach' ? rawMode : 'right';
+    win.webContents.openDevTools?.({ mode });
+    return true;
+  });
+
+  ipcMain.handle('debug:close-devtools', () => {
+    const win = deps.getMainWindow();
+    if (!win || win.isDestroyed()) return false;
+    win.webContents.closeDevTools?.();
+    return true;
+  });
+
+  ipcMain.handle('debug:toggle-devtools', () => {
+    const win = deps.getMainWindow();
+    if (!win || win.isDestroyed()) return false;
+    if (win.webContents.isDevToolsOpened?.()) {
+      win.webContents.closeDevTools?.();
+      return false;
+    }
+    win.webContents.openDevTools?.({ mode: 'right' });
+    return true;
+  });
+
+  ipcMain.handle('debug:get-process-metrics', () => {
+    const mem = process.memoryUsage();
+    return {
+      pid: process.pid,
+      platform: process.platform,
+      arch: process.arch,
+      uptimeSec: Math.round(process.uptime()),
+      nodeVersion: process.versions.node,
+      electronVersion: process.versions.electron ?? null,
+      isPackaged: Boolean(deps.app?.isPackaged),
+      heapUsedMb: Number((mem.heapUsed / 1048576).toFixed(2)),
+      heapTotalMb: Number((mem.heapTotal / 1048576).toFixed(2)),
+      rssMb: Number((mem.rss / 1048576).toFixed(2)),
+    };
+  });
+}
+
+function registerTaskQueueHandlers(deps: RegisterIpcDeps): void {
+  const { ipcMain } = deps;
+
+  ipcMain.handle('native:info', () => {
+    const native = getOboxNativeAddon();
+    if (!native) {
+      return {
+        loaded: false,
+        addonPath: null,
+        os: process.platform,
+        arch: process.arch,
+        crates: [],
+      };
+    }
+    return { loaded: true, addonPath: getOboxNativeAddonPath(), ...native.nativeInfo() };
+  });
+
+  ipcMain.handle('tasks:submit', (_event, rawKind, rawPayload) => {
+    const native = requireNativeAddon();
+    if (typeof native.submitBackgroundTask !== 'function') {
+      throw new Error('Rust NAPI task queue unavailable.');
+    }
+    const payloadJson =
+      rawPayload === undefined
+        ? undefined
+        : typeof rawPayload === 'string'
+          ? rawPayload
+          : JSON.stringify(rawPayload);
+    return native.submitBackgroundTask(String(rawKind || ''), payloadJson);
+  });
+
+  ipcMain.handle('tasks:get', (_event, rawTaskId) =>
+    getOboxNativeAddon()?.getBackgroundTask?.(String(rawTaskId || '')) ?? null,
+  );
+  ipcMain.handle('tasks:list', () => getOboxNativeAddon()?.listBackgroundTasks?.() ?? []);
+  ipcMain.handle('tasks:cancel', (_event, rawTaskId) =>
+    getOboxNativeAddon()?.cancelBackgroundTask?.(String(rawTaskId || '')) ?? false,
+  );
+  ipcMain.handle('tasks:clear-finished', () =>
+    getOboxNativeAddon()?.clearFinishedBackgroundTasks?.() ?? 0,
+  );
+}
+
+function registerOffscreenRenderHandlers(deps: RegisterIpcDeps): void {
+  const { ipcMain } = deps;
+
+  ipcMain.handle('render:waveform', async (_event, rawOpts) => {
+    const native = requireNativeAddon();
+    const opts = asRecord<Parameters<typeof native.renderWaveformOffscreenAsync>[0]>(rawOpts);
+    return mapFrameResponse(
+      await native.renderWaveformOffscreenAsync(
+        opts as Parameters<typeof native.renderWaveformOffscreenAsync>[0],
+      ),
+    );
+  });
+
+  ipcMain.handle('render:heatmap', async (_event, rawOpts) => {
+    const native = requireNativeAddon();
+    const opts = asRecord<Parameters<typeof native.renderHeatmapOffscreenAsync>[0]>(rawOpts);
+    return mapFrameResponse(
+      await native.renderHeatmapOffscreenAsync(
+        opts as Parameters<typeof native.renderHeatmapOffscreenAsync>[0],
+      ),
+    );
+  });
+
+  ipcMain.handle('render:process-rgba', async (_event, rawPayload) => {
+    const native = requireNativeAddon();
+    const payload = asRecord<{
+      rgba?: Uint8Array;
+      width?: number;
+      height?: number;
+      options?: Parameters<typeof native.processRgbaOffscreenAsync>[3];
+    }>(rawPayload);
+    return mapFrameResponse(
+      await native.processRgbaOffscreenAsync(
+        toNodeBuffer(payload.rgba),
+        Number(payload.width ?? 0),
+        Number(payload.height ?? 0),
+        payload.options ?? {},
+      ),
+    );
+  });
+
+  ipcMain.handle('render:encode-png', async (_event, rawPayload) => {
+    const native = requireNativeAddon();
+    const payload = asRecord<{ rgba?: Uint8Array; width?: number; height?: number }>(rawPayload);
+    const pngBuf = await native.encodeRgbaToPngAsync(
+      toNodeBuffer(payload.rgba),
+      Number(payload.width ?? 0),
+      Number(payload.height ?? 0),
+    );
+    return new Uint8Array(pngBuf);
+  });
+}
+
+export function registerNativeIpcHandlers(deps: RegisterIpcDeps): void {
+  registerPythonAndDebugHandlers(deps);
+  registerTaskQueueHandlers(deps);
+  registerOffscreenRenderHandlers(deps);
+}

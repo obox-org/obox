@@ -1,0 +1,114 @@
+{
+  "id": "theme-pack.community",
+  "name": {
+    "zh-CN": "精选工作台主题包",
+    "en-US": "Curated Workbench Themes",
+    "ja-JP": "厳選ワークベンチテーマ"
+  },
+  "author": "community",
+  "publisher": "community",
+  "source": "user",
+  "version": "1.0.0",
+  "description": {
+    "zh-CN": "注册北欧暮蓝 (Nordic Dusk)、暖麻羊皮 (Warm Linen) 与纯黑碳素 (Midnight Carbon) 三套主题。",
+    "en-US": "Registers Nordic Dusk, Warm Linen Light, and Midnight Carbon themes into obox Settings.",
+    "ja-JP": "Nordic Dusk、Warm Linen、Midnight Carbon の3テーマを追加。"
+  },
+  "icon": "Palette",
+  "category": "themes",
+  "main": "extensions.js",
+  "contributes": {
+    "themes": [
+      {
+        "id": "nordic-dusk",
+        "label": {
+          "zh-CN": "北欧暮蓝 (Nordic Dusk)",
+          "en-US": "Nordic Dusk",
+          "ja-JP": "ノルディック・ダスク"
+        },
+        "type": "dark",
+        "tokens": {
+          "bg": "#1c212b",
+          "surface": "#232936",
+          "surfaceElevated": "#2a3140",
+          "surfaceHover": "#313a4c",
+          "titlebar": "#171b24",
+          "activitybar": "#1b202a",
+          "sidebar": "#1f2531",
+          "statusbar": "#171b24",
+          "statusbarText": "#9fb0c9",
+          "border": "#2f3747",
+          "borderStrong": "#404b61",
+          "text": "#eceff4",
+          "textSecondary": "#b6c2d4",
+          "textMuted": "#7f8ea6",
+          "accent": "#5ea1d7",
+          "accentHover": "#4a8ec6",
+          "accentFg": "#0f1722",
+          "accentSoft": "rgba(94, 161, 215, 0.16)",
+          "inputBg": "#191e28"
+        }
+      },
+      {
+        "id": "solarized-linen",
+        "label": {
+          "zh-CN": "暖麻羊皮 (Warm Linen)",
+          "en-US": "Warm Linen Light",
+          "ja-JP": "ウォームリネン"
+        },
+        "type": "light",
+        "tokens": {
+          "bg": "#f6f3ec",
+          "surface": "#fbf9f4",
+          "surfaceElevated": "#efeae0",
+          "surfaceHover": "#e7e1d4",
+          "titlebar": "#ece7dc",
+          "activitybar": "#f0ebe1",
+          "sidebar": "#f3efe6",
+          "statusbar": "#ece7dc",
+          "statusbarText": "#57534e",
+          "border": "#dfd9cc",
+          "borderStrong": "#c9c0ae",
+          "text": "#1c1917",
+          "textSecondary": "#57534e",
+          "textMuted": "#78716c",
+          "accent": "#0f766e",
+          "accentHover": "#115e59",
+          "accentFg": "#ffffff",
+          "accentSoft": "rgba(15, 118, 110, 0.12)",
+          "inputBg": "#ffffff"
+        }
+      },
+      {
+        "id": "midnight-carbon",
+        "label": {
+          "zh-CN": "纯黑碳素 (Midnight Carbon)",
+          "en-US": "Midnight Carbon",
+          "ja-JP": "ミッドナイト・カーボン"
+        },
+        "type": "dark",
+        "tokens": {
+          "bg": "#090a0c",
+          "surface": "#111317",
+          "surfaceElevated": "#181b21",
+          "surfaceHover": "#20242c",
+          "titlebar": "#060709",
+          "activitybar": "#0b0d10",
+          "sidebar": "#0d0f13",
+          "statusbar": "#060709",
+          "statusbarText": "#a3aab8",
+          "border": "#22262f",
+          "borderStrong": "#343a47",
+          "text": "#f5f7fa",
+          "textSecondary": "#b2b9c6",
+          "textMuted": "#767e8e",
+          "accent": "#d97706",
+          "accentHover": "#b45309",
+          "accentFg": "#ffffff",
+          "accentSoft": "rgba(217, 119, 6, 0.16)",
+          "inputBg": "#0c0e11"
+        }
+      }
+    ]
+  }
+}

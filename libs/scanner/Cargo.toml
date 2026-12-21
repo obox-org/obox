@@ -1,0 +1,11 @@
+[package]
+name = "obox-scanner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Parallel Rust extension directory scanner for obox system and user extensions"
+
+[dependencies]
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

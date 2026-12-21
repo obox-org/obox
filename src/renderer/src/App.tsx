@@ -1,0 +1,337 @@
+import { Copy, Minus, Pin, PinOff, Square, X } from 'lucide-react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { ExtensionContextProvider } from './api/context/ExtensionReactContext';
+import { ActivityBar } from './components/ActivityBar';
+
+const ExtensionDebugPanel = lazy(() => import('./components/ExtensionDebugPanel'));
+import { CommandPalette } from './components/CommandPalette';
+import { OboxApiOverlays } from './components/OboxApiOverlays';
+import { QuickLauncherBar } from './components/QuickLauncherBar';
+import { SandboxMicroApp } from './components/SandboxMicroApp';
+import { StatusBar } from './components/StatusBar';
+import { SystemTrayDock } from './components/SystemTrayDock';
+import { TitleBar } from './components/TitleBar';
+import { WindowManager } from './components/WindowManager';
+import { WorkbenchProvider, useWorkbench } from './core/ExtensionHost';
+import { usePaletteActions } from './core/hooks/usePaletteActions';
+import { WorkbenchIcon } from './core/iconRegistry';
+
+/**
+ * Standalone top-level window view when Electron opens an independent floating window process
+ * (`--obox-floating-window` -> `#window?appId=...`).
+ */
+function ChildAppWindowShell({ appId }: { appId: string }) {
+  const { registeredApps, activeTheme, locale, electronBridge, getExtensionContext, rt, t } =
+    useWorkbench();
+  const entry = registeredApps.find((item) => item.app.id === appId);
+  const app = entry?.app;
+  const extContext = entry ? getExtensionContext(entry.extensionId) : null;
+
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [isPinned, setIsPinned] = useState(false);
+
+  useEffect(() => {
+    void electronBridge
+      .getWindowState()
+      .then((state) => {
+        setIsMaximized(state.isMaximized);
+        setIsPinned(state.isPinned);
+      })
+      .catch(() => {});
+    return electronBridge.onMaximizeChange((max) => setIsMaximized(max));
+  }, [electronBridge]);
+
+  const handleTogglePin = async () => {
+    const next = await electronBridge.togglePin();
+    setIsPinned(next);
+  };
+
+  const handleToggleMaximize = async () => {
+    const next = await electronBridge.toggleMaximize();
+    setIsMaximized(next);
+  };
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-[var(--wb-bg)] text-[var(--wb-text)] overflow-hidden">
+      <header
+        onDoubleClick={() => void handleToggleMaximize()}
+        className="h-9 shrink-0 px-3 flex items-center justify-between gap-2 bg-[var(--wb-titlebar)] border-b border-[var(--wb-border)] select-none electron-drag"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {app && (
+            <WorkbenchIcon name={app.icon} className="w-4 h-4 text-[var(--wb-accent)] shrink-0" />
+          )}
+          <span className="text-xs font-semibold truncate">{app ? rt(app.name) : appId}</span>
+        </div>
+
+        <div className="flex items-center gap-0.5 shrink-0 electron-no-drag">
+          <button
+            type="button"
+            onClick={() => void handleTogglePin()}
+            title={isPinned ? t('titlebar.unpin') : t('titlebar.pin')}
+            className={`p-1.5 rounded transition-colors cursor-pointer ${
+              isPinned
+                ? 'text-[var(--wb-accent)] bg-[var(--wb-accent-soft)]'
+                : 'text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
+            }`}
+          >
+            {isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => void electronBridge.minimize()}
+            title={t('titlebar.minimize')}
+            className="p-1.5 rounded text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleToggleMaximize()}
+            title={isMaximized ? t('titlebar.restore') : t('titlebar.maximize')}
+            className="p-1.5 rounded text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
+          >
+            {isMaximized ? <Copy className="w-3 h-3" /> : <Square className="w-3 h-3" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => void electronBridge.close()}
+            title={t('common.close')}
+            className="p-1.5 rounded text-[var(--wb-text-secondary)] hover:text-white hover:bg-red-600 transition-colors cursor-pointer"
+            aria-label="Close"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </header>
+      <main className="flex-1 min-h-0 overflow-hidden">
+        {app ? (
+          app.component ? (
+            <ExtensionContextProvider value={extContext}>
+              <Suspense
+                fallback={
+                  <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
+                    Loading {appId}...
+                  </div>
+                }
+              >
+                <app.component
+                  appId={app.id}
+                  instanceId={`native-${app.id}`}
+                  mode="window"
+                  locale={locale}
+                  themeType={activeTheme.type}
+                  context={extContext ?? undefined}
+                  close={() => void electronBridge.close()}
+                  switchMode={() => {}}
+                />
+              </Suspense>
+            </ExtensionContextProvider>
+          ) : (
+            <SandboxMicroApp app={app} theme={activeTheme} locale={locale} />
+          )
+        ) : (
+          <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
+            Loading {appId}...
+          </div>
+        )}
+      </main>
+      <OboxApiOverlays />
+    </div>
+  );
+}
+
+function OboxWorkbenchShell() {
+  const {
+    activeView,
+    registeredViews,
+    getExtensionContext,
+    debugPanelOpen,
+    settings,
+    electronBridge,
+    toasts,
+    dismissToast,
+  } = useWorkbench();
+  const { executePayload } = usePaletteActions();
+
+  const [compactPreview, setCompactPreview] = useState(false);
+  const [launcherOnlyMode, setLauncherOnlyMode] = useState(false);
+  const [launcherBarVisible, setLauncherBarVisible] = useState(true);
+  const [launcherFocusKey, setLauncherFocusKey] = useState(0);
+
+  const routeMode = useMemo(() => {
+    if (typeof window === 'undefined') return { type: 'main' as const };
+    const hash = window.location.hash;
+    if (hash === '#launcher') return { type: 'launcher' as const };
+    if (hash.startsWith('#window?')) {
+      const params = new URLSearchParams(hash.slice('#window?'.length));
+      const appId = params.get('appId');
+      if (appId) return { type: 'child' as const, appId };
+    }
+    return { type: 'main' as const };
+  }, []);
+
+  // Listen to commands dispatched from Electron's standalone `#launcher` window
+  useEffect(() => {
+    if (routeMode.type !== 'main') return;
+    return electronBridge.onLauncherAction((payload) => {
+      executePayload(payload);
+    });
+  }, [electronBridge, executePayload, routeMode.type]);
+
+  if (routeMode.type === 'launcher') {
+    return <QuickLauncherBar standalone />;
+  }
+
+  if (routeMode.type === 'child') {
+    return <ChildAppWindowShell appId={routeMode.appId} />;
+  }
+
+  // Web preview: clicking Close hides the full workbench to Tray (and shows Quick Launcher if enabled)
+  if (!electronBridge.isElectron && launcherOnlyMode) {
+    const showQuickLauncher = Boolean(settings['window.quickLauncher.enabled']) && launcherBarVisible;
+    return (
+      <div className="h-screen w-screen relative overflow-hidden bg-[var(--wb-bg)] text-[var(--wb-text)] flex flex-col items-center pt-[16vh] px-4">
+        {showQuickLauncher && (
+          <QuickLauncherBar
+            key={launcherFocusKey}
+            standalone={false}
+            onRestoreMain={() => setLauncherOnlyMode(false)}
+            onCloseLauncher={() => setLauncherBarVisible(false)}
+          />
+        )}
+
+        <SystemTrayDock
+          isMainVisible={false}
+          showQuickLauncherAction={Boolean(settings['window.quickLauncher.enabled'])}
+          onOpenMain={() => setLauncherOnlyMode(false)}
+          onFocusLauncher={() => {
+            setLauncherBarVisible(true);
+            setLauncherFocusKey((k) => k + 1);
+          }}
+        />
+      </div>
+    );
+  }
+
+  const activeViewDef =
+    registeredViews.find((v) => v.id === activeView) ?? registeredViews[0];
+  const ActiveViewComponent = activeViewDef?.component;
+  const activeViewContext = activeViewDef ? getExtensionContext(activeViewDef.extensionId) : null;
+
+  return (
+    <div
+      className={`h-screen w-screen flex items-center justify-center bg-[var(--wb-titlebar)] transition-all duration-200 ${
+        compactPreview ? 'p-6' : 'p-0'
+      }`}
+    >
+      <div
+        className={`flex flex-col w-full h-full bg-[var(--wb-bg)] text-[var(--wb-text)] overflow-hidden ${
+          compactPreview
+            ? 'max-w-[1200px] max-h-[780px] rounded-xl border border-[var(--wb-border-strong)] shadow-2xl'
+            : ''
+        }`}
+      >
+        {/* Top: Custom Frameless Title Bar */}
+        <TitleBar
+          isCompactPreview={compactPreview}
+          onToggleCompactPreview={() => setCompactPreview((prev) => !prev)}
+          onEnterLauncherMode={() => {
+            setLauncherBarVisible(Boolean(settings['window.quickLauncher.enabled']));
+            setLauncherOnlyMode(true);
+          }}
+        />
+
+        {/* Middle: Icon-Only Left Activity Bar + Right System-Extension Content Area */}
+        <div className="flex-1 min-h-0 flex overflow-hidden relative">
+          <ActivityBar />
+
+          <main className="flex-1 min-w-0 h-full overflow-hidden bg-[var(--wb-bg)]">
+            {ActiveViewComponent ? (
+              <ExtensionContextProvider value={activeViewContext}>
+                <Suspense
+                  fallback={
+                    <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
+                      Loading view...
+                    </div>
+                  }
+                >
+                  <ActiveViewComponent />
+                </Suspense>
+              </ExtensionContextProvider>
+            ) : (
+              <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
+                Loading obox extensions...
+              </div>
+            )}
+          </main>
+        </div>
+
+        {/* Bottom: Extensible Status Bar */}
+        <StatusBar />
+      </div>
+
+      {/* Independent Floating Windows, Modal Dialogs, and `obox.window.openWindow` Windows */}
+      <WindowManager />
+
+      {/* Quick Command Palette (Ctrl+K) */}
+      <CommandPalette />
+
+      {/* On-demand Extension Debugger (Ctrl+Shift+D) */}
+      {debugPanelOpen && (
+        <Suspense fallback={null}>
+          <ExtensionDebugPanel />
+        </Suspense>
+      )}
+
+      {/* Interactive API Overlays (QuickPick, InputBox, Progress) */}
+      <OboxApiOverlays />
+
+      {/* Workbench Toasts & Actionable Notifications (`obox.window.show*Message`) */}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-10 right-4 z-50 flex flex-col gap-2 max-w-sm">
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className="px-3.5 py-2.5 rounded-lg border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] text-xs shadow-xl flex flex-col gap-2"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span>{toast.message}</span>
+                <button
+                  type="button"
+                  onClick={() => dismissToast(toast.id)}
+                  className="text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] cursor-pointer shrink-0"
+                  aria-label="Dismiss"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {toast.actions && toast.actions.length > 0 && (
+                <div className="flex items-center justify-end gap-1.5">
+                  {toast.actions.map((action) => (
+                    <button
+                      key={action}
+                      type="button"
+                      onClick={() => toast.onAction?.(action)}
+                      className="px-2.5 py-1 rounded bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] text-[11px] font-medium cursor-pointer"
+                    >
+                      {action}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <WorkbenchProvider>
+      <OboxWorkbenchShell />
+    </WorkbenchProvider>
+  );
+}

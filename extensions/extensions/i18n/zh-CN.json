@@ -1,0 +1,5 @@
+{
+  "ext.name": "扩展管理 (系统扩展)",
+  "ext.description": "obox 独立系统扩展 (extensions/extensions.obox)，管理本地已安装扩展与 .oix 用户扩展包安装（禁止安装系统扩展）。",
+  "nav.title": "扩展管理"
+}

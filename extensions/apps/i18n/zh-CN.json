@@ -1,0 +1,5 @@
+{
+  "ext.name": "应用中心 (系统扩展)",
+  "ext.description": "obox 独立系统扩展 (extensions/apps.obox)，负责在左侧导航栏注册应用入口并在右侧内容区承载微前端工具箱。",
+  "nav.title": "应用中心"
+}

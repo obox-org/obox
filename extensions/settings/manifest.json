@@ -1,0 +1,95 @@
+{
+  "id": "settings.obox",
+  "name": "%ext.name%",
+  "author": "obox",
+  "publisher": "obox",
+  "version": "1.0.0",
+  "description": "%ext.description%",
+  "icon": "Settings",
+  "category": "system",
+  "system": true,
+  "locked": true,
+  "main": "extensions.js",
+  "contributes": {
+    "activityBar": [
+      {
+        "id": "settings.obox.nav",
+        "title": "%nav.title%",
+        "icon": "Settings",
+        "order": 99,
+        "position": "bottom",
+        "actionType": "view",
+        "targetId": "settings"
+      }
+    ],
+    "views": [
+      {
+        "id": "settings",
+        "title": "%nav.title%",
+        "entry": "src/SettingsView.tsx"
+      }
+    ],
+    "themes": [
+      {
+        "id": "obsidian-slate",
+        "label": {
+          "zh-CN": "黑曜深灰 (Obsidian Slate)",
+          "en-US": "Obsidian Slate",
+          "ja-JP": "オブシディアン・スレート"
+        },
+        "type": "dark",
+        "tokens": {
+          "bg": "#121417",
+          "surface": "#181b20",
+          "surfaceElevated": "#20242b",
+          "surfaceHover": "#262b33",
+          "titlebar": "#0f1114",
+          "activitybar": "#14171b",
+          "sidebar": "#16191e",
+          "statusbar": "#0f1114",
+          "statusbarText": "#a1a9b8",
+          "border": "#262b34",
+          "borderStrong": "#363d49",
+          "text": "#eef1f6",
+          "textSecondary": "#a8b0be",
+          "textMuted": "#727b8a",
+          "accent": "#3b82f6",
+          "accentHover": "#2563eb",
+          "accentFg": "#ffffff",
+          "accentSoft": "rgba(59, 130, 246, 0.15)",
+          "inputBg": "#111418"
+        }
+      },
+      {
+        "id": "paper-studio",
+        "label": {
+          "zh-CN": "明净白纸 (Paper Studio)",
+          "en-US": "Paper Studio Light",
+          "ja-JP": "ペーパースタジオ (ライト)"
+        },
+        "type": "light",
+        "tokens": {
+          "bg": "#f7f8fa",
+          "surface": "#ffffff",
+          "surfaceElevated": "#f2f4f7",
+          "surfaceHover": "#eaedf2",
+          "titlebar": "#eef0f4",
+          "activitybar": "#f1f3f7",
+          "sidebar": "#f5f6f9",
+          "statusbar": "#eef0f4",
+          "statusbarText": "#4b5563",
+          "border": "#e2e6ee",
+          "borderStrong": "#cbd2df",
+          "text": "#111827",
+          "textSecondary": "#4b5563",
+          "textMuted": "#6b7280",
+          "accent": "#2563eb",
+          "accentHover": "#1d4ed8",
+          "accentFg": "#ffffff",
+          "accentSoft": "rgba(37, 99, 235, 0.1)",
+          "inputBg": "#ffffff"
+        }
+      }
+    ]
+  }
+}

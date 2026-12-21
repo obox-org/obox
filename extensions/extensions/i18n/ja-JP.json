@@ -1,0 +1,5 @@
+{
+  "ext.name": "拡張機能管理 (システム拡張)",
+  "ext.description": "obox の独立システム拡張機能 (extensions/extensions.obox)。extensions/{name}.{author} のスキャンと動的ロードを管理。",
+  "nav.title": "拡張機能"
+}

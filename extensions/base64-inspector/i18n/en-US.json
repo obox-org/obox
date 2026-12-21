@@ -1,0 +1,13 @@
+{
+  "ext.name": "Base64 Codec Inspector",
+  "ext.description": "User extension developed in extensions/base64-inspector and installed into ~/obox/extensions/base64-inspector.community with dedicated i18n bundles.",
+  "nav.title": "Base64 Codec",
+  "app.name": "Base64 Codec Inspector",
+  "app.shortDesc": "Dynamically loaded from extensions/ — UTF-8, Base64, and URL-safe converter",
+  "ui.encode": "Encode → Base64",
+  "ui.decode": "← Decode UTF-8",
+  "ui.urlSafe": "URL-Safe (- / _)",
+  "ui.clear": "Clear",
+  "ui.plainLabel": "Plain Text (UTF-8)",
+  "ui.encodedLabel": "Base64 Output"
+}

@@ -1,0 +1,90 @@
+import { buildExtensionContext } from '../context/createExtensionContext';
+import { createAppsNamespace } from '../namespaces/apps';
+import { createCommandsNamespace } from '../namespaces/commands';
+import { createDbNamespace } from '../namespaces/db';
+import { createDebugNamespace } from '../namespaces/debug';
+import { createEnvNamespace } from '../namespaces/env';
+import { createExtensionsNamespace } from '../namespaces/extensions';
+import { createScopedL10n } from '../namespaces/l10n';
+import { createNativeNamespace } from '../namespaces/native';
+import { createPythonNamespace } from '../namespaces/python';
+import { createSearchNamespace } from '../namespaces/search';
+import { createThemesNamespace } from '../namespaces/themes';
+import { createWindowNamespace } from '../namespaces/window';
+import { createWorkspaceNamespace } from '../namespaces/workspace';
+import {
+  ColorThemeKind,
+  ConfigurationTarget,
+  ExtensionMode,
+  LogLevel,
+  ProgressLocation,
+  StatusBarAlignment,
+  ViewColumn,
+  type OboxAPI,
+} from '../types';
+import type { OboxHostBridge, OboxRuntimeController } from './hostBridge';
+
+export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
+  const commands = createCommandsNamespace();
+  const windowNs = createWindowNamespace(host);
+  const workspaceNs = createWorkspaceNamespace(host);
+  const extensionsNs = createExtensionsNamespace(host);
+  const envNs = createEnvNamespace(host);
+  const l10n = createScopedL10n(host.getLocale);
+  const appsNs = createAppsNamespace(host);
+  const themesNs = createThemesNamespace(host);
+  const searchNs = createSearchNamespace();
+  const pythonNs = createPythonNamespace(host);
+  const debugNs = createDebugNamespace(host, commands);
+  const nativeNs = createNativeNamespace();
+  const dbNs = createDbNamespace(host);
+
+  const api: OboxAPI = {
+    version: '1.0.0',
+    StatusBarAlignment,
+    ColorThemeKind,
+    ProgressLocation,
+    ExtensionMode,
+    ViewColumn,
+    ConfigurationTarget,
+    LogLevel,
+    commands,
+    window: windowNs.window,
+    workspace: workspaceNs.workspace,
+    extensions: extensionsNs.extensions,
+    env: envNs.env,
+    l10n,
+    apps: appsNs.apps,
+    themes: themesNs.themes,
+    search: searchNs.search,
+    python: pythonNs.python,
+    debug: debugNs.debug,
+    native: nativeNs.native,
+    db: dbNs.db,
+  };
+
+  return {
+    api,
+    createExtensionContext(manifest, i18nBundles) {
+      return buildExtensionContext({
+        manifest,
+        i18nBundles,
+        getLocale: host.getLocale,
+        getExtensionInfo: (id) => extensionsNs.extensions.getExtension(id),
+        createOutputChannel: windowNs.createOutputChannel,
+        isProduction: Boolean(import.meta.env.PROD),
+      });
+    },
+    fireConfigChanged: workspaceNs.fireConfigChanged,
+    fireThemeChanged(theme) {
+      windowNs.fireThemeChanged(theme);
+      themesNs.fireThemeChanged(theme);
+    },
+    fireLanguageChanged: envNs.fireLanguageChanged,
+    fireExtensionsChanged: extensionsNs.fireExtensionsChanged,
+    fireAppsChanged: appsNs.fireAppsChanged,
+    fireWindowStateChanged: windowNs.fireWindowStateChanged,
+    notifyNativeChildClosed: windowNs.notifyNativeChildClosed,
+    getOutputChannels: windowNs.getOutputChannels,
+  };
+}

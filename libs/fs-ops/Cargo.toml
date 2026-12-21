@@ -1,0 +1,10 @@
+[package]
+name = "obox-fs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "High-performance native filesystem, atomic write, directory stats, and SHA-256 library for obox"
+
+[dependencies]
+serde = { workspace = true }
+sha2 = { workspace = true }

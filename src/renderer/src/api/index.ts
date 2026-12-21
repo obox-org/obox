@@ -1,0 +1,192 @@
+/**
+ * @obox/api — Official VS Code-Style Extension SDK for obox
+ *
+ * Extensions developed under `/extensions/<name>/` import exclusively from `@obox/api`:
+ *
+ *   // Style A: VS Code namespace import
+ *   import * as obox from '@obox/api';
+ *   export function activate(context: obox.ExtensionContext) {
+ *     const cmd = obox.commands.registerCommand('myExt.hello', () => {
+ *       obox.window.showInformationMessage('Hello from obox!');
+ *     });
+ *     context.subscriptions.push(cmd);
+ *   }
+ *
+ *   // Style B: Direct named imports (React micro-apps or lifecycle modules)
+ *   import { window, commands, Uri, useExtensionContext, type ExtensionContext } from '@obox/api';
+ */
+
+// Primitives & classes (VS Code compatible)
+export { CancellationTokenSource } from './primitives/CancellationToken';
+export { Disposable } from './primitives/Disposable';
+export { EventEmitter } from './primitives/EventEmitter';
+export { ThemeIcon } from './primitives/ThemeIcon';
+export { Uri } from './primitives/Uri';
+
+// VS Code-style top-level namespace exports + `obox` facade
+export {
+  apps,
+  commands,
+  db,
+  debug,
+  env,
+  extensions,
+  l10n,
+  native,
+  obox,
+  python,
+  search,
+  themes,
+  windowApi as window,
+  workspace,
+} from './runtime/singleton';
+
+// React ExtensionContext hook & provider
+export {
+  ExtensionContextProvider,
+  useExtensionContext,
+} from './context/ExtensionReactContext';
+
+// Enums
+export {
+  ColorThemeKind,
+  ConfigurationTarget,
+  ExtensionMode,
+  LogLevel,
+  ProgressLocation,
+  StatusBarAlignment,
+  ViewColumn,
+} from './types';
+
+// API & ExtensionContext types
+export type {
+  BackgroundTaskKind,
+  BackgroundTaskSnapshot,
+  BackgroundTaskStatus,
+  BackgroundTaskWaitOptions,
+  CancellationToken,
+  ColorTheme,
+  ComputeBackendInfo,
+  ComputeBackendKind,
+  ConfigurationChangeEvent,
+  CustomWindowRecord,
+  DebugCommandEvalResult,
+  DebugLogEntry,
+  DebugLogLevel,
+  DebugRuntimeMetrics,
+  DebugSessionConfig,
+  DisposableLike,
+  DynamicStatusBarRecord,
+  Event,
+  ExtensionActivationModule,
+  ExtensionContext,
+  ExtensionDebugSession,
+  ExtensionDebugSnapshot,
+  ExtensionInfo,
+  ExtensionLogger,
+  FileStat,
+  FuzzySearchMatch,
+  GlobalMemento,
+  InputBoxOptions,
+  InputBoxRequest,
+  InteractiveMessageRequest,
+  JsonFormatResult,
+  LineFilterResult,
+  LttbDownsampleResult,
+  Memento,
+  MplLoadProgress,
+  MplRenderResult,
+  MplSubplotParams,
+  MplThemeStyle,
+  MplToolbarMode,
+  MplToolbarState,
+  NativeRuntimeStatus,
+  DbCloseResponse,
+  DbExecResponse,
+  DbGetResponse,
+  DbOpenResponse,
+  DbQueryResponse,
+  DbRunResponse,
+  MstscLaunchOptions,
+  MstscLaunchResult,
+  OboxAPI,
+  OboxAppsAPI,
+  OboxCommandsAPI,
+  OboxDatabaseHandle,
+  OboxDbAPI,
+  OboxDebugAPI,
+  OboxEnvAPI,
+  OboxExtensionsAPI,
+  OboxL10nAPI,
+  OboxNativeAPI,
+  OboxNativeComputeAPI,
+  OboxNativeRenderAPI,
+  OboxNativeTasksAPI,
+  OboxPythonAPI,
+  OboxSearchAPI,
+  OboxThemesAPI,
+  OboxWindowAPI,
+  OboxWindowHandle,
+  OboxWorkspaceAPI,
+  OffscreenHeatmapOptions,
+  OffscreenImageFilterOptions,
+  OffscreenRenderFrame,
+  OffscreenWaveformOptions,
+  OpenDialogOptions,
+  OpenNewWindowOptions,
+  OpenWindowTarget,
+  OutputChannel,
+  PathInput,
+  Progress,
+  ProgressNotificationItem,
+  ProgressOptions,
+  PyExecOptions,
+  PyExecResult,
+  PyRuntimeInfo,
+  QuickPickItem,
+  QuickPickOptions,
+  QuickPickRequest,
+  SaveDialogOptions,
+  SearchCandidateInput,
+  SecretStorage,
+  StatusBarItem,
+  UriLike,
+  WebviewPanel,
+  WebviewPanelOptions,
+  WindowState,
+  WorkspaceConfiguration,
+  WorkspaceFileSystem,
+} from './types';
+
+// Workbench & UI helpers for React micro-app & system extensions
+export {
+  DEFAULT_SETTINGS,
+  useObox,
+  useWorkbench,
+  type RegisteredAppItem,
+} from '../core/ExtensionHost';
+export { SandboxMicroApp } from '../components/SandboxMicroApp';
+export { WorkbenchIcon } from '../core/iconRegistry';
+export { SUPPORTED_LOCALES } from '../core/i18n';
+export type {
+  ActivityBarContribution,
+  AppContribution,
+  AppLaunchMode,
+  ExtensionCategory,
+  ExtensionManifest,
+  ExtensionRecord,
+  ExtensionRuntime,
+  LocaleCode,
+  LocalizedText,
+  MicroAppProps,
+  SearchIndexStatus,
+  SearchProviderContribution,
+  SearchProviderEntry,
+  SearchProviderResponse,
+  SettingSchemaContribution,
+  StatusBarContribution,
+  ThemeContribution,
+  ThemeTokens,
+  ViewContribution,
+  WorkbenchSettings,
+} from '../core/types';

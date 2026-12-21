@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "fs-ops",
+    "oix",
+    "scanner",
+    "ext-sdk",
+    "ext-host",
+    "render",
+    "sqlite",
+    "tasks",
+    "napi",
+]
+# `libs/py` builds a Python 3.14t PyO3 extension module (`.pyd`/`.so`) via `scripts/build-py-lib.mjs`.
+# `libs/wasm` builds a `wasm32-unknown-unknown` WebAssembly module via `scripts/build-wasm-lib.mjs`.
+exclude = [
+    "py",
+    "wasm",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
+rayon = "1.10"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+napi = { version = "2.16", default-features = false, features = ["napi8", "serde-json"] }
+napi-derive = "2.16"
+napi-build = "2.1"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

@@ -1,0 +1,174 @@
+import type {
+  AppContribution,
+  AppLaunchMode,
+  LocaleCode,
+  LocalizedText,
+  SearchProviderContribution,
+  ThemeContribution,
+} from '../../core/types';
+import type {
+  ColorThemeKind,
+  ConfigurationTarget,
+  DisposableLike,
+  Event,
+  ExtensionMode,
+  LogLevel,
+  ProgressLocation,
+  StatusBarAlignment,
+  ViewColumn,
+} from './common';
+import type {
+  MplLoadProgress,
+  MplRenderResult,
+  MplSubplotParams,
+  MplThemeStyle,
+  MplToolbarState,
+} from '../../core/webaggMplEngine';
+import type { ExtensionInfo, OboxL10nAPI } from './context';
+import type { OboxWindowAPI } from './window';
+import type { OboxWorkspaceAPI } from './workspace';
+
+export type {
+  MplLoadProgress,
+  MplRenderResult,
+  MplSubplotParams,
+  MplThemeStyle,
+  MplToolbarMode,
+  MplToolbarState,
+} from '../../core/webaggMplEngine';
+
+export interface OboxCommandsAPI {
+  registerCommand(command: string, callback: (...args: unknown[]) => unknown): DisposableLike;
+  executeCommand<T = unknown>(command: string, ...args: unknown[]): Promise<T | undefined>;
+  getCommands(filterInternal?: boolean): Promise<string[]>;
+}
+
+export interface OboxExtensionsAPI {
+  readonly all: readonly ExtensionInfo[];
+  getExtension<T = unknown>(extensionId: string): ExtensionInfo<T> | undefined;
+  readonly onDidChange: Event<void>;
+  rescan(): Promise<void>;
+}
+
+export interface OboxEnvAPI {
+  readonly appName: string;
+  readonly language: LocaleCode;
+  readonly platform: string;
+  readonly isElectron: boolean;
+  readonly machineId: string;
+  readonly sessionId: string;
+  readonly clipboard: {
+    readText(): Promise<string>;
+    writeText(value: string): Promise<void>;
+  };
+  openExternal(uri: string): Promise<boolean>;
+  openPath(targetPath: string): Promise<{ ok: boolean; error?: string }>;
+  showItemInFolder(targetPath: string): Promise<boolean>;
+  launchMstsc(
+    options: import('./db').MstscLaunchOptions,
+  ): Promise<import('./db').MstscLaunchResult>;
+  readonly onDidChangeLanguage: Event<LocaleCode>;
+}
+
+export interface OboxSearchAPI {
+  registerSearchProvider(provider: SearchProviderContribution): DisposableLike;
+  getProviders(): readonly SearchProviderContribution[];
+  readonly onDidChangeProviders: Event<void>;
+}
+
+export interface OboxAppsAPI {
+  getAll(): ReadonlyArray<{
+    app: AppContribution;
+    extensionId: string;
+    extensionName: LocalizedText;
+  }>;
+  open(appId: string, mode?: AppLaunchMode): Promise<void>;
+  pin(appId: string): void;
+  unpin(appId: string): void;
+  readonly onDidChangeApps: Event<void>;
+}
+
+export interface OboxThemesAPI {
+  getAll(): readonly ThemeContribution[];
+  getActiveTheme(): ThemeContribution;
+  setTheme(themeId: string): void;
+  readonly onDidChangeTheme: Event<ThemeContribution>;
+}
+
+export interface PyExecOptions {
+  globals?: Record<string, unknown>;
+  timeoutMs?: number;
+  forceNative?: boolean;
+}
+
+export interface PyExecResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  resultRepr?: string | null;
+  usesMatplotlib: boolean;
+  recommendedBackend: 'python3.14t-pyo3' | 'matplotlib-webagg';
+  durationMs: number;
+  runtime: string;
+  error?: string;
+}
+
+export interface PyRuntimeInfo {
+  pythonDir: string;
+  pythonExecutable: string | null;
+  pydPath: string | null;
+  ready: boolean;
+  pythonVersion?: string;
+  freeThreaded?: boolean;
+  packages: {
+    numpy: string | null;
+    pandas: string | null;
+    matplotlib: string | null;
+  };
+  error?: string;
+}
+
+export interface OboxPythonAPI {
+  usesMatplotlib(code: string): boolean;
+  getRuntimeInfo(): Promise<PyRuntimeInfo>;
+  exec(code: string, options?: PyExecOptions): Promise<PyExecResult>;
+  readonly matplotlib: {
+    renderToCanvas(options: {
+      code: string;
+      container: HTMLElement;
+      theme?: MplThemeStyle | { classic: true };
+      onCoordinatesChange?: (coords: string) => void;
+      onToolbarStateChange?: (state: MplToolbarState) => void;
+    }): Promise<MplRenderResult>;
+    toolbarAction(action: 'home' | 'back' | 'forward' | 'pan' | 'zoom'): Promise<MplToolbarState>;
+    getToolbarState(): Promise<MplToolbarState>;
+    adjustSubplots(params: MplSubplotParams): Promise<MplToolbarState>;
+    toggleGrid(enabled: boolean): Promise<void>;
+    exportPngBase64(dpi?: number): Promise<string>;
+    onLoadProgress(listener: (progress: MplLoadProgress) => void): () => void;
+  };
+}
+
+export interface OboxAPI {
+  readonly version: string;
+  readonly commands: OboxCommandsAPI;
+  readonly window: OboxWindowAPI;
+  readonly workspace: OboxWorkspaceAPI;
+  readonly extensions: OboxExtensionsAPI;
+  readonly env: OboxEnvAPI;
+  readonly l10n: OboxL10nAPI;
+  readonly apps: OboxAppsAPI;
+  readonly themes: OboxThemesAPI;
+  readonly search: OboxSearchAPI;
+  readonly python: OboxPythonAPI;
+  readonly debug: import('./debug').OboxDebugAPI;
+  readonly native: import('./native').OboxNativeAPI;
+  readonly db: import('./db').OboxDbAPI;
+  readonly StatusBarAlignment: typeof StatusBarAlignment;
+  readonly ColorThemeKind: typeof ColorThemeKind;
+  readonly ProgressLocation: typeof ProgressLocation;
+  readonly ExtensionMode: typeof ExtensionMode;
+  readonly ViewColumn: typeof ViewColumn;
+  readonly ConfigurationTarget: typeof ConfigurationTarget;
+  readonly LogLevel: typeof LogLevel;
+}

@@ -1,0 +1,1029 @@
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Database,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  DEFAULT_SETTINGS,
+  SUPPORTED_LOCALES,
+  useWorkbench,
+  type AppLaunchMode,
+  type LocaleCode,
+  type SearchIndexStatus,
+  type SearchProviderContribution,
+  type SettingSchemaContribution,
+  type WorkbenchSettings,
+} from '@obox/api';
+
+type SettingCategory = 'common' | 'appearance' | 'localization' | 'windows' | 'extensions';
+
+interface SettingDescriptor {
+  key: keyof WorkbenchSettings;
+  namespace: string;
+  categories: SettingCategory[];
+  titleKey: string;
+  descKey: string;
+}
+
+const SETTING_DESCRIPTORS: SettingDescriptor[] = [
+  {
+    key: 'workbench.locale',
+    namespace: 'Workbench · i18n',
+    categories: ['common', 'localization'],
+    titleKey: 'setting.locale.title',
+    descKey: 'setting.locale.desc',
+  },
+  {
+    key: 'workbench.colorTheme',
+    namespace: 'Workbench · Appearance',
+    categories: ['common', 'appearance'],
+    titleKey: 'setting.theme.title',
+    descKey: 'setting.theme.desc',
+  },
+  {
+    key: 'window.closeAction',
+    namespace: 'Window · Tray',
+    categories: ['common', 'windows'],
+    titleKey: 'setting.closeAction.title',
+    descKey: 'setting.closeAction.desc',
+  },
+  {
+    key: 'window.quickLauncher.enabled',
+    namespace: 'Window · Quick Search',
+    categories: ['common', 'windows'],
+    titleKey: 'setting.quickLauncher.title',
+    descKey: 'setting.quickLauncher.desc',
+  },
+  {
+    key: 'apps.defaultLaunchMode',
+    namespace: 'Apps · Window',
+    categories: ['common', 'windows'],
+    titleKey: 'setting.launchMode.title',
+    descKey: 'setting.launchMode.desc',
+  },
+  {
+    key: 'workbench.fontSize',
+    namespace: 'Workbench · Appearance',
+    categories: ['appearance'],
+    titleKey: 'setting.fontSize.title',
+    descKey: 'setting.fontSize.desc',
+  },
+  {
+    key: 'workbench.statusBar.visible',
+    namespace: 'Workbench · Appearance',
+    categories: ['appearance'],
+    titleKey: 'setting.statusBarVisible.title',
+    descKey: 'setting.statusBarVisible.desc',
+  },
+  {
+    key: 'workbench.activityBar.tooltipDelay',
+    namespace: 'Workbench · Navigation',
+    categories: ['appearance'],
+    titleKey: 'setting.tooltipDelay.title',
+    descKey: 'setting.tooltipDelay.desc',
+  },
+  {
+    key: 'localization.use24HourClock',
+    namespace: 'Localization',
+    categories: ['localization'],
+    titleKey: 'setting.clock24.title',
+    descKey: 'setting.clock24.desc',
+  },
+  {
+    key: 'apps.backdropBlur',
+    namespace: 'Apps · Window',
+    categories: ['windows'],
+    titleKey: 'setting.backdropBlur.title',
+    descKey: 'setting.backdropBlur.desc',
+  },
+  {
+    key: 'extensions.allowDynamicMicroApps',
+    namespace: 'Extensions',
+    categories: ['extensions'],
+    titleKey: 'setting.allowDynamic.title',
+    descKey: 'setting.allowDynamic.desc',
+  },
+];
+
+const SIDEBAR_CATEGORIES: { id: SettingCategory; labelKey: string }[] = [
+  { id: 'common', labelKey: 'settings.cat.common' },
+  { id: 'appearance', labelKey: 'settings.cat.appearance' },
+  { id: 'localization', labelKey: 'settings.cat.localization' },
+  { id: 'windows', labelKey: 'settings.cat.windows' },
+  { id: 'extensions', labelKey: 'settings.cat.extensions' },
+];
+
+function SearchIndexProviderCard({
+  provider,
+  status,
+  rebuilding,
+  onRebuild,
+  t,
+  rt,
+}: {
+  provider: SearchProviderContribution;
+  status: SearchIndexStatus | undefined;
+  rebuilding: boolean;
+  onRebuild: () => void;
+  t: (key: string, params?: Record<string, string | number>) => string;
+  rt: (value: SearchProviderContribution['title']) => string;
+}) {
+  const indexing = Boolean(status?.indexing) || rebuilding;
+  const count = status?.indexedCount ?? 0;
+  const durationMs = status?.lastDurationMs ?? 0;
+  const roots = status?.roots ?? [];
+  const durationLabel =
+    durationMs >= 1000 ? `${(durationMs / 1000).toFixed(2)}s` : `${Math.round(durationMs)}ms`;
+
+  return (
+    <div className="p-4 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div className="min-w-0 flex flex-col gap-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Database className="w-3.5 h-3.5 text-[var(--wb-accent)] shrink-0" />
+            <span className="text-xs font-semibold text-[var(--wb-text)]">
+              {rt(provider.title)}
+            </span>
+            <span
+              className={`text-[10px] font-medium px-2 py-0.5 rounded border ${
+                indexing
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-400'
+                  : status?.ready
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : 'border-[var(--wb-border)] bg-[var(--wb-bg)] text-[var(--wb-text-muted)]'
+              }`}
+            >
+              {indexing
+                ? t('settings.index.building')
+                : status?.ready
+                  ? t('settings.index.ready')
+                  : t('settings.index.idle')}
+            </span>
+          </div>
+          {provider.extensionId && (
+            <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
+              {provider.extensionId}
+            </div>
+          )}
+        </div>
+
+        {provider.rebuildCommand && (
+          <button
+            type="button"
+            disabled={indexing}
+            onClick={onRebuild}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] disabled:opacity-60 transition-colors cursor-pointer shrink-0"
+          >
+            {indexing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+            <span>{indexing ? t('settings.index.rebuilding') : t('settings.index.rebuildBtn')}</span>
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+        <div className="px-3 py-2 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)]">
+          <div className="text-[11px] text-[var(--wb-text-muted)]">
+            {t('settings.index.countLabel')}
+          </div>
+          <div className="font-mono font-semibold text-sm text-[var(--wb-text)] mt-0.5 tabular-nums">
+            {count.toLocaleString()}
+          </div>
+        </div>
+        <div className="px-3 py-2 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)]">
+          <div className="text-[11px] text-[var(--wb-text-muted)]">
+            {t('settings.index.durationLabel')}
+          </div>
+          <div className="font-mono font-semibold text-sm text-[var(--wb-text)] mt-0.5 tabular-nums">
+            {durationMs > 0 ? durationLabel : '—'}
+          </div>
+        </div>
+        <div className="px-3 py-2 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)]">
+          <div className="text-[11px] text-[var(--wb-text-muted)]">
+            {t('settings.index.rootsCountLabel')}
+          </div>
+          <div className="font-mono font-semibold text-sm text-[var(--wb-text)] mt-0.5 tabular-nums">
+            {roots.length}
+          </div>
+        </div>
+      </div>
+
+      {roots.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <div className="text-[11px] text-[var(--wb-text-muted)]">
+            {t('settings.index.rootsLabel')}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {roots.map((root) => (
+              <span
+                key={root}
+                className="px-2 py-0.5 rounded border border-[var(--wb-border)] bg-[var(--wb-input-bg)] font-mono text-[11px] text-[var(--wb-text-secondary)]"
+              >
+                {root}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {status?.error && (
+        <div className="px-3 py-2 rounded-md border border-red-500/40 bg-red-500/10 text-red-400 text-xs">
+          {status.error}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function SettingsView() {
+  const {
+    settings,
+    updateSetting,
+    replaceSettings,
+    resetSetting,
+    resetAllSettings,
+    settingsSection,
+    setSettingsSection,
+    extensions,
+    registeredThemes,
+    registeredSearchProviders,
+    extensionSettingSchemas,
+    oboxApi,
+    notify,
+    t,
+    rt,
+  } = useWorkbench();
+
+  const [search, setSearch] = useState('');
+  const [jsonMode, setJsonMode] = useState(false);
+  const [jsonDraft, setJsonDraft] = useState('');
+  const [jsonError, setJsonError] = useState('');
+  const [indexStatuses, setIndexStatuses] = useState<Record<string, SearchIndexStatus>>({});
+  const [rebuildingIds, setRebuildingIds] = useState<Record<string, boolean>>({});
+  const [extensionsGroupExpanded, setExtensionsGroupExpanded] = useState(false);
+
+  const installedUserExtensions = useMemo(
+    () =>
+      extensions
+        .filter((rec) => !rec.manifest.system && rec.installed)
+        .sort((a, b) => rt(a.manifest.name).localeCompare(rt(b.manifest.name))),
+    [extensions, rt],
+  );
+
+  const selectedExtensionId = settingsSection.startsWith('ext:')
+    ? settingsSection.slice(4)
+    : null;
+
+  const selectedUserExtension = useMemo(
+    () =>
+      selectedExtensionId
+        ? (installedUserExtensions.find((rec) => rec.manifest.id === selectedExtensionId) ?? null)
+        : null,
+    [installedUserExtensions, selectedExtensionId],
+  );
+
+  useEffect(() => {
+    if (selectedUserExtension) {
+      setExtensionsGroupExpanded(true);
+    }
+  }, [selectedUserExtension]);
+
+  const activeCategory = (
+    SIDEBAR_CATEGORIES.some((c) => c.id === settingsSection) ? settingsSection : 'common'
+  ) as SettingCategory;
+
+  const indexableProviders = useMemo(
+    () => registeredSearchProviders.filter((p) => Boolean(p.statusCommand)),
+    [registeredSearchProviders],
+  );
+
+  // Poll index status for installed search provider extensions (live progress while indexing)
+  useEffect(() => {
+    if (indexableProviders.length === 0) {
+      setIndexStatuses({});
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const refreshStatuses = async () => {
+      const next: Record<string, SearchIndexStatus> = {};
+      let anyIndexing = false;
+
+      await Promise.all(
+        indexableProviders.map(async (provider) => {
+          if (!provider.statusCommand) return;
+          try {
+            const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(
+              provider.statusCommand,
+            );
+            if (raw && typeof raw === 'object') {
+              next[provider.id] = {
+                ready: Boolean(raw.ready),
+                indexing: Boolean(raw.indexing),
+                indexedCount: Number(raw.indexedCount ?? 0),
+                roots: Array.isArray(raw.roots) ? raw.roots.map(String) : [],
+                lastDurationMs: Number(raw.lastDurationMs ?? 0),
+                error: typeof raw.error === 'string' ? raw.error : undefined,
+              };
+              if (raw.indexing) anyIndexing = true;
+            }
+          } catch {
+            // Provider may still be starting up
+          }
+        }),
+      );
+
+      if (cancelled) return;
+      setIndexStatuses((prev) => ({ ...prev, ...next }));
+      timer = setTimeout(() => void refreshStatuses(), anyIndexing ? 800 : 4000);
+    };
+
+    void refreshStatuses();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [indexableProviders, oboxApi]);
+
+  const handleRebuildProviderIndex = async (provider: SearchProviderContribution) => {
+    if (!provider.rebuildCommand) return;
+    setRebuildingIds((prev) => ({ ...prev, [provider.id]: true }));
+    try {
+      const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(provider.rebuildCommand);
+      if (raw && typeof raw === 'object') {
+        setIndexStatuses((prev) => ({
+          ...prev,
+          [provider.id]: {
+            ready: Boolean(raw.ready),
+            indexing: Boolean(raw.indexing),
+            indexedCount: Number(raw.indexedCount ?? 0),
+            roots: Array.isArray(raw.roots) ? raw.roots.map(String) : [],
+            lastDurationMs: Number(raw.lastDurationMs ?? 0),
+            error: typeof raw.error === 'string' ? raw.error : undefined,
+          },
+        }));
+      }
+      notify(t('search.rebuildStarted'), 'info');
+    } catch {
+      // Ignore rebuild error
+    } finally {
+      setRebuildingIds((prev) => ({ ...prev, [provider.id]: false }));
+    }
+  };
+
+  const visibleIndexableProviders = useMemo(() => {
+    if (indexableProviders.length === 0) return [];
+    const q = search.trim().toLowerCase();
+    if (q) {
+      const genericMatch =
+        t('settings.index.title').toLowerCase().includes(q) ||
+        t('settings.index.desc').toLowerCase().includes(q) ||
+        'index'.includes(q) ||
+        'search'.includes(q) ||
+        '索引'.includes(q) ||
+        '搜索'.includes(q);
+      return indexableProviders.filter((p) => {
+        if (genericMatch) return true;
+        const owner = installedUserExtensions.find((ext) => ext.manifest.id === p.extensionId);
+        return (
+          rt(p.title).toLowerCase().includes(q) ||
+          (p.extensionId ?? '').toLowerCase().includes(q) ||
+          (owner ? rt(owner.manifest.name).toLowerCase().includes(q) : false)
+        );
+      });
+    }
+    if (selectedUserExtension) {
+      return indexableProviders.filter((p) => p.extensionId === selectedUserExtension.manifest.id);
+    }
+    return [];
+  }, [indexableProviders, installedUserExtensions, rt, search, selectedUserExtension, t]);
+
+  const showSearchIndexSection = visibleIndexableProviders.length > 0;
+
+  const visibleSettings = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q && selectedUserExtension) {
+      return [];
+    }
+    return SETTING_DESCRIPTORS.filter((item) => {
+      if (q) {
+        return (
+          t(item.titleKey).toLowerCase().includes(q) ||
+          t(item.descKey).toLowerCase().includes(q) ||
+          String(item.key).toLowerCase().includes(q) ||
+          item.namespace.toLowerCase().includes(q)
+        );
+      }
+      return item.categories.includes(activeCategory);
+    });
+  }, [activeCategory, search, selectedUserExtension, t]);
+
+  const visibleExtensionSettings = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return extensionSettingSchemas.filter((schema) => {
+      if (q) {
+        return (
+          rt(schema.title).toLowerCase().includes(q) ||
+          rt(schema.description).toLowerCase().includes(q) ||
+          schema.key.toLowerCase().includes(q) ||
+          (schema.extensionName ? rt(schema.extensionName).toLowerCase().includes(q) : false)
+        );
+      }
+      if (selectedUserExtension) {
+        return schema.extensionId === selectedUserExtension.manifest.id;
+      }
+      // Built-in categories only show system-extension schemas; user extensions live under the dedicated collapsible Extensions tree
+      const isUserExt = installedUserExtensions.some((ext) => ext.manifest.id === schema.extensionId);
+      if (isUserExt) return false;
+      return schema.section === activeCategory;
+    });
+  }, [activeCategory, extensionSettingSchemas, installedUserExtensions, rt, search, selectedUserExtension]);
+
+  const toggleJsonMode = () => {
+    if (!jsonMode) {
+      setJsonDraft(JSON.stringify(settings, null, 2));
+      setJsonError('');
+      setJsonMode(true);
+    } else {
+      setJsonMode(false);
+    }
+  };
+
+  const applyJsonDraft = () => {
+    try {
+      const parsed = JSON.parse(jsonDraft) as WorkbenchSettings;
+      replaceSettings(parsed);
+      setJsonError('');
+      notify(t('settings.jsonSaved'), 'success');
+    } catch {
+      setJsonError(t('settings.jsonInvalid'));
+    }
+  };
+
+  const renderControl = (desc: SettingDescriptor) => {
+    switch (desc.key) {
+      case 'workbench.locale':
+        return (
+          <div className="flex items-center gap-2 flex-wrap">
+            {SUPPORTED_LOCALES.map((loc) => {
+              const selected = settings['workbench.locale'] === loc.code;
+              return (
+                <button
+                  key={loc.code}
+                  type="button"
+                  onClick={() => updateSetting('workbench.locale', loc.code as LocaleCode)}
+                  className={`px-3.5 py-2 rounded-md border text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer ${
+                    selected
+                      ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
+                      : 'border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
+                  }`}
+                >
+                  {selected && <Check className="w-3.5 h-3.5 text-[var(--wb-accent)]" />}
+                  <span>{loc.nativeName}</span>
+                  <span className="font-mono text-[11px] text-[var(--wb-text-muted)]">{loc.code}</span>
+                </button>
+              );
+            })}
+          </div>
+        );
+
+      case 'workbench.colorTheme':
+        return (
+          <div className="flex flex-wrap gap-3">
+            {registeredThemes.map((theme) => {
+              const selected = settings['workbench.colorTheme'] === theme.id;
+              return (
+                <button
+                  key={theme.id}
+                  type="button"
+                  onClick={() => updateSetting('workbench.colorTheme', theme.id)}
+                  className={`w-[224px] shrink-0 p-3 rounded-lg border text-left transition-colors flex flex-col gap-2.5 cursor-pointer ${
+                    selected
+                      ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)]'
+                      : 'border-[var(--wb-border)] bg-[var(--wb-surface)] hover:border-[var(--wb-border-strong)]'
+                  }`}
+                >
+                  <div
+                    className="h-10 rounded-md border overflow-hidden flex flex-col"
+                    style={{
+                      backgroundColor: theme.tokens.bg,
+                      borderColor: theme.tokens.border,
+                    }}
+                  >
+                    <div className="h-2.5 w-full" style={{ backgroundColor: theme.tokens.titlebar }} />
+                    <div className="flex-1 flex">
+                      <div className="w-3 h-full" style={{ backgroundColor: theme.tokens.activitybar }} />
+                      <div className="flex-1 p-1.5 flex items-center gap-1.5">
+                        <span
+                          className="w-5 h-2 rounded-xs"
+                          style={{ backgroundColor: theme.tokens.accent }}
+                        />
+                        <span
+                          className="w-8 h-2 rounded-xs opacity-60"
+                          style={{ backgroundColor: theme.tokens.text }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--wb-text)] truncate">
+                      {rt(theme.label)}
+                    </span>
+                    <span className="text-[11px] text-[var(--wb-text-muted)] shrink-0">
+                      {theme.type === 'dark' ? t('common.dark') : t('common.light')}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        );
+
+      case 'window.closeAction':
+        return (
+          <select
+            value={settings['window.closeAction']}
+            onChange={(e) =>
+              updateSetting('window.closeAction', e.target.value === 'quit' ? 'quit' : 'tray')
+            }
+            className="w-full max-w-sm px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
+          >
+            <option value="tray">{t('setting.closeAction.tray')}</option>
+            <option value="quit">{t('setting.closeAction.quit')}</option>
+          </select>
+        );
+
+      case 'apps.defaultLaunchMode':
+        return (
+          <select
+            value={settings['apps.defaultLaunchMode']}
+            onChange={(e) => updateSetting('apps.defaultLaunchMode', e.target.value as AppLaunchMode)}
+            className="w-full max-w-sm px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
+          >
+            <option value="window">{t('setting.launchMode.window')}</option>
+            <option value="modal">{t('setting.launchMode.modal')}</option>
+            <option value="embedded">{t('setting.launchMode.embedded')}</option>
+          </select>
+        );
+
+      case 'workbench.fontSize':
+        return (
+          <select
+            value={settings['workbench.fontSize']}
+            onChange={(e) => updateSetting('workbench.fontSize', Number(e.target.value))}
+            className="w-40 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
+          >
+            {[13, 14, 15, 16].map((size) => (
+              <option key={size} value={size}>
+                {size}px
+              </option>
+            ))}
+          </select>
+        );
+
+      case 'workbench.activityBar.tooltipDelay':
+        return (
+          <input
+            type="number"
+            min={0}
+            max={1000}
+            step={50}
+            value={settings['workbench.activityBar.tooltipDelay']}
+            onChange={(e) =>
+              updateSetting('workbench.activityBar.tooltipDelay', Math.max(0, Number(e.target.value)))
+            }
+            className="w-36 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
+          />
+        );
+
+      case 'workbench.statusBar.visible':
+      case 'apps.backdropBlur':
+      case 'window.quickLauncher.enabled':
+      case 'localization.use24HourClock':
+      case 'extensions.allowDynamicMicroApps': {
+        const checked = Boolean(settings[desc.key]);
+        return (
+          <label className="inline-flex items-center gap-2.5 text-xs text-[var(--wb-text)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={(e) => updateSetting(desc.key, e.target.checked)}
+              className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer"
+            />
+            <span>{t(desc.descKey)}</span>
+          </label>
+        );
+      }
+
+      default:
+        return null;
+    }
+  };
+
+  const renderExtensionControl = (schema: SettingSchemaContribution) => {
+    const currentValue = settings[schema.key] ?? schema.defaultValue;
+    switch (schema.type) {
+      case 'boolean':
+        return (
+          <label className="inline-flex items-center gap-2.5 text-xs text-[var(--wb-text)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={Boolean(currentValue)}
+              onChange={(e) => updateSetting(schema.key, e.target.checked)}
+              className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer"
+            />
+            <span>{rt(schema.description)}</span>
+          </label>
+        );
+      case 'number':
+        return (
+          <input
+            type="number"
+            value={Number(currentValue ?? 0)}
+            onChange={(e) => updateSetting(schema.key, Number(e.target.value))}
+            className="w-40 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
+          />
+        );
+      case 'select':
+        return (
+          <select
+            value={String(currentValue ?? '')}
+            onChange={(e) => updateSetting(schema.key, e.target.value)}
+            className="w-full max-w-sm px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
+          >
+            {(schema.options ?? []).map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {rt(opt.label)}
+              </option>
+            ))}
+          </select>
+        );
+      default:
+        return (
+          <input
+            type="text"
+            value={String(currentValue ?? '')}
+            onChange={(e) => updateSetting(schema.key, e.target.value)}
+            className="w-full max-w-md px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
+          />
+        );
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col bg-[var(--wb-bg)] text-[var(--wb-text)] overflow-hidden">
+      <div className="shrink-0 px-6 pt-5 pb-3 border-b border-[var(--wb-border)] bg-[var(--wb-bg)] flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div className="flex items-center gap-4">
+            <h1 className="text-lg font-semibold tracking-tight">{t('settings.title')}</h1>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={resetAllSettings}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              {t('settings.resetAll')}
+            </button>
+            <button
+              type="button"
+              onClick={toggleJsonMode}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {jsonMode ? (
+                <>
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  {t('settings.openUi')}
+                </>
+              ) : (
+                <>
+                  <Code2 className="w-3.5 h-3.5" />
+                  {t('settings.openJson')}
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {!jsonMode && (
+          <div className="relative max-w-2xl">
+            <Search className="w-4 h-4 text-[var(--wb-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t('settings.searchPlaceholder')}
+              className="w-full pl-9 pr-3 py-2 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none focus:border-[var(--wb-accent)]"
+            />
+          </div>
+        )}
+      </div>
+
+      {jsonMode ? (
+        <div className="flex-1 min-h-0 p-6 max-w-4xl w-full mx-auto flex flex-col gap-3">
+          <div className="flex items-center justify-between text-xs text-[var(--wb-text-secondary)]">
+            <span className="font-mono">settings.json</span>
+            <button
+              type="button"
+              onClick={applyJsonDraft}
+              className="px-4 py-1.5 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] font-medium cursor-pointer"
+            >
+              {t('settings.jsonSave')}
+            </button>
+          </div>
+          <textarea
+            value={jsonDraft}
+            onChange={(e) => setJsonDraft(e.target.value)}
+            spellCheck={false}
+            className="flex-1 p-4 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-input-bg)] font-mono text-xs leading-6 outline-none focus:border-[var(--wb-accent)] resize-none select-text"
+          />
+          {jsonError && (
+            <div className="px-3 py-2 rounded-md border border-red-500/40 bg-red-500/10 text-red-400 text-xs">
+              {jsonError}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          <nav
+            aria-label="Settings Categories"
+            className="w-56 shrink-0 border-r border-[var(--wb-border)] bg-[var(--wb-sidebar)] py-3 px-2 overflow-auto hidden sm:flex flex-col gap-0.5"
+          >
+            {SIDEBAR_CATEGORIES.map((cat) => {
+              const selected = !search.trim() && !selectedUserExtension && activeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setSettingsSection(cat.id);
+                  }}
+                  className={`w-full px-3 py-2 rounded-md text-left text-xs font-medium transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
+                      : 'text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
+                  }`}
+                >
+                  {t(cat.labelKey)}
+                </button>
+              );
+            })}
+
+            <div className="mt-2 pt-2 border-t border-[var(--wb-border)] flex flex-col gap-0.5">
+              <button
+                type="button"
+                aria-expanded={extensionsGroupExpanded}
+                onClick={() => setExtensionsGroupExpanded((prev) => !prev)}
+                className="w-full px-2.5 py-2 rounded-md text-left text-xs font-medium text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  {extensionsGroupExpanded ? (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--wb-text-muted)]" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--wb-text-muted)]" />
+                  )}
+                  <span className="truncate">{t('settings.cat.userExtensions')}</span>
+                </span>
+                <span className="text-[11px] font-mono text-[var(--wb-text-muted)] tabular-nums shrink-0">
+                  {installedUserExtensions.length}
+                </span>
+              </button>
+
+              {extensionsGroupExpanded && (
+                <div className="pl-4 flex flex-col gap-0.5">
+                  {installedUserExtensions.length === 0 ? (
+                    <div className="px-3 py-1.5 text-[11px] text-[var(--wb-text-muted)]">
+                      {t('settings.userExtensions.emptyList')}
+                    </div>
+                  ) : (
+                    installedUserExtensions.map((ext) => {
+                      const extSectionId = `ext:${ext.manifest.id}`;
+                      const selected = !search.trim() && settingsSection === extSectionId;
+                      return (
+                        <button
+                          key={ext.manifest.id}
+                          type="button"
+                          title={`${t('settings.cat.userExtensions')} - ${rt(ext.manifest.name)}`}
+                          onClick={() => {
+                            setSearch('');
+                            setSettingsSection(extSectionId);
+                          }}
+                          className={`w-full px-2.5 py-1.5 rounded-md text-left text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                            selected
+                              ? 'bg-[var(--wb-accent-soft)] text-[var(--wb-text)] font-medium'
+                              : 'text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
+                          }`}
+                        >
+                          <span className="truncate">{rt(ext.manifest.name)}</span>
+                          {!ext.enabled && (
+                            <span className="text-[10px] text-[var(--wb-text-muted)] shrink-0">
+                              {t('ext.disabledState')}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          </nav>
+
+          <div className="flex-1 overflow-auto px-6 py-5">
+            <div className="max-w-3xl flex flex-col divide-y divide-[var(--wb-border)]">
+              {!search.trim() && selectedUserExtension && (
+                <div className="pb-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-semibold text-[var(--wb-text)] tracking-tight">
+                      {`${t('settings.cat.userExtensions')} - ${rt(selectedUserExtension.manifest.name)}`}
+                    </h2>
+                    <div className="text-[11px] font-mono text-[var(--wb-text-muted)] mt-0.5">
+                      {selectedUserExtension.manifest.id} · v{selectedUserExtension.manifest.version}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!search.trim() &&
+              selectedUserExtension &&
+              !selectedUserExtension.enabled ? (
+                <div className="py-10 text-center text-xs text-[var(--wb-text-muted)]">
+                  {t('settings.userExtensions.disabledNotice')}
+                </div>
+              ) : visibleSettings.length === 0 &&
+                visibleExtensionSettings.length === 0 &&
+                !showSearchIndexSection ? (
+                <div className="py-12 text-center text-xs text-[var(--wb-text-muted)]">
+                  {!search.trim() && selectedUserExtension
+                    ? t('settings.userExtensions.noSettings')
+                    : t('settings.noMatches', { query: search })}
+                </div>
+              ) : (
+                <>
+                  {showSearchIndexSection && (
+                    <div className="py-5 first:pt-1 flex flex-col gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-xs flex-wrap">
+                          <span className="text-[var(--wb-text-muted)]">
+                            {selectedUserExtension
+                              ? `${t('settings.cat.userExtensions')} - ${rt(selectedUserExtension.manifest.name)}:`
+                              : `${t('settings.cat.userExtensions')}:`}
+                          </span>
+                          <span className="font-semibold text-[var(--wb-text)]">
+                            {t('settings.index.title')}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--wb-text-secondary)] mt-1 leading-relaxed">
+                          {t('settings.index.desc')}
+                        </p>
+                      </div>
+                      <div className="flex flex-col gap-3">
+                        {visibleIndexableProviders.map((provider) => (
+                          <SearchIndexProviderCard
+                            key={provider.id}
+                            provider={provider}
+                            status={indexStatuses[provider.id]}
+                            rebuilding={Boolean(rebuildingIds[provider.id])}
+                            onRebuild={() => void handleRebuildProviderIndex(provider)}
+                            t={t}
+                            rt={rt}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {visibleSettings.map((item) => {
+                    const isModified = settings[item.key] !== DEFAULT_SETTINGS[item.key];
+                    const isCheckbox =
+                      item.key === 'workbench.statusBar.visible' ||
+                      item.key === 'apps.backdropBlur' ||
+                      item.key === 'window.quickLauncher.enabled' ||
+                      item.key === 'localization.use24HourClock' ||
+                      item.key === 'extensions.allowDynamicMicroApps';
+
+                    return (
+                      <div
+                        key={String(item.key)}
+                        className="py-5 first:pt-1 flex flex-col gap-2.5 group"
+                      >
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 text-xs flex-wrap">
+                              <span className="text-[var(--wb-text-muted)]">{item.namespace}:</span>
+                              <span className="font-semibold text-[var(--wb-text)]">
+                                {t(item.titleKey)}
+                              </span>
+                              {isModified && (
+                                <span className="text-[11px] text-[var(--wb-accent)]">
+                                  · {t('settings.modified')}
+                                </span>
+                              )}
+                            </div>
+                            {!isCheckbox && (
+                              <p className="text-xs text-[var(--wb-text-secondary)] mt-1 leading-relaxed">
+                                {t(item.descKey)}
+                              </p>
+                            )}
+                          </div>
+
+                          {isModified && (
+                            <button
+                              type="button"
+                              onClick={() => resetSetting(item.key)}
+                              className="text-[11px] text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              {t('settings.reset')}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="pt-0.5">{renderControl(item)}</div>
+
+                        <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
+                          {String(item.key)}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {visibleExtensionSettings.map((schema) => {
+                    const currentValue = settings[schema.key] ?? schema.defaultValue;
+                    const isModified = currentValue !== schema.defaultValue;
+
+                    return (
+                      <div
+                        key={schema.key}
+                        className="py-5 first:pt-1 flex flex-col gap-2.5 group"
+                      >
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 text-xs flex-wrap">
+                              <span className="text-[var(--wb-text-muted)]">
+                                {schema.extensionName
+                                  ? `${t('settings.cat.userExtensions')} - ${rt(schema.extensionName)}:`
+                                  : `${t('settings.cat.userExtensions')}:`}
+                              </span>
+                              <span className="font-semibold text-[var(--wb-text)]">
+                                {rt(schema.title)}
+                              </span>
+                              {isModified && (
+                                <span className="text-[11px] text-[var(--wb-accent)]">
+                                  · {t('settings.modified')}
+                                </span>
+                              )}
+                            </div>
+                            {schema.type !== 'boolean' && (
+                              <p className="text-xs text-[var(--wb-text-secondary)] mt-1 leading-relaxed">
+                                {rt(schema.description)}
+                              </p>
+                            )}
+                          </div>
+
+                          {isModified && (
+                            <button
+                              type="button"
+                              onClick={() => updateSetting(schema.key, schema.defaultValue)}
+                              className="text-[11px] text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              {t('settings.reset')}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="pt-0.5">{renderExtensionControl(schema)}</div>
+
+                        <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
+                          {schema.key}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

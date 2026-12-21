@@ -1,0 +1,5 @@
+{
+  "ext.name": "Apps Hub (System)",
+  "ext.description": "Standalone obox system extension (extensions/apps.obox) providing the Activity Bar entry and micro-frontend toolbox hub.",
+  "nav.title": "Apps"
+}

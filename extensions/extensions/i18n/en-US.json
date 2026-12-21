@@ -1,0 +1,5 @@
+{
+  "ext.name": "Extension Manager (System)",
+  "ext.description": "Standalone obox system extension (extensions/extensions.obox) managing installed extensions and local .oix user extension installation.",
+  "nav.title": "Extensions"
+}

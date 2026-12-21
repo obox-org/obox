@@ -1,0 +1,237 @@
+name: Build & Release obox Installers (NSIS x86_64 & arm64)
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: 'Target platforms (all, win, mac, linux)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - win
+          - mac
+          - linux
+
+permissions:
+  contents: write
+
+concurrency:
+  group: obox-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-installers:
+    name: Build ${{ matrix.os_label }} (${{ matrix.arch_label }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows x86_64 (x64) -> NSIS Setup Installer (.exe)
+          - os_label: Windows NSIS
+            platform: win32
+            platform_group: win
+            builder_flag: --win nsis
+            arch: x64
+            arch_label: x86_64
+            rust_target: x86_64-pc-windows-msvc
+            runner: windows-latest
+
+          # Windows ARM64 -> NSIS Setup Installer (.exe, swaps embedded Python 3.14t & wheels to arm64)
+          - os_label: Windows NSIS
+            platform: win32
+            platform_group: win
+            builder_flag: --win nsis
+            arch: arm64
+            arch_label: arm64
+            rust_target: aarch64-pc-windows-msvc
+            runner: windows-latest
+
+          # macOS x86_64 (Intel) -> DMG
+          - os_label: macOS
+            platform: darwin
+            platform_group: mac
+            builder_flag: --mac dmg
+            arch: x64
+            arch_label: x86_64
+            rust_target: x86_64-apple-darwin
+            runner: macos-15
+
+          # macOS ARM64 (Apple Silicon) -> DMG (swaps embedded Python 3.14t & wheels to arm64)
+          - os_label: macOS
+            platform: darwin
+            platform_group: mac
+            builder_flag: --mac dmg
+            arch: arm64
+            arch_label: arm64
+            rust_target: aarch64-apple-darwin
+            runner: macos-15
+
+          # Linux x86_64 -> AppImage & DEB
+          - os_label: Linux
+            platform: linux
+            platform_group: linux
+            builder_flag: --linux AppImage deb
+            arch: x64
+            arch_label: x86_64
+            rust_target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+
+          # Linux ARM64 -> AppImage & DEB (swaps embedded Python 3.14t & wheels to aarch64/arm64)
+          - os_label: Linux
+            platform: linux
+            platform_group: linux
+            builder_flag: --linux AppImage deb
+            arch: arm64
+            arch_label: arm64
+            rust_target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust toolchain (${{ matrix.rust_target }} + wasm32)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: |
+            ${{ matrix.rust_target }}
+            wasm32-unknown-unknown
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            libs
+            libs/py
+            libs/wasm
+
+      - name: Install Node.js dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Ensure Electron & NSIS packaging toolchain
+        run: npm install --no-save --legacy-peer-deps electron electron-vite electron-builder
+
+      - name: Generate Windows multi-resolution ICO for NSIS
+        if: matrix.platform == 'win32'
+        run: node scripts/generate-win-ico.mjs
+
+      - name: Provision & optimize embedded Python 3.14t (${{ matrix.platform }}-${{ matrix.arch }})
+        # When building arm64, `--clean` completely replaces any x64 python/3.14t files with
+        # the matching arm64 Python 3.14t runtime + arm64 cp314t numpy/pandas/matplotlib wheels,
+        # then automatically strips tests/headers/stubs/caches to minimize installer size.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/setup-python-3.14t.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --clean
+
+      - name: Verify embedded Python runtime architecture marker
+        shell: bash
+        run: |
+          cat python/3.14t/runtime-arch.json
+          node -e '
+            const m = require("./python/3.14t/runtime-arch.json");
+            if (m.arch !== "${{ matrix.arch }}" || m.platform !== "${{ matrix.platform }}") {
+              console.error("Python runtime arch mismatch:", m);
+              process.exit(1);
+            }
+          '
+
+      - name: Build Rust NAPI native libraries (`libs/napi` -> ${{ matrix.platform }}-${{ matrix.arch }})
+        shell: bash
+        run: |
+          node scripts/build-native-libs.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
+          ls -lh libs/napi/dist/*.node
+
+      - name: Build Rust PyO3 library (`libs/py` -> ${{ matrix.arch }})
+        env:
+          CARGO_BUILD_TARGET: ${{ matrix.rust_target }}
+          OBOX_TARGET_ARCH: ${{ matrix.arch }}
+        run: node scripts/build-py-lib.mjs --arch ${{ matrix.arch }}
+
+      - name: Build Rust WASM compute module (`libs/wasm` -> renderer worker)
+        run: node scripts/build-wasm-lib.mjs
+
+      - name: Type-check & stage system extensions (`{name}.obox`)
+        run: |
+          npm run lint
+          npm run stage:extensions
+
+      - name: Build Electron Main, Preload & Renderer bundles
+        run: npx electron-vite build
+
+      - name: Package ${{ matrix.os_label }} ${{ matrix.arch_label }} installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder ${{ matrix.builder_flag }} --${{ matrix.arch }} --publish never
+
+      - name: Verify Windows NSIS setup installer output
+        if: matrix.platform == 'win32'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          setups=(release/*-win-${{ matrix.arch }}-setup.exe)
+          if [ ${#setups[@]} -eq 0 ]; then
+            echo "ERROR: Expected NSIS setup installer release/*-win-${{ matrix.arch }}-setup.exe not found!"
+            ls -la release || true
+            exit 1
+          fi
+          for f in "${setups[@]}"; do
+            ls -lh "$f"
+            sha256sum "$f"
+          done
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: obox-${{ matrix.platform }}-${{ matrix.arch_label }}
+          path: |
+            release/*-setup.exe
+            release/*.dmg
+            release/*.AppImage
+            release/*.deb
+            release/*.blockmap
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-installers
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all x86_64 & arm64 installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Flatten release artifacts & generate SHA256 checksums
+        working-directory: release-artifacts
+        run: |
+          find . -mindepth 2 -type f -exec mv -t . {} +
+          find . -mindepth 1 -type d -empty -delete
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*
+          generate_release_notes: true

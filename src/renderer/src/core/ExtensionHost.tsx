@@ -1,0 +1,501 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { Uri } from '../api/primitives/Uri';
+import { createOboxRuntime } from '../api/runtime/createOboxRuntime';
+import type { OboxRuntimeController } from '../api/runtime/hostBridge';
+import { bindGlobalOboxAPI } from '../api/runtime/singleton';
+import type {
+  CustomWindowRecord,
+  DynamicStatusBarRecord,
+  ExtensionContext,
+  ExtensionInfo,
+  InputBoxRequest,
+  OboxAPI,
+  ProgressNotificationItem,
+  QuickPickItem,
+  QuickPickRequest,
+} from '../api/types';
+import { getElectronBridge } from './electronBridge';
+import type { ExtensionLoadDiagnostic } from './pluginLoader';
+import { collectExtensionContributions } from './state/extensionSelectors';
+import { registerBuiltinCommands } from './state/registerBuiltinCommands';
+import { useExtensionLifecycle } from './state/useExtensionLifecycle';
+import {
+  useExtensionsState,
+  type OixInstallActionResult,
+  type RegisteredAppItem,
+  type RegisteredViewItem,
+} from './state/useExtensionsState';
+import { useOverlaysState } from './state/useOverlaysState';
+import { DEFAULT_SETTINGS, useSettingsState } from './state/useSettingsState';
+import { useWindowState } from './state/useWindowState';
+import { FALLBACK_THEME, applyThemeToDocument } from './themes';
+import type {
+  ActivityBarContribution,
+  AppLaunchMode,
+  CommandContribution,
+  ExtensionRecord,
+  LocaleCode,
+  LocalizedText,
+  OpenWindowInstance,
+  SearchProviderContribution,
+  SettingSchemaContribution,
+  StatusBarContribution,
+  ThemeContribution,
+  WorkbenchRuntimeActions,
+  WorkbenchSettings,
+  WorkbenchToast,
+} from './types';
+
+export { DEFAULT_SETTINGS } from './state/useSettingsState';
+export type { RegisteredAppItem, RegisteredViewItem } from './state/useExtensionsState';
+
+export interface WorkbenchContextValue {
+  oboxApi: OboxAPI;
+  getExtensionContext: (extensionId: string) => ExtensionContext | null;
+  activeView: string;
+  setActiveView: (viewId: string) => void;
+  embeddedAppId: string | null;
+  setEmbeddedAppId: (appId: string | null) => void;
+  settingsSection: string;
+  setSettingsSection: (section: string) => void;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+  debugPanelOpen: boolean;
+  setDebugPanelOpen: (open: boolean) => void;
+  debugTargetExtId: string | null;
+  setDebugTargetExtId: (extId: string | null) => void;
+
+  settings: WorkbenchSettings;
+  updateSetting: <K extends keyof WorkbenchSettings>(key: K, value: WorkbenchSettings[K]) => void;
+  replaceSettings: (next: WorkbenchSettings) => void;
+  resetSetting: (key: keyof WorkbenchSettings) => void;
+  resetAllSettings: () => void;
+  locale: LocaleCode;
+  t: (key: string, params?: Record<string, string | number>) => string;
+  rt: (value: LocalizedText) => string;
+
+  extensions: ExtensionRecord[];
+  toggleExtensionEnabled: (extId: string) => void;
+  installOixFile: (file: File) => Promise<OixInstallActionResult>;
+  pickAndInstallOixFile: () => Promise<OixInstallActionResult>;
+  uninstallExtension: (extId: string) => Promise<void>;
+  extensionsDirectory: string;
+  userExtensionsDirectory: string;
+  extensionDiagnostics: ExtensionLoadDiagnostic[];
+  rescanLocalExtensions: (silent?: boolean) => Promise<void>;
+
+  activityBarItems: ActivityBarContribution[];
+  registeredViews: RegisteredViewItem[];
+  registeredCommands: CommandContribution[];
+  statusBarItems: StatusBarContribution[];
+  dynamicStatusBarItems: DynamicStatusBarRecord[];
+  registeredApps: RegisteredAppItem[];
+  registeredThemes: ThemeContribution[];
+  activeTheme: ThemeContribution;
+  extensionSettingSchemas: SettingSchemaContribution[];
+  registeredSearchProviders: SearchProviderContribution[];
+
+  openWindows: OpenWindowInstance[];
+  customWindows: CustomWindowRecord[];
+  closeCustomWindow: (id: string) => void;
+  focusCustomWindow: (id: string) => void;
+  minimizeCustomWindow: (id: string) => void;
+  toggleMaximizeCustomWindow: (id: string) => void;
+  moveCustomWindow: (id: string, x: number, y: number) => void;
+  pinnedAppIds: string[];
+  togglePinApp: (appId: string) => void;
+  openApp: (appId: string, preferredMode?: AppLaunchMode) => void;
+  closeWindow: (instanceId: string) => void;
+  focusWindow: (instanceId: string) => void;
+  minimizeWindow: (instanceId: string) => void;
+  toggleMaximizeWindow: (instanceId: string) => void;
+  moveWindow: (instanceId: string, x: number, y: number) => void;
+  switchWindowMode: (instanceId: string, nextMode: AppLaunchMode) => void;
+
+  quickPickRequest: QuickPickRequest | null;
+  resolveQuickPick: (item: QuickPickItem | string | undefined) => void;
+  inputBoxRequest: InputBoxRequest | null;
+  resolveInputBox: (value: string | undefined) => void;
+  progressItems: ProgressNotificationItem[];
+
+  electronBridge: ReturnType<typeof getElectronBridge>;
+  runtimeActions: WorkbenchRuntimeActions;
+  toasts: WorkbenchToast[];
+  notify: (message: string, tone?: WorkbenchToast['tone']) => void;
+  dismissToast: (id: string) => void;
+}
+
+const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);
+
+export function WorkbenchProvider({ children }: { children: ReactNode }) {
+  const electronBridge = useMemo(() => getElectronBridge(), []);
+  const [activeView, setActiveView] = useState<string>('apps');
+  const [embeddedAppId, setEmbeddedAppId] = useState<string | null>(null);
+  const [settingsSection, setSettingsSection] = useState<string>('common');
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [debugPanelOpen, setDebugPanelOpen] = useState(false);
+  const [debugTargetExtId, setDebugTargetExtId] = useState<string | null>(null);
+
+  const settingsState = useSettingsState();
+  const overlays = useOverlaysState();
+  const extState = useExtensionsState({
+    electronBridge,
+    locale: settingsState.locale,
+    t: settingsState.t,
+    rt: settingsState.rt,
+    notify: overlays.notify,
+  });
+
+  // Live ref bridge so singleton OboxRuntime always reads fresh React state
+  const exportsLookupRef = useRef<(extId: string) => unknown>(() => undefined);
+  const contextLookupRef = useRef<(extId: string) => ExtensionContext | null>(() => null);
+  const metricsLookupRef = useRef<
+    (extId: string) => { activationMs?: number; lastError?: string } | undefined
+  >(() => undefined);
+  const reloadExtRef = useRef<(extId: string) => Promise<boolean>>(async () => false);
+  const activatedIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const openSettingsSection = useCallback((section: string) => {
+    setSettingsSection(section);
+    setActiveView('settings');
+  }, []);
+
+  const bridgeRef = useRef<{
+    settings: WorkbenchSettings;
+    locale: LocaleCode;
+    activeTheme: ThemeContribution;
+    registeredThemes: ThemeContribution[];
+    registeredApps: RegisteredAppItem[];
+    extensions: ExtensionRecord[];
+    extensionsDirectory: string;
+    userExtensionsDirectory: string;
+    openApp: (appId: string, preferredMode?: AppLaunchMode) => void;
+    pinApp: (appId: string) => void;
+    unpinApp: (appId: string) => void;
+    openWorkbenchWindow: ReturnType<typeof useWindowState>['openWorkbenchWindow'];
+    updateSetting: <K extends keyof WorkbenchSettings>(key: K, value: WorkbenchSettings[K]) => void;
+    rescanLocalExtensions: (silent?: boolean) => Promise<void>;
+    setActiveView: (viewId: string) => void;
+    openSettingsSection: (section: string) => void;
+    cycleLocale: () => void;
+  }>({
+    settings: settingsState.settings,
+    locale: settingsState.locale,
+    activeTheme: FALLBACK_THEME,
+    registeredThemes: [FALLBACK_THEME],
+    registeredApps: [],
+    extensions: extState.extensions,
+    extensionsDirectory: extState.extensionsDirectory,
+    userExtensionsDirectory: extState.userExtensionsDirectory,
+    openApp: () => {},
+    pinApp: () => {},
+    unpinApp: () => {},
+    openWorkbenchWindow: () => ({
+      id: '',
+      target: 'floating',
+      close: () => {},
+      focus: () => {},
+      minimize: () => {},
+      maximize: () => {},
+      setTitle: () => {},
+      setHtml: () => {},
+      setAlwaysOnTop: () => {},
+      onClose: () => {},
+    }),
+    updateSetting: settingsState.updateSetting,
+    rescanLocalExtensions: extState.rescanLocalExtensions,
+    setActiveView,
+    openSettingsSection,
+    cycleLocale: settingsState.cycleLocale,
+  });
+
+  const runtimeRef = useRef<OboxRuntimeController | null>(null);
+  if (!runtimeRef.current) {
+    runtimeRef.current = createOboxRuntime({
+      electronBridge,
+      getSettings: () => bridgeRef.current.settings,
+      getDefaultSettings: () => DEFAULT_SETTINGS,
+      updateSetting: (key, value) => bridgeRef.current.updateSetting(key, value),
+      getLocale: () => bridgeRef.current.locale,
+      getActiveTheme: () => bridgeRef.current.activeTheme,
+      getRegisteredThemes: () => bridgeRef.current.registeredThemes,
+      setTheme: (themeId) => bridgeRef.current.updateSetting('workbench.colorTheme', themeId),
+      getRegisteredApps: () => bridgeRef.current.registeredApps,
+      openApp: (appId, mode) => bridgeRef.current.openApp(appId, mode),
+      pinApp: (appId) => bridgeRef.current.pinApp(appId),
+      unpinApp: (appId) => bridgeRef.current.unpinApp(appId),
+      getExtensionsInfo: (): ExtensionInfo[] =>
+        bridgeRef.current.extensions.map((rec) => {
+          const extPath =
+            rec.manifest.installPath ?? `./extensions/${rec.manifest.folderName ?? rec.manifest.id}`;
+          return {
+            id: rec.manifest.id,
+            extensionName: rec.manifest.extensionName ?? rec.manifest.folderName ?? rec.manifest.id,
+            author: rec.manifest.author,
+            isSystem: Boolean(rec.manifest.system),
+            extensionPath: extPath,
+            extensionUri: Uri.file(extPath),
+            isActive: activatedIdsRef.current.has(rec.manifest.id),
+            packageJSON: rec.manifest,
+            exports: exportsLookupRef.current(rec.manifest.id),
+          };
+        }),
+      getExtensionsDirectory: () => bridgeRef.current.extensionsDirectory,
+      getUserExtensionsDirectory: () => bridgeRef.current.userExtensionsDirectory,
+      rescanExtensions: () => bridgeRef.current.rescanLocalExtensions(),
+      getWindowState: () => ({
+        focused: typeof document !== 'undefined' ? document.hasFocus() : true,
+        maximized: true,
+        pinned: false,
+      }),
+      showMessage: overlays.showInteractiveMessage,
+      showQuickPick: overlays.openQuickPick,
+      showInputBox: overlays.openInputBox,
+      beginProgress: overlays.beginProgress,
+      upsertStatusBarItem: overlays.upsertStatusBarItem,
+      removeStatusBarItem: overlays.removeStatusBarItem,
+      openWorkbenchWindow: (opts) => bridgeRef.current.openWorkbenchWindow(opts),
+      getExtensionContext: (extId) => contextLookupRef.current(extId),
+      getExtensionLifecycleMetrics: (extId) => metricsLookupRef.current(extId),
+      reloadExtension: (extId) => reloadExtRef.current(extId),
+      setDebugPanelState: (open, extId) => {
+        if (extId) setDebugTargetExtId(extId);
+        setDebugPanelOpen(open);
+      },
+    });
+    bindGlobalOboxAPI(runtimeRef.current.api);
+  }
+
+  const oboxRuntime = runtimeRef.current;
+  const oboxApi = oboxRuntime.api;
+
+  const lifecycle = useExtensionLifecycle({
+    enabledExtensions: extState.enabledExtensions,
+    electronBridge,
+    settings: settingsState.settings,
+    oboxRuntime,
+    oboxApi,
+    notify: overlays.notify,
+  });
+  exportsLookupRef.current = lifecycle.getExtensionExports;
+  contextLookupRef.current = lifecycle.getExtensionContext;
+  metricsLookupRef.current = lifecycle.getExtensionLifecycleMetrics;
+  reloadExtRef.current = lifecycle.reloadExtension;
+  activatedIdsRef.current = lifecycle.activatedIds;
+
+  // Only extensions loaded through their own activate() lifecycle contribute to obox;
+  // disabling or uninstalling triggers deactivate() and unloads their contributions immediately.
+  const activeExtensions = useMemo(
+    () => extState.enabledExtensions.filter((rec) => lifecycle.activatedIds.has(rec.manifest.id)),
+    [extState.enabledExtensions, lifecycle.activatedIds],
+  );
+  const contributions = useMemo(
+    () => collectExtensionContributions(activeExtensions),
+    [activeExtensions],
+  );
+
+  const activeTheme: ThemeContribution = useMemo(() => {
+    return (
+      contributions.registeredThemes.find((th) => th.id === settingsState.settings['workbench.colorTheme']) ??
+      contributions.registeredThemes[0] ??
+      FALLBACK_THEME
+    );
+  }, [contributions.registeredThemes, settingsState.settings]);
+
+  useEffect(() => {
+    applyThemeToDocument(activeTheme, settingsState.settings['workbench.fontSize']);
+  }, [activeTheme, settingsState.settings]);
+
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      (window.location.hash === '#launcher' || window.location.hash.startsWith('#window?'))
+    ) {
+      return;
+    }
+    void electronBridge.updateWindowPreferences({
+      closeAction: settingsState.settings['window.closeAction'],
+      quickLauncherEnabled: Boolean(settingsState.settings['window.quickLauncher.enabled']),
+    });
+  }, [
+    electronBridge,
+    settingsState.settings['window.closeAction'],
+    settingsState.settings['window.quickLauncher.enabled'],
+  ]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        setDebugPanelOpen((open) => !open);
+      } else if (e.key === 'Escape' && commandPaletteOpen) {
+        setCommandPaletteOpen(false);
+      } else if (e.key === 'Escape' && debugPanelOpen) {
+        setDebugPanelOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [commandPaletteOpen, debugPanelOpen]);
+
+  const winState = useWindowState({
+    registeredApps: contributions.registeredApps,
+    settings: settingsState.settings,
+    electronBridge,
+    rt: settingsState.rt,
+    setActiveView,
+    setEmbeddedAppId,
+  });
+
+  const runtimeActions: WorkbenchRuntimeActions = useMemo(
+    () => ({
+      setActiveView,
+      openApp: winState.openApp,
+      openSettingsSection,
+      cycleLocale: settingsState.cycleLocale,
+      notify: overlays.notify,
+    }),
+    [openSettingsSection, overlays.notify, settingsState.cycleLocale, winState.openApp],
+  );
+
+  bridgeRef.current = {
+    settings: settingsState.settings,
+    locale: settingsState.locale,
+    activeTheme,
+    registeredThemes: contributions.registeredThemes,
+    registeredApps: contributions.registeredApps,
+    extensions: extState.extensions,
+    extensionsDirectory: extState.extensionsDirectory,
+    userExtensionsDirectory: extState.userExtensionsDirectory,
+    openApp: winState.openApp,
+    pinApp: winState.pinApp,
+    unpinApp: winState.unpinApp,
+    openWorkbenchWindow: winState.openWorkbenchWindow,
+    updateSetting: settingsState.updateSetting,
+    rescanLocalExtensions: extState.rescanLocalExtensions,
+    setActiveView,
+    openSettingsSection,
+    cycleLocale: settingsState.cycleLocale,
+  };
+
+  const [runtimeSearchVersion, setRuntimeSearchVersion] = useState(0);
+  useEffect(() => {
+    const disp = oboxApi.search.onDidChangeProviders(() => {
+      setRuntimeSearchVersion((v) => v + 1);
+    });
+    return () => disp.dispose();
+  }, [oboxApi]);
+
+  const registeredSearchProviders = useMemo(() => {
+    void runtimeSearchVersion;
+    const merged = new Map<string, SearchProviderContribution>();
+    for (const p of contributions.manifestSearchProviders) {
+      merged.set(p.id, p);
+    }
+    for (const p of oboxApi.search.getProviders()) {
+      const existing = merged.get(p.id);
+      merged.set(p.id, existing ? { ...existing, ...p, title: existing.title || p.title } : p);
+    }
+    return Array.from(merged.values()).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  }, [contributions.manifestSearchProviders, oboxApi, runtimeSearchVersion]);
+
+  useEffect(() => {
+    const disposables = registerBuiltinCommands(oboxApi, () => ({
+      setActiveView: bridgeRef.current.setActiveView,
+      openApp: bridgeRef.current.openApp,
+      openSettingsSection: bridgeRef.current.openSettingsSection,
+      cycleLocale: bridgeRef.current.cycleLocale,
+      setTheme: (themeId) => bridgeRef.current.updateSetting('workbench.colorTheme', themeId),
+      rescanLocalExtensions: bridgeRef.current.rescanLocalExtensions,
+      showCommandPalette: () => setCommandPaletteOpen(true),
+      openDebugPanel: (extId) => {
+        if (extId) setDebugTargetExtId(extId);
+        setDebugPanelOpen(true);
+      },
+      reloadExtension: (extId) => reloadExtRef.current(extId),
+    }));
+    const unsubChildClosed = electronBridge.onChildWindowClosed((windowId) => {
+      oboxRuntime.notifyNativeChildClosed(windowId);
+    });
+    return () => {
+      disposables.forEach((d) => d.dispose());
+      unsubChildClosed();
+    };
+  }, [electronBridge, oboxApi, oboxRuntime]);
+
+  useEffect(() => {
+    oboxRuntime.fireConfigChanged(Object.keys(settingsState.settings));
+  }, [oboxRuntime, settingsState.settings]);
+
+  useEffect(() => {
+    oboxRuntime.fireThemeChanged(activeTheme);
+  }, [activeTheme, oboxRuntime]);
+
+  useEffect(() => {
+    oboxRuntime.fireLanguageChanged(settingsState.locale);
+  }, [oboxRuntime, settingsState.locale]);
+
+  useEffect(() => {
+    oboxRuntime.fireExtensionsChanged();
+    oboxRuntime.fireAppsChanged();
+  }, [activeExtensions, oboxRuntime]);
+
+  const value: WorkbenchContextValue = {
+    oboxApi,
+    getExtensionContext: lifecycle.getExtensionContext,
+    activeView,
+    setActiveView,
+    embeddedAppId,
+    setEmbeddedAppId,
+    settingsSection,
+    setSettingsSection,
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    debugPanelOpen,
+    setDebugPanelOpen,
+    debugTargetExtId,
+    setDebugTargetExtId,
+    ...settingsState,
+    ...extState,
+    ...contributions,
+    registeredSearchProviders,
+    activeTheme,
+    ...winState,
+    dynamicStatusBarItems: overlays.dynamicStatusBarItems,
+    quickPickRequest: overlays.quickPickRequest,
+    resolveQuickPick: overlays.resolveQuickPick,
+    inputBoxRequest: overlays.inputBoxRequest,
+    resolveInputBox: overlays.resolveInputBox,
+    progressItems: overlays.progressItems,
+    toasts: overlays.toasts,
+    notify: overlays.notify,
+    dismissToast: overlays.dismissToast,
+    electronBridge,
+    runtimeActions,
+  };
+
+  return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>;
+}
+
+export function useWorkbench(): WorkbenchContextValue {
+  const ctx = useContext(WorkbenchContext);
+  if (!ctx) {
+    throw new Error('useWorkbench must be used inside WorkbenchProvider');
+  }
+  return ctx;
+}
+
+export function useObox(): OboxAPI {
+  return useWorkbench().oboxApi;
+}

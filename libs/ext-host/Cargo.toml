@@ -1,0 +1,11 @@
+[package]
+name = "obox-ext-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform dynamic native Rust extension loader (index.dll / index.so / index.dylib / index.rlib) for obox"
+
+[dependencies]
+obox-ext-sdk = { path = "../ext-sdk" }
+serde.workspace = true
+serde_json.workspace = true

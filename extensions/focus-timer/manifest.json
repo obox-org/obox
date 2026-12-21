@@ -1,0 +1,64 @@
+{
+  "id": "focus-timer.focuslab",
+  "name": {
+    "zh-CN": "番茄专注计时器",
+    "en-US": "Focus Pomodoro Timer",
+    "ja-JP": "フォーカス・タイマー"
+  },
+  "author": "focuslab",
+  "publisher": "focuslab",
+  "version": "1.0.0",
+  "description": {
+    "zh-CN": "安装后在底部状态栏实时显示倒计时，并注册独立番茄钟微前端应用。",
+    "en-US": "Registers a synced countdown timer in the bottom Status Bar plus a standalone Focus Timer micro-app.",
+    "ja-JP": "ステータスバー連動のポモドーロタイマーを登録。"
+  },
+  "icon": "Timer",
+  "category": "productivity",
+  "source": "user",
+  "main": "extensions.js",
+  "contributes": {
+    "statusBar": [
+      {
+        "id": "focus-timer.status",
+        "alignment": "left",
+        "priority": 25,
+        "text": {
+          "zh-CN": "专注计时",
+          "en-US": "Focus",
+          "ja-JP": "集中"
+        },
+        "tooltip": {
+          "zh-CN": "点击打开番茄专注计时器",
+          "en-US": "Click to open Focus Pomodoro Timer",
+          "ja-JP": "クリックしてタイマーを開く"
+        },
+        "widgetEntry": "src/FocusTimerApp.tsx",
+        "command": "obox.openApp",
+        "commandArg": "app.focus-timer"
+      }
+    ],
+    "apps": [
+      {
+        "id": "app.focus-timer",
+        "name": {
+          "zh-CN": "番茄专注计时器",
+          "en-US": "Focus Timer",
+          "ja-JP": "集中タイマー"
+        },
+        "shortDescription": {
+          "zh-CN": "支持状态栏联动倒计时的轻量专注计时器",
+          "en-US": "Distraction-free interval timer synced with the Status Bar",
+          "ja-JP": "ステータスバー同期対応のポモドーロタイマー"
+        },
+        "icon": "Timer",
+        "category": "productivity",
+        "entry": "src/FocusTimerApp.tsx",
+        "defaultSize": {
+          "width": 520,
+          "height": 440
+        }
+      }
+    ]
+  }
+}

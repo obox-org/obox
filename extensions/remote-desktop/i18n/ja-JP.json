@@ -1,0 +1,6 @@
+{
+  "ext.name": "リモートデスクトップ",
+  "ext.description": "Windows リモートデスクトップ (mstsc) 接続マネージャー。完全な RDP パラメータとローカル SQLite3 保存に対応。",
+  "app.name": "リモートデスクトップ",
+  "app.shortDescription": "Windows RDP 接続を管理しワンクリックで mstsc を起動"
+}

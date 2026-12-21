@@ -1,0 +1,5 @@
+{
+  "ext.name": "Settings & Core Themes (System)",
+  "ext.description": "Standalone obox system extension (extensions/settings.obox) providing VS Code-style settings, i18n switcher, and core themes.",
+  "nav.title": "Settings"
+}

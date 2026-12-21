@@ -1,0 +1,106 @@
+import type { ChildWindowOpenOptions, LauncherDispatchPayload } from '../types';
+import { asRecord, type RegisterIpcDeps } from './types';
+
+function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
+  const { ipcMain } = deps;
+
+  ipcMain.handle('window:minimize', () => {
+    deps.getMainWindow()?.minimize();
+  });
+
+  ipcMain.handle('window:toggle-maximize', () => {
+    const win = deps.getMainWindow();
+    if (!win) return false;
+    if (win.isMaximized()) {
+      win.unmaximize();
+      return false;
+    }
+    win.maximize();
+    return true;
+  });
+
+  ipcMain.handle('window:close', async () => deps.onHandleMainWindowClose());
+  ipcMain.handle('window:show-main', () => deps.onShowMainWindow());
+  ipcMain.handle('window:show-launcher', async () => deps.onEnterLauncherMode());
+  ipcMain.handle('window:hide-launcher', () => deps.onHideLauncher());
+  ipcMain.handle('window:update-preferences', (_event, rawPrefs) => {
+    const prefs = asRecord<{ closeAction?: string; quickLauncherEnabled?: boolean }>(rawPrefs);
+    deps.onUpdateWindowPreferences({
+      ...(prefs.closeAction === 'quit' || prefs.closeAction === 'tray'
+        ? { closeAction: prefs.closeAction }
+        : {}),
+      ...(typeof prefs.quickLauncherEnabled === 'boolean'
+        ? { quickLauncherEnabled: prefs.quickLauncherEnabled }
+        : {}),
+    });
+  });
+  ipcMain.handle('app:quit', () => deps.onQuitApp());
+
+  ipcMain.handle('window:resize-launcher', (_event, rawHeight) => {
+    const height = Number(rawHeight);
+    if (!Number.isNaN(height) && height > 0) {
+      deps.onResizeLauncher(height);
+    }
+  });
+
+  ipcMain.handle('launcher:dispatch-action', (_event, rawPayload) => {
+    const payload = (rawPayload && typeof rawPayload === 'object'
+      ? rawPayload
+      : null) as LauncherDispatchPayload | null;
+    if (!payload) return false;
+    if (payload.restoreMain) deps.onShowMainWindow();
+    deps.getMainWindow()?.webContents.send('launcher:action', payload);
+    return true;
+  });
+
+  ipcMain.handle('window:toggle-pin', () => {
+    const win = deps.getMainWindow();
+    if (!win) return false;
+    const next = !win.isAlwaysOnTop();
+    win.setAlwaysOnTop(next);
+    return next;
+  });
+
+  ipcMain.handle('window:get-state', () => {
+    const win = deps.getMainWindow();
+    return {
+      isMaximized: win?.isMaximized() ?? false,
+      isPinned: win?.isAlwaysOnTop() ?? false,
+      platform: process.platform,
+    };
+  });
+}
+
+function registerChildWindowHandlers(deps: RegisterIpcDeps): void {
+  const { ipcMain, childManager } = deps;
+
+  ipcMain.handle('window:open-child', async (_event, rawOptions) =>
+    childManager.open(asRecord<ChildWindowOpenOptions>(rawOptions)),
+  );
+  ipcMain.handle('window:close-child', (_event, rawId) =>
+    childManager.close(String(rawId || '')),
+  );
+  ipcMain.handle('window:focus-child', (_event, rawId) =>
+    childManager.focus(String(rawId || '')),
+  );
+  ipcMain.handle('window:update-child', (_event, rawPayload) =>
+    childManager.update(
+      asRecord<{
+        id?: string;
+        title?: string;
+        alwaysOnTop?: boolean;
+        action?: 'minimize' | 'maximize' | 'unmaximize';
+      }>(rawPayload),
+    ),
+  );
+  ipcMain.handle('window:post-message-child', (_event, rawPayload) => {
+    const payload = asRecord<{ id?: string; message?: unknown }>(rawPayload);
+    return childManager.postMessage(payload.id || '', payload.message);
+  });
+  ipcMain.handle('window:list-children', () => childManager.list());
+}
+
+export function registerWindowIpcHandlers(deps: RegisterIpcDeps): void {
+  registerMainWindowHandlers(deps);
+  registerChildWindowHandlers(deps);
+}

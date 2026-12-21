@@ -1,0 +1,96 @@
+@import "tailwindcss";
+@source "../../../extensions";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --wb-bg: #121417;
+  --wb-surface: #181b20;
+  --wb-surface-elevated: #20242b;
+  --wb-surface-hover: #262b33;
+  --wb-titlebar: #0f1114;
+  --wb-activitybar: #14171b;
+  --wb-sidebar: #16191e;
+  --wb-statusbar: #0f1114;
+  --wb-statusbar-text: #a1a9b8;
+  --wb-border: #262b34;
+  --wb-border-strong: #353c48;
+  --wb-text: #eef1f6;
+  --wb-text-secondary: #a8b0be;
+  --wb-text-muted: #727b8a;
+  --wb-accent: #3b82f6;
+  --wb-accent-hover: #2563eb;
+  --wb-accent-fg: #ffffff;
+  --wb-accent-soft: rgba(59, 130, 246, 0.14);
+  --wb-input-bg: #111418;
+  --wb-danger: #ef4444;
+  --wb-success: #22c55e;
+  --wb-warning: #f59e0b;
+  --wb-font-size: 14px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--wb-bg);
+  color: var(--wb-text);
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: var(--wb-font-size);
+}
+
+html.launcher-window,
+html.launcher-window body,
+html.launcher-window #root {
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+.font-mono,
+code,
+pre,
+.tabular-nums {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.electron-drag {
+  -webkit-app-region: drag;
+}
+
+.electron-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--wb-border-strong);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--wb-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

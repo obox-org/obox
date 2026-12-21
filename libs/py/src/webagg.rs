@@ -1,0 +1,552 @@
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyModule};
+use std::ffi::CString;
+use std::path::Path;
+
+const WEBAGG_BOOTSTRAP_PY: &str = r##"
+import base64
+import io
+import json
+import sys
+import time
+import traceback
+
+import matplotlib
+matplotlib.use("Agg", force=True)
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_webagg_core import (
+    FigureCanvasWebAggCore,
+    FigureManagerWebAgg,
+)
+
+_STATE = {
+    "manager": None,
+    "canvas": None,
+    "ws": None,
+    "fig": None,
+    "figure_count": 0,
+}
+
+
+class _OboxWebAggSocket:
+    """In-process WebAgg socket adapter (zero Tornado / zero HTTP server required)."""
+
+    supports_binary = True
+
+    def __init__(self):
+        self.messages = []
+
+    def send_json(self, content):
+        if isinstance(content, dict):
+            self.messages.append({"kind": "json", "data": content})
+        else:
+            self.messages.append({"kind": "json", "data": {"type": "raw", "value": str(content)}})
+
+    def send_binary(self, blob):
+        raw = bytes(blob) if not isinstance(blob, bytes) else blob
+        self.messages.append(
+            {
+                "kind": "binary",
+                "mime": "image/png",
+                "data": base64.b64encode(raw).decode("ascii"),
+            }
+        )
+
+    def drain(self):
+        out = self.messages
+        self.messages = []
+        return out
+
+
+def _default_subplots():
+    return {
+        "left": 0.125,
+        "right": 0.9,
+        "bottom": 0.11,
+        "top": 0.88,
+        "wspace": 0.2,
+        "hspace": 0.2,
+    }
+
+
+def _extract_toolbar_state(manager):
+    if manager is None or manager.canvas is None:
+        return {
+            "mode": "none",
+            "canBack": False,
+            "canForward": False,
+            "subplots": _default_subplots(),
+        }
+
+    tb = getattr(manager, "toolbar", None)
+    mode_raw = str(getattr(tb, "mode", "") or "").lower()
+    if "pan" in mode_raw:
+        mode = "pan"
+    elif "zoom" in mode_raw:
+        mode = "zoom"
+    else:
+        mode = "none"
+
+    can_back = False
+    can_forward = False
+    nav = getattr(tb, "_nav_stack", None)
+    if nav is not None:
+        pos = getattr(nav, "_pos", 0)
+        elems = getattr(nav, "_elements", [])
+        can_back = pos > 0
+        can_forward = pos < len(elems) - 1
+
+    sp = getattr(manager.canvas.figure, "subplotpars", None)
+    subplots = (
+        {
+            "left": round(float(sp.left), 3),
+            "right": round(float(sp.right), 3),
+            "bottom": round(float(sp.bottom), 3),
+            "top": round(float(sp.top), 3),
+            "wspace": round(float(sp.wspace), 3),
+            "hspace": round(float(sp.hspace), 3),
+        }
+        if sp is not None
+        else _default_subplots()
+    )
+
+    return {
+        "mode": mode,
+        "canBack": can_back,
+        "canForward": can_forward,
+        "subplots": subplots,
+    }
+
+
+def _canvas_metrics(canvas):
+    if canvas is None:
+        return 0, 0, 1.0
+    dpr = float(getattr(canvas, "device_pixel_ratio", 1.0) or 1.0)
+    w_px, h_px = canvas.get_width_height()
+    css_w = max(1, int(round(w_px / dpr))) if dpr > 0 else int(w_px)
+    css_h = max(1, int(round(h_px / dpr))) if dpr > 0 else int(h_px)
+    return css_w, css_h, dpr
+
+
+def _apply_theme(theme):
+    plt.rcdefaults()
+    if not isinstance(theme, dict) or theme.get("classic"):
+        return
+
+    dark = bool(theme.get("dark", True))
+    bg = str(theme.get("bg", "#121417" if dark else "#ffffff"))
+    surface = str(theme.get("surface", "#181b20" if dark else "#f8fafc"))
+    text = str(theme.get("text", "#e5e7eb" if dark else "#111827"))
+    muted = str(theme.get("muted", "#9ca3af" if dark else "#6b7280"))
+    border = str(theme.get("border", "#2f3542" if dark else "#d1d5db"))
+
+    plt.rcParams.update(
+        {
+            "figure.facecolor": bg,
+            "axes.facecolor": surface,
+            "axes.edgecolor": border,
+            "axes.labelcolor": text,
+            "axes.titlecolor": text,
+            "text.color": text,
+            "xtick.color": muted,
+            "ytick.color": muted,
+            "grid.color": border,
+            "grid.alpha": 0.45,
+            "legend.facecolor": surface,
+            "legend.edgecolor": border,
+            "savefig.facecolor": bg,
+            "savefig.edgecolor": bg,
+        }
+    )
+
+
+def _flush_webagg_messages(manager, canvas, ws, force_frame=False):
+    """Collects WebAgg socket output and resolves pending draw/refresh frames in one round-trip."""
+    msgs = ws.drain()
+    needs_refresh = force_frame or any(
+        m.get("kind") == "json"
+        and isinstance(m.get("data"), dict)
+        and m["data"].get("type") in ("draw", "refresh")
+        for m in msgs
+    )
+    has_binary = any(m.get("kind") == "binary" for m in msgs)
+
+    if needs_refresh and not has_binary:
+        try:
+            canvas.draw()
+        except Exception:
+            pass
+        try:
+            manager.handle_json({"type": "refresh"})
+        except Exception:
+            pass
+        msgs.extend(ws.drain())
+        has_binary = any(m.get("kind") == "binary" for m in msgs)
+
+    if force_frame and not has_binary:
+        try:
+            setattr(canvas, "_force_full", True)
+            buf = canvas.get_diff_image()
+            if buf is None:
+                bio = io.BytesIO()
+                canvas.print_png(bio)
+                buf = bio.getvalue()
+            if buf:
+                msgs.append({"kind": "json", "data": {"type": "image_mode", "mode": "full"}})
+                msgs.append(
+                    {
+                        "kind": "binary",
+                        "mime": "image/png",
+                        "data": base64.b64encode(bytes(buf)).decode("ascii"),
+                    }
+                )
+        except Exception:
+            pass
+
+    if any(m.get("kind") == "binary" for m in msgs):
+        try:
+            manager.handle_json({"type": "ack"})
+            ws.drain()
+        except Exception:
+            pass
+
+    # Filter out internal draw/refresh triggers already satisfied above
+    filtered = [
+        m
+        for m in msgs
+        if not (
+            m.get("kind") == "json"
+            and isinstance(m.get("data"), dict)
+            and m["data"].get("type") in ("draw", "refresh")
+        )
+    ]
+    return filtered
+
+
+def _dispose_current():
+    mgr = _STATE.get("manager")
+    ws = _STATE.get("ws")
+    if mgr is not None and ws is not None:
+        try:
+            mgr.remove_web_socket(ws)
+        except Exception:
+            pass
+    _STATE["manager"] = None
+    _STATE["canvas"] = None
+    _STATE["ws"] = None
+    _STATE["fig"] = None
+    _STATE["figure_count"] = 0
+    plt.close("all")
+
+
+def _handle_render(cmd):
+    started = time.perf_counter()
+    code = str(cmd.get("code") or "")
+    theme = cmd.get("theme")
+    dpr = float(cmd.get("dpr") or 1.0)
+    if dpr < 1.0:
+        dpr = 1.0
+    if dpr > 3.0:
+        dpr = 3.0
+
+    _dispose_current()
+    _apply_theme(theme)
+
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    prev_stdout = sys.stdout
+    prev_stderr = sys.stderr
+    prev_show = plt.show
+
+    sys.stdout = stdout_buf
+    sys.stderr = stderr_buf
+    plt.show = lambda *a, **kw: None
+
+    ok = True
+    error_msg = None
+    exec_globals = {"__name__": "__obox_webagg__"}
+
+    try:
+        exec(compile(code, "<obox-matplotlib-webagg>", "exec"), exec_globals)
+    except Exception as exc:
+        ok = False
+        error_msg = str(exc)
+        stderr_buf.write(traceback.format_exc())
+    finally:
+        sys.stdout = prev_stdout
+        sys.stderr = prev_stderr
+        plt.show = prev_show
+
+    fignums = list(plt.get_fignums())
+    figure_count = len(fignums)
+    messages = []
+    css_w, css_h = 0, 0
+    toolbar_state = _extract_toolbar_state(None)
+
+    if ok and figure_count > 0:
+        fig_num = fignums[-1]
+        fig = plt.figure(fig_num)
+        canvas = FigureCanvasWebAggCore(fig)
+        if hasattr(canvas, "set_device_pixel_ratio"):
+            try:
+                canvas.set_device_pixel_ratio(dpr)
+            except Exception:
+                pass
+        manager = FigureManagerWebAgg(canvas, fig_num)
+        ws = _OboxWebAggSocket()
+        manager.add_web_socket(ws)
+        try:
+            manager.handle_json({"type": "supports_binary", "value": True})
+        except Exception:
+            pass
+
+        canvas.draw()
+        messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True)
+
+        _STATE["manager"] = manager
+        _STATE["canvas"] = canvas
+        _STATE["ws"] = ws
+        _STATE["fig"] = fig
+        _STATE["figure_count"] = figure_count
+
+        css_w, css_h, dpr = _canvas_metrics(canvas)
+        toolbar_state = _extract_toolbar_state(manager)
+
+    duration_ms = int(round((time.perf_counter() - started) * 1000))
+    return {
+        "ok": ok,
+        "stdout": stdout_buf.getvalue(),
+        "stderr": stderr_buf.getvalue(),
+        "error": error_msg,
+        "durationMs": duration_ms,
+        "figureCount": figure_count,
+        "width": css_w,
+        "height": css_h,
+        "dpr": dpr,
+        "subplots": toolbar_state["subplots"],
+        "toolbarState": toolbar_state,
+        "messages": messages,
+        "backend": "matplotlib-webagg",
+    }
+
+
+def _handle_event(cmd):
+    manager = _STATE.get("manager")
+    canvas = _STATE.get("canvas")
+    ws = _STATE.get("ws")
+    if manager is None or canvas is None or ws is None:
+        return {"ok": False, "error": "No active Matplotlib WebAgg figure", "messages": []}
+
+    event = cmd.get("event")
+    if not isinstance(event, dict):
+        return {"ok": False, "error": "Missing WebAgg event payload", "messages": []}
+
+    ev_type = event.get("type")
+    if ev_type == "resize":
+        # WebAgg expects width/height in CSS pixels and optionally device_pixel_ratio
+        if "dpr" in event and hasattr(canvas, "set_device_pixel_ratio"):
+            try:
+                canvas.set_device_pixel_ratio(float(event["dpr"]))
+            except Exception:
+                pass
+
+    manager.handle_json(event)
+    force_frame = ev_type in ("refresh", "resize", "scroll")
+    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame)
+    css_w, css_h, dpr = _canvas_metrics(canvas)
+
+    return {
+        "ok": True,
+        "width": css_w,
+        "height": css_h,
+        "dpr": dpr,
+        "toolbarState": _extract_toolbar_state(manager),
+        "messages": messages,
+    }
+
+
+def _handle_toolbar(cmd):
+    manager = _STATE.get("manager")
+    canvas = _STATE.get("canvas")
+    ws = _STATE.get("ws")
+    if manager is None or canvas is None or ws is None:
+        return {"ok": False, "error": "No active Matplotlib WebAgg figure", "messages": []}
+
+    action = str(cmd.get("action") or "")
+    if action not in ("home", "back", "forward", "pan", "zoom"):
+        return {"ok": False, "error": f"Unsupported toolbar action: {action}", "messages": []}
+
+    handled = False
+    try:
+        manager.handle_json({"type": "toolbar_button", "name": action})
+        handled = True
+    except Exception:
+        handled = False
+
+    if not handled:
+        tb = getattr(manager, "toolbar", None)
+        fn = getattr(tb, action, None) if tb is not None else None
+        if callable(fn):
+            fn()
+
+    force_frame = action in ("home", "back", "forward")
+    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame)
+    css_w, css_h, dpr = _canvas_metrics(canvas)
+
+    return {
+        "ok": True,
+        "width": css_w,
+        "height": css_h,
+        "dpr": dpr,
+        "toolbarState": _extract_toolbar_state(manager),
+        "messages": messages,
+    }
+
+
+def _handle_subplots(cmd):
+    manager = _STATE.get("manager")
+    canvas = _STATE.get("canvas")
+    ws = _STATE.get("ws")
+    fig = _STATE.get("fig")
+    if manager is None or canvas is None or ws is None or fig is None:
+        return {"ok": False, "error": "No active Matplotlib WebAgg figure", "messages": []}
+
+    params = cmd.get("params") or {}
+    left = float(params.get("left", 0.125))
+    right = float(params.get("right", 0.9))
+    bottom = float(params.get("bottom", 0.11))
+    top = float(params.get("top", 0.88))
+    wspace = float(params.get("wspace", 0.2))
+    hspace = float(params.get("hspace", 0.2))
+
+    if left >= right - 0.05:
+        right = min(0.99, left + 0.05)
+    if bottom >= top - 0.05:
+        top = min(0.99, bottom + 0.05)
+
+    fig.subplots_adjust(
+        left=left, right=right, bottom=bottom, top=top, wspace=wspace, hspace=hspace
+    )
+    canvas.draw()
+    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True)
+    css_w, css_h, dpr = _canvas_metrics(canvas)
+
+    return {
+        "ok": True,
+        "width": css_w,
+        "height": css_h,
+        "dpr": dpr,
+        "toolbarState": _extract_toolbar_state(manager),
+        "messages": messages,
+    }
+
+
+def _handle_grid(cmd):
+    manager = _STATE.get("manager")
+    canvas = _STATE.get("canvas")
+    ws = _STATE.get("ws")
+    fig = _STATE.get("fig")
+    if manager is None or canvas is None or ws is None or fig is None:
+        return {"ok": False, "error": "No active Matplotlib WebAgg figure", "messages": []}
+
+    enabled = bool(cmd.get("enabled", True))
+    for ax in fig.get_axes():
+        ax.grid(enabled)
+    canvas.draw()
+    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True)
+    css_w, css_h, dpr = _canvas_metrics(canvas)
+
+    return {
+        "ok": True,
+        "width": css_w,
+        "height": css_h,
+        "dpr": dpr,
+        "toolbarState": _extract_toolbar_state(manager),
+        "messages": messages,
+    }
+
+
+def _handle_export_png(cmd):
+    fig = _STATE.get("fig")
+    if fig is None:
+        return {"ok": False, "error": "No active Matplotlib WebAgg figure", "pngBase64": ""}
+
+    dpi = int(cmd.get("dpi") or 200)
+    dpi = max(72, min(dpi, 600))
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, facecolor=fig.get_facecolor())
+    return {
+        "ok": True,
+        "pngBase64": base64.b64encode(buf.getvalue()).decode("ascii"),
+    }
+
+
+def dispatch(cmd_json):
+    try:
+        cmd = json.loads(cmd_json) if cmd_json else {}
+        op = cmd.get("op")
+        if op == "render":
+            res = _handle_render(cmd)
+        elif op == "event":
+            res = _handle_event(cmd)
+        elif op == "toolbar":
+            res = _handle_toolbar(cmd)
+        elif op == "get_state":
+            res = {
+                "ok": True,
+                "toolbarState": _extract_toolbar_state(_STATE.get("manager")),
+                "messages": [],
+            }
+        elif op == "subplots":
+            res = _handle_subplots(cmd)
+        elif op == "grid":
+            res = _handle_grid(cmd)
+        elif op == "export_png":
+            res = _handle_export_png(cmd)
+        elif op == "dispose":
+            _dispose_current()
+            res = {"ok": True, "messages": []}
+        else:
+            res = {"ok": False, "error": f"Unknown WebAgg op: {op}", "messages": []}
+    except Exception as exc:
+        res = {
+            "ok": False,
+            "error": str(exc),
+            "stderr": traceback.format_exc(),
+            "messages": [],
+        }
+    return json.dumps(res)
+"##;
+
+const WEBAGG_MODULE_NAME: &str = "_obox_webagg_runtime";
+
+fn ensure_webagg_module<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    let sys_mod = PyModule::import(py, "sys")?;
+    let modules = sys_mod.getattr("modules")?;
+
+    if let Ok(existing) = modules.get_item(WEBAGG_MODULE_NAME) {
+        return Ok(existing);
+    }
+
+    let types_mod = PyModule::import(py, "types")?;
+    let runtime_mod = types_mod.call_method1("ModuleType", (WEBAGG_MODULE_NAME,))?;
+    let mod_dict_any = runtime_mod.getattr("__dict__")?;
+    let mod_dict = mod_dict_any.cast::<PyDict>()?;
+
+    let c_code = CString::new(WEBAGG_BOOTSTRAP_PY).map_err(|e| {
+        pyo3::exceptions::PyRuntimeError::new_err(format!("WebAgg bootstrap NUL error: {e}"))
+    })?;
+    py.run(c_code.as_c_str(), Some(mod_dict), None)?;
+    modules.set_item(WEBAGG_MODULE_NAME, &runtime_mod)?;
+    Ok(runtime_mod)
+}
+
+/// Dispatches a JSON command to the in-process Matplotlib WebAgg (`backend_webagg_core`) engine.
+pub(crate) fn webagg_command_in_python(py: Python<'_>, cmd_json: &str) -> PyResult<String> {
+    let embed_dir = option_env!("OBOX_EMBED_PYTHON_DIR").unwrap_or("python/3.14t");
+    let _ = crate::sync_pth_into_sys_path(py, Path::new(embed_dir));
+
+    let runtime_mod = ensure_webagg_module(py)?;
+    let out = runtime_mod.call_method1("dispatch", (cmd_json,))?;
+    out.extract::<String>()
+}

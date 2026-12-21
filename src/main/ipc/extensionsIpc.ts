@@ -1,0 +1,139 @@
+import {
+  installOixBufferToDiskAsync,
+  installOixFileFromDiskAsync,
+  uninstallUserExtensionFromDisk,
+} from '../extensions/oixInstaller';
+import { installUserExtensionToDisk } from '../extensions/scanner';
+import { asRecord, type RegisterIpcDeps } from './types';
+
+function toUint8Array(raw: Uint8Array | number[] | undefined): Uint8Array {
+  if (raw instanceof Uint8Array) return raw;
+  if (Array.isArray(raw)) return Uint8Array.from(raw);
+  return new Uint8Array();
+}
+
+export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
+  const { ipcMain, dialog } = deps;
+
+  const notifyExtensionsChanged = async () => {
+    deps.broadcastToAllWindows('extensions:changed', await deps.collectAllExtensions());
+  };
+
+  ipcMain.handle('extensions:get-directory', () => deps.systemExtensionsDir);
+  ipcMain.handle('extensions:get-user-directory', () => deps.getUserExtensionsDir());
+  ipcMain.handle('extensions:scan', async () => deps.collectAllExtensions());
+
+  ipcMain.handle('extensions:choose-directory', async () => {
+    const res = await dialog.showOpenDialog({
+      properties: ['openDirectory'],
+      defaultPath: deps.getUserExtensionsDir(),
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { canceled: true, ...(await deps.collectAllExtensions()) };
+    }
+    deps.setUserExtensionsDir(res.filePaths[0]);
+    const bundle = await deps.collectAllExtensions();
+    deps.broadcastToAllWindows('extensions:changed', bundle);
+    return { canceled: false, ...bundle };
+  });
+
+  ipcMain.handle('extensions:install-user-extension', async (_event, rawPayload) => {
+    const payload = asRecord<{
+      extensionName?: string;
+      author?: string;
+      manifestRaw?: string;
+      entryFiles?: Record<string, string>;
+      i18nFiles?: Record<string, string>;
+    }>(rawPayload);
+    const result = installUserExtensionToDisk(deps.getUserExtensionsDir(), payload);
+    if (result.ok) await notifyExtensionsChanged();
+    return result;
+  });
+
+  ipcMain.handle('extensions:pick-and-install-oix', async () => {
+    const res = await dialog.showOpenDialog({
+      title: '从 .oix 文件安装用户扩展',
+      properties: ['openFile'],
+      filters: [{ name: 'obox Extension Package (*.oix)', extensions: ['oix'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    const result = await installOixFileFromDiskAsync(deps.getUserExtensionsDir(), res.filePaths[0]);
+    if (result.ok) await notifyExtensionsChanged();
+    return result;
+  });
+
+  ipcMain.handle('extensions:install-oix-buffer', async (_event, rawPayload) => {
+    const payload = asRecord<{ fileName?: string; bytes?: Uint8Array | number[] }>(rawPayload);
+    const fileName = typeof payload.fileName === 'string' ? payload.fileName : '';
+    const result = await installOixBufferToDiskAsync(
+      deps.getUserExtensionsDir(),
+      fileName,
+      toUint8Array(payload.bytes),
+    );
+    if (result.ok) await notifyExtensionsChanged();
+    return result;
+  });
+
+  ipcMain.handle('extensions:uninstall-user-extension', async (_event, rawFolder) => {
+    const folder = typeof rawFolder === 'string' ? rawFolder : '';
+    // Ensure any loaded native DLL/SO/PYD handle is released before deleting files on Windows
+    if (folder) {
+      await deps.nativeExtManager.deactivate({ extensionId: folder, runtime: 'rust', force: true }).catch(() => {});
+      await deps.nativeExtManager.deactivate({ extensionId: folder, runtime: 'python', force: true }).catch(() => {});
+    }
+    const result = uninstallUserExtensionFromDisk(deps.getUserExtensionsDir(), folder);
+    if (result.ok) await notifyExtensionsChanged();
+    return result;
+  });
+
+  ipcMain.handle('native-ext:activate', async (_event, rawPayload) => {
+    const payload = asRecord<{
+      extensionId?: string;
+      folderName?: string;
+      extensionDir?: string;
+      runtime?: 'rust' | 'python';
+      entry?: string;
+      entryRel?: string;
+      contextJson?: string;
+    }>(rawPayload);
+    const runtime = payload.runtime === 'python' ? 'python' : 'rust';
+    return deps.nativeExtManager.activate({
+      extensionId: String(payload.extensionId ?? ''),
+      folderName: payload.folderName ? String(payload.folderName) : undefined,
+      extensionDir: payload.extensionDir ? String(payload.extensionDir) : undefined,
+      runtime,
+      entry: payload.entry ? String(payload.entry) : undefined,
+      entryRel: payload.entryRel ? String(payload.entryRel) : undefined,
+      contextJson: String(payload.contextJson ?? '{}'),
+    });
+  });
+
+  ipcMain.handle('native-ext:invoke-command', async (_event, rawPayload) => {
+    const payload = asRecord<{
+      extensionId?: string;
+      runtime?: 'rust' | 'python';
+      commandId?: string;
+      argsJson?: string;
+      contextJson?: string;
+    }>(rawPayload);
+    const runtime = payload.runtime === 'python' ? 'python' : 'rust';
+    return deps.nativeExtManager.invokeCommand({
+      extensionId: String(payload.extensionId ?? ''),
+      runtime,
+      commandId: String(payload.commandId ?? ''),
+      argsJson: String(payload.argsJson ?? '[]'),
+      contextJson: typeof payload.contextJson === 'string' ? payload.contextJson : undefined,
+    });
+  });
+
+  ipcMain.handle('native-ext:deactivate', async (_event, rawPayload) => {
+    const payload = asRecord<{ extensionId?: string; runtime?: 'rust' | 'python' }>(rawPayload);
+    const runtime = payload.runtime === 'python' ? 'python' : 'rust';
+    return deps.nativeExtManager.deactivate({
+      extensionId: String(payload.extensionId ?? ''),
+      runtime,
+    });
+  });
+}

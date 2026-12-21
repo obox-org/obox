@@ -1,0 +1,169 @@
+export interface ElectronBrowserWindow {
+  loadURL: (url: string) => Promise<void>;
+  loadFile: (filePath: string, options?: { hash?: string }) => Promise<void>;
+  minimize: () => void;
+  maximize: () => void;
+  unmaximize: () => void;
+  isMaximized: () => boolean;
+  close: () => void;
+  destroy: () => void;
+  show: () => void;
+  hide: () => void;
+  isVisible: () => boolean;
+  focus: () => void;
+  isDestroyed: () => boolean;
+  setTitle: (title: string) => void;
+  setAlwaysOnTop: (flag: boolean, level?: string) => void;
+  isAlwaysOnTop: () => boolean;
+  setSize: (width: number, height: number, animate?: boolean) => void;
+  setContentSize?: (width: number, height: number, animate?: boolean) => void;
+  setMinimumSize?: (width: number, height: number) => void;
+  setResizable?: (resizable: boolean) => void;
+  setBounds?: (bounds: { x?: number; y?: number; width?: number; height?: number }, animate?: boolean) => void;
+  setPosition: (x: number, y: number, animate?: boolean) => void;
+  getBounds: () => { x: number; y: number; width: number; height: number };
+  on: (event: string, listener: (...args: unknown[]) => void) => void;
+  webContents: {
+    send: (channel: string, ...args: unknown[]) => void;
+    openDevTools?: (options?: { mode?: 'right' | 'bottom' | 'undocked' | 'detach' }) => void;
+    closeDevTools?: () => void;
+    isDevToolsOpened?: () => boolean;
+    toggleDevTools?: () => void;
+  };
+}
+
+export interface ElectronNativeImage {
+  isEmpty: () => boolean;
+  resize: (options: {
+    width?: number;
+    height?: number;
+    quality?: 'good' | 'better' | 'best';
+  }) => ElectronNativeImage;
+  setTemplateImage?: (option: boolean) => void;
+}
+
+export interface ElectronTray {
+  setToolTip: (toolTip: string) => void;
+  setContextMenu: (menu: unknown) => void;
+  on: (event: string, listener: () => void) => void;
+  destroy: () => void;
+}
+
+export interface ElectronModule {
+  app: {
+    isPackaged: boolean;
+    whenReady: () => Promise<void>;
+    getPath: (name: string) => string;
+    setPath?: (name: string, value: string) => void;
+    on: (event: string, listener: (...args: unknown[]) => void) => void;
+    quit: () => void;
+    requestSingleInstanceLock?: () => boolean;
+    setAppUserModelId?: (id: string) => void;
+    dock?: {
+      setIcon: (image: ElectronNativeImage | string) => void;
+    };
+  };
+  BrowserWindow: new (options: Record<string, unknown>) => ElectronBrowserWindow;
+  Tray: new (image: ElectronNativeImage | string) => ElectronTray;
+  Menu: {
+    buildFromTemplate: (template: Array<Record<string, unknown>>) => unknown;
+  };
+  nativeImage: {
+    createFromPath: (imagePath: string) => ElectronNativeImage;
+    createFromDataURL: (dataUrl: string) => ElectronNativeImage;
+  };
+  screen: {
+    getPrimaryDisplay: () => {
+      workArea: { x: number; y: number; width: number; height: number };
+    };
+    getAllDisplays?: () => Array<{
+      workArea: { x: number; y: number; width: number; height: number };
+    }>;
+  };
+  dialog: {
+    showOpenDialog: (
+      options: Record<string, unknown>,
+    ) => Promise<{ canceled: boolean; filePaths: string[] }>;
+    showSaveDialog: (
+      options: Record<string, unknown>,
+    ) => Promise<{ canceled: boolean; filePath?: string }>;
+  };
+  shell: {
+    openExternal: (url: string) => Promise<void>;
+    openPath: (fullPath: string) => Promise<string>;
+    showItemInFolder: (fullPath: string) => void;
+  };
+  clipboard: {
+    readText: () => string;
+    writeText: (text: string) => void;
+  };
+  ipcMain: {
+    handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => void;
+  };
+  protocol?: {
+    registerSchemesAsPrivileged?: (
+      customSchemes: Array<{
+        scheme: string;
+        privileges?: {
+          standard?: boolean;
+          secure?: boolean;
+          bypassCSP?: boolean;
+          allowServiceWorkers?: boolean;
+          supportFetchAPI?: boolean;
+          corsEnabled?: boolean;
+          stream?: boolean;
+        };
+      }>,
+    ) => void;
+    handle?: (
+      scheme: string,
+      handler: (request: { url: string }) => Response | Promise<Response>,
+    ) => void;
+  };
+}
+
+export interface RawScannedExtensionEntry {
+  folderName: string;
+  extensionDir: string;
+  manifestPath: string;
+  manifestRaw: string;
+  entryFiles: Record<string, string>;
+  i18nFiles: Record<string, string>;
+  origin: 'system' | 'user';
+  error?: string;
+}
+
+export interface ChildWindowOpenOptions {
+  id?: string;
+  title?: string;
+  width?: number;
+  height?: number;
+  minWidth?: number;
+  minHeight?: number;
+  x?: number;
+  y?: number;
+  resizable?: boolean;
+  alwaysOnTop?: boolean;
+  modal?: boolean;
+  frame?: boolean;
+  url?: string;
+  html?: string;
+  appId?: string;
+  standaloneProcess?: boolean;
+  themeId?: string;
+  locale?: string;
+  fontSize?: number;
+}
+
+export interface LauncherDispatchPayload {
+  kind: 'command' | 'app' | 'view' | 'theme' | 'locale';
+  targetId: string;
+  restoreMain?: boolean;
+}
+
+export type WindowCloseAction = 'tray' | 'quit';
+
+export interface WindowPreferences {
+  closeAction: WindowCloseAction;
+  quickLauncherEnabled: boolean;
+}

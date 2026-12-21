@@ -1,0 +1,33 @@
+{
+  "id": "apps.obox",
+  "name": "%ext.name%",
+  "author": "obox",
+  "publisher": "obox",
+  "version": "1.0.0",
+  "description": "%ext.description%",
+  "icon": "LayoutGrid",
+  "category": "system",
+  "system": true,
+  "locked": true,
+  "main": "extensions.js",
+  "contributes": {
+    "activityBar": [
+      {
+        "id": "apps.obox.nav",
+        "title": "%nav.title%",
+        "icon": "LayoutGrid",
+        "order": 1,
+        "position": "top",
+        "actionType": "view",
+        "targetId": "apps"
+      }
+    ],
+    "views": [
+      {
+        "id": "apps",
+        "title": "%nav.title%",
+        "entry": "src/AppsView.tsx"
+      }
+    ]
+  }
+}
