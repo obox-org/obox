@@ -208,13 +208,26 @@ export interface OboxNativeAddon {
     entryRel: string | undefined,
     contextJson: string,
   ): NativeExtActionOutcome;
+  activateRustExtensionAsync?(
+    extensionId: string,
+    extensionDir: string,
+    entryRel: string | undefined,
+    contextJson: string,
+  ): Promise<NativeExtActionOutcome>;
   invokeRustExtensionCommand(
     extensionId: string,
     commandId: string,
     argsJson: string,
     contextJson?: string,
   ): NativeExtActionOutcome;
+  invokeRustExtensionCommandAsync?(
+    extensionId: string,
+    commandId: string,
+    argsJson: string,
+    contextJson?: string,
+  ): Promise<NativeExtActionOutcome>;
   deactivateRustExtension(extensionId: string): NativeExtActionOutcome;
+  deactivateRustExtensionAsync?(extensionId: string): Promise<NativeExtActionOutcome>;
   listLoadedRustExtensions(): string[];
 
   // Bundled Local SQLite3 Database (`obox-sqlite`)

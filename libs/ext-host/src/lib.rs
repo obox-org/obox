@@ -4,9 +4,11 @@ use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
+use std::fs;
 use std::os::raw::{c_char, c_void};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -187,6 +189,18 @@ fn host_vtable() -> OboxHostVTable {
 
 // ============================================================================
 // Minimal zero-dependency cross-platform dynamic library loader
+//
+// IMPORTANT: Rust `cdylib` extensions may own thread-local storage, static
+// globals, or background threads. Unmapping their executable pages via
+// `FreeLibrary` / `dlclose` before process termination can cause fatal access
+// violations (0xC0000005) or hung processes on shutdown/restart.
+//
+// Therefore we:
+//  1. Shadow-copy the binary into a process-scoped temp cache before loading,
+//     so the original file inside `~/obox/extensions/<ext>` is NEVER locked on
+//     Windows (enabling clean uninstall/upgrade at any time).
+//  2. Keep loaded module handles pinned in a process-lifetime cache so code
+//     pages remain valid until OS process teardown.
 // ============================================================================
 
 #[cfg(windows)]
@@ -200,7 +214,6 @@ mod dynlib {
     extern "system" {
         fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
         fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *mut c_void;
-        fn FreeLibrary(h_lib_module: *mut c_void) -> i32;
     }
 
     pub struct NativeLibrary {
@@ -208,6 +221,7 @@ mod dynlib {
     }
 
     unsafe impl Send for NativeLibrary {}
+    unsafe impl Sync for NativeLibrary {}
 
     impl NativeLibrary {
         pub unsafe fn open(path: &Path) -> Result<Self, String> {
@@ -234,16 +248,6 @@ mod dynlib {
             Ok(sym)
         }
     }
-
-    impl Drop for NativeLibrary {
-        fn drop(&mut self) {
-            if !self.handle.is_null() {
-                unsafe {
-                    let _ = FreeLibrary(self.handle);
-                }
-            }
-        }
-    }
 }
 
 #[cfg(unix)]
@@ -259,7 +263,6 @@ mod dynlib {
     extern "C" {
         fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-        fn dlclose(handle: *mut c_void) -> i32;
         fn dlerror() -> *const c_char;
     }
 
@@ -268,6 +271,7 @@ mod dynlib {
     }
 
     unsafe impl Send for NativeLibrary {}
+    unsafe impl Sync for NativeLibrary {}
 
     impl NativeLibrary {
         pub unsafe fn open(path: &Path) -> Result<Self, String> {
@@ -295,16 +299,6 @@ mod dynlib {
             Ok(sym)
         }
     }
-
-    impl Drop for NativeLibrary {
-        fn drop(&mut self) {
-            if !self.handle.is_null() {
-                unsafe {
-                    let _ = dlclose(self.handle);
-                }
-            }
-        }
-    }
 }
 
 type AbiVersionFn = unsafe extern "C" fn() -> u32;
@@ -314,18 +308,103 @@ type DeactivateFn = unsafe extern "C" fn() -> *mut c_char;
 type FreeStringFn = unsafe extern "C" fn(*mut c_char);
 
 struct LoadedRustExtension {
-    _lib: dynlib::NativeLibrary,
+    _lib: Arc<dynlib::NativeLibrary>,
     entry_path: String,
-    snapshot: ContextSnapshot,
+    snapshot: RwLock<ContextSnapshot>,
     invoke_fn: Option<InvokeCommandFn>,
     deactivate_fn: DeactivateFn,
     free_fn: Option<FreeStringFn>,
 }
 
-static LOADED_EXTENSIONS: OnceLock<Mutex<HashMap<String, LoadedRustExtension>>> = OnceLock::new();
+static LOADED_EXTENSIONS: OnceLock<Mutex<HashMap<String, Arc<LoadedRustExtension>>>> =
+    OnceLock::new();
+static PINNED_LIBRARIES: OnceLock<Mutex<HashMap<String, Arc<dynlib::NativeLibrary>>>> =
+    OnceLock::new();
 
-fn loaded_registry() -> &'static Mutex<HashMap<String, LoadedRustExtension>> {
+fn loaded_registry() -> &'static Mutex<HashMap<String, Arc<LoadedRustExtension>>> {
     LOADED_EXTENSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn pinned_libraries() -> &'static Mutex<HashMap<String, Arc<dynlib::NativeLibrary>>> {
+    PINNED_LIBRARIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn sanitize_cache_segment(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "ext".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Shadow-copies the native extension binary into a temp cache keyed by
+/// `(extension_id, file_size, mtime_ms)` so the original DLL/SO inside
+/// `~/obox/extensions/` is never locked on Windows and identical versions reuse
+/// the already-mapped module handle safely.
+fn open_or_reuse_library(
+    extension_id: &str,
+    entry_path: &Path,
+) -> Result<Arc<dynlib::NativeLibrary>, String> {
+    let meta = fs::metadata(entry_path)
+        .map_err(|e| format!("Failed to stat Rust extension {}: {e}", entry_path.display()))?;
+    let size = meta.len();
+    let mtime_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let cache_key = format!("{}|{}|{}|{}", extension_id, entry_path.display(), size, mtime_ms);
+
+    if let Ok(guard) = pinned_libraries().lock() {
+        if let Some(existing) = guard.get(&cache_key) {
+            return Ok(Arc::clone(existing));
+        }
+    }
+
+    let load_target = {
+        let ext_suffix = entry_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("dll");
+        let cache_dir = std::env::temp_dir()
+            .join("obox-native-ext")
+            .join(format!("pid-{}", std::process::id()));
+        let shadow_name = format!(
+            "{}-{}-{}.{}",
+            sanitize_cache_segment(extension_id),
+            size,
+            mtime_ms,
+            ext_suffix
+        );
+        let shadow_path = cache_dir.join(shadow_name);
+        if fs::create_dir_all(&cache_dir).is_ok() {
+            if shadow_path.is_file() || fs::copy(entry_path, &shadow_path).is_ok() {
+                shadow_path
+            } else {
+                entry_path.to_path_buf()
+            }
+        } else {
+            entry_path.to_path_buf()
+        }
+    };
+
+    let opened = Arc::new(unsafe { dynlib::NativeLibrary::open(&load_target) }?);
+    if let Ok(mut guard) = pinned_libraries().lock() {
+        guard.insert(cache_key, Arc::clone(&opened));
+    }
+    Ok(opened)
 }
 
 fn safe_resolve_child(base: &Path, rel: &str) -> Option<PathBuf> {
@@ -418,7 +497,7 @@ pub fn activate_rust_extension(
 
     let snapshot: ContextSnapshot = serde_json::from_str(context_json).unwrap_or_default();
 
-    let lib = match unsafe { dynlib::NativeLibrary::open(&entry_path) } {
+    let lib = match open_or_reuse_library(extension_id, &entry_path) {
         Ok(l) => l,
         Err(err) => return NativeExtActionOutcome::fail(err),
     };
@@ -530,20 +609,18 @@ pub fn activate_rust_extension(
     if let Ok(mut guard) = loaded_registry().lock() {
         guard.insert(
             extension_id.to_string(),
-            LoadedRustExtension {
+            Arc::new(LoadedRustExtension {
                 _lib: lib,
                 entry_path: entry_path_str.clone(),
-                snapshot: updated_snapshot,
+                snapshot: RwLock::new(updated_snapshot),
                 invoke_fn,
                 deactivate_fn,
                 free_fn,
-            },
+            }),
         );
     }
 
-    let result_json = parsed
-        .get("exports")
-        .map(|v| v.to_string());
+    let result_json = parsed.get("exports").map(|v| v.to_string());
 
     NativeExtActionOutcome {
         ok: true,
@@ -555,28 +632,47 @@ pub fn activate_rust_extension(
     }
 }
 
+/// Invokes a command exported by a loaded Rust extension WITHOUT holding the
+/// global extension registry lock across the FFI call, allowing concurrent
+/// commands (e.g. `fileSearch.search` and `fileSearch.getStatus`) to execute
+/// in parallel on background worker threads without blocking each other.
 pub fn invoke_rust_extension_command(
     extension_id: &str,
     command_id: &str,
     args_json: &str,
     context_json: Option<&str>,
 ) -> NativeExtActionOutcome {
-    let mut guard = match loaded_registry().lock() {
-        Ok(g) => g,
-        Err(_) => return NativeExtActionOutcome::fail("Rust extension registry lock poisoned"),
+    let ext = {
+        let guard = match loaded_registry().lock() {
+            Ok(g) => g,
+            Err(_) => return NativeExtActionOutcome::fail("Rust extension registry lock poisoned"),
+        };
+        let Some(found) = guard.get(extension_id) else {
+            return NativeExtActionOutcome::fail(format!(
+                "Rust extension \"{extension_id}\" is not currently loaded"
+            ));
+        };
+        Arc::clone(found)
     };
 
-    let Some(ext) = guard.get_mut(extension_id) else {
+    let Some(invoke_fn) = ext.invoke_fn else {
         return NativeExtActionOutcome::fail(format!(
-            "Rust extension \"{extension_id}\" is not currently loaded"
+            "Rust extension \"{extension_id}\" does not export \"obox_ext_invoke_command\""
         ));
     };
 
-    if let Some(raw_ctx) = context_json {
+    let call_snapshot = if let Some(raw_ctx) = context_json.filter(|s| !s.is_empty()) {
         if let Ok(fresh) = serde_json::from_str::<ContextSnapshot>(raw_ctx) {
-            ext.snapshot = fresh;
+            if let Ok(mut guard) = ext.snapshot.write() {
+                *guard = fresh.clone();
+            }
+            fresh
+        } else {
+            ext.snapshot.read().map(|g| g.clone()).unwrap_or_default()
         }
-    }
+    } else {
+        ext.snapshot.read().map(|g| g.clone()).unwrap_or_default()
+    };
 
     let c_cmd = match CString::new(command_id) {
         Ok(c) => c,
@@ -589,17 +685,11 @@ pub fn invoke_rust_extension_command(
 
     ACTIVE_CALL.with(|cell| {
         *cell.borrow_mut() = Some(ActiveCallState {
-            snapshot: ext.snapshot.clone(),
+            snapshot: call_snapshot,
             registered_commands: Vec::new(),
             host_calls: Vec::new(),
         });
     });
-
-    let Some(invoke_fn) = ext.invoke_fn else {
-        return NativeExtActionOutcome::fail(format!(
-            "Rust extension \"{extension_id}\" does not export \"obox_ext_invoke_command\""
-        ));
-    };
 
     let raw_out = unsafe {
         let ptr = invoke_fn(c_cmd.as_ptr(), c_args.as_ptr());
@@ -608,12 +698,19 @@ pub fn invoke_rust_extension_command(
 
     let (updated_snapshot, registered_commands, host_calls) = ACTIVE_CALL.with(|cell| {
         if let Some(state) = cell.borrow_mut().take() {
-            (state.snapshot, state.registered_commands, state.host_calls)
+            (Some(state.snapshot), state.registered_commands, state.host_calls)
         } else {
-            (ext.snapshot.clone(), Vec::new(), Vec::new())
+            (None, Vec::new(), Vec::new())
         }
     });
-    ext.snapshot = updated_snapshot;
+
+    if let Some(updated) = updated_snapshot {
+        if !host_calls.is_empty() {
+            if let Ok(mut guard) = ext.snapshot.write() {
+                *guard = updated;
+            }
+        }
+    }
 
     let parsed: Value = serde_json::from_str(&raw_out)
         .unwrap_or_else(|_| json!({ "ok": false, "error": "Invalid JSON returned from command" }));
@@ -646,9 +743,10 @@ pub fn deactivate_rust_extension(extension_id: &str) -> NativeExtActionOutcome {
         };
     };
 
+    let snap = ext.snapshot.read().map(|g| g.clone()).unwrap_or_default();
     ACTIVE_CALL.with(|cell| {
         *cell.borrow_mut() = Some(ActiveCallState {
-            snapshot: ext.snapshot.clone(),
+            snapshot: snap,
             registered_commands: Vec::new(),
             host_calls: Vec::new(),
         });
@@ -668,7 +766,7 @@ pub fn deactivate_rust_extension(extension_id: &str) -> NativeExtActionOutcome {
 
     NativeExtActionOutcome {
         ok: true,
-        entry_path: Some(ext.entry_path),
+        entry_path: Some(ext.entry_path.clone()),
         registered_commands: Vec::new(),
         host_calls,
         result_json: None,

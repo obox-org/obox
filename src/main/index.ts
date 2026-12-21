@@ -103,7 +103,7 @@ function createMainBrowserWindow(params: {
     frame: false,
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden' } : {}),
     backgroundColor: '#121417',
-    show: true,
+    show: false,
     ...(icons.appIconImage || icons.appIconPath
       ? { icon: icons.appIconImage ?? icons.appIconPath }
       : {}),
@@ -115,11 +115,57 @@ function createMainBrowserWindow(params: {
     },
   });
 
-  if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
-    void win.loadURL(process.env['ELECTRON_RENDERER_URL']);
-  } else {
-    void win.loadFile(rendererHtmlPath);
+  const loadRenderer = () => {
+    if (win.isDestroyed()) return;
+    const p =
+      !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
+        ? win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+        : win.loadFile(rendererHtmlPath);
+    void p.catch((err) => {
+      console.error('[obox:main] Failed to load main renderer:', err);
+    });
+  };
+
+  let shown = false;
+  const revealWindow = () => {
+    if (shown || win.isDestroyed() || params.isQuitting()) return;
+    shown = true;
+    win.show();
+  };
+
+  if (typeof win.once === 'function') {
+    win.once('ready-to-show', revealWindow);
   }
+  // Safety fallback so window is always shown even if ready-to-show is delayed
+  const revealFallbackTimer = setTimeout(revealWindow, 1200);
+  win.on('closed', () => clearTimeout(revealFallbackTimer));
+
+  // Auto-recover from transient load errors or renderer crashes (prevents permanent black screen on restart)
+  let loadRetryCount = 0;
+  let crashRetryCount = 0;
+  win.webContents.on?.('did-finish-load', () => {
+    loadRetryCount = 0;
+    revealWindow();
+  });
+  win.webContents.on?.('did-fail-load', (_event, errorCode) => {
+    // Ignore benign ERR_ABORTED (-3)
+    if (Number(errorCode) === -3 || params.isQuitting() || win.isDestroyed()) return;
+    if (loadRetryCount < 3) {
+      loadRetryCount += 1;
+      setTimeout(loadRenderer, 400 * loadRetryCount);
+    }
+  });
+  win.webContents.on?.('render-process-gone', (_event, rawDetails) => {
+    const details = rawDetails as { reason?: string } | undefined;
+    console.error('[obox:main] Main renderer process gone:', details?.reason ?? 'unknown');
+    if (params.isQuitting() || win.isDestroyed()) return;
+    if (details?.reason !== 'clean-exit' && crashRetryCount < 3) {
+      crashRetryCount += 1;
+      setTimeout(loadRenderer, 300 * crashRetryCount);
+    }
+  });
+
+  loadRenderer();
 
   win.on('close', (rawEvent: unknown) => {
     if (params.isQuitting()) return;
@@ -481,15 +527,37 @@ export async function bootstrapOboxMain(): Promise<void> {
     });
   };
 
-  const quitApp = () => {
-    isQuitting = true;
+  let cleanedUp = false;
+  const cleanupResources = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
     sqliteManager.dispose();
     nativeExtManager.dispose();
     disposePythonRuntime();
     launcherManager.destroy();
     trayManager.destroy();
     activeWatcher?.close();
+    activeWatcher = null;
+  };
+
+  const quitApp = () => {
+    if (isQuitting) return;
+    isQuitting = true;
+    cleanupResources();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.destroy();
+      mainWindow = null;
+    }
     app.quit();
+    // Guarantee clean exit so no lingering handle keeps single-instance lock alive across fast restarts
+    if (typeof app.exit === 'function') {
+      const forceExitTimer = setTimeout(() => {
+        app.exit?.(0);
+      }, 1500);
+      if (typeof (forceExitTimer as { unref?: () => void }).unref === 'function') {
+        (forceExitTimer as { unref: () => void }).unref();
+      }
+    }
   };
 
   const enterLauncherMode = async () => {
@@ -530,10 +598,21 @@ export async function bootstrapOboxMain(): Promise<void> {
   };
 
   const showMainWindow = () => {
+    if (isQuitting) return;
     launcherManager.hide();
     if (!mainWindow || mainWindow.isDestroyed()) {
       openMainWindow();
       return;
+    }
+    if (mainWindow.isMinimized?.()) {
+      mainWindow.restore?.();
+    }
+    if (mainWindow.webContents.isCrashed?.()) {
+      if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
+        void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);
+      } else {
+        void mainWindow.loadFile(rendererHtmlPath);
+      }
     }
     if (!mainWindow.isVisible()) mainWindow.show();
     mainWindow.focus();
@@ -602,22 +681,31 @@ export async function bootstrapOboxMain(): Promise<void> {
   openMainWindow();
 
   app.on('second-instance', () => {
-    showMainWindow();
+    if (!isQuitting) {
+      showMainWindow();
+    }
   });
   app.on('activate', () => {
-    showMainWindow();
+    if (!isQuitting) {
+      showMainWindow();
+    }
+  });
+  app.on('child-process-gone', (_event, rawDetails) => {
+    const details = rawDetails as { type?: string; reason?: string } | undefined;
+    if (details?.type === 'GPU' && !isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+      console.warn('[obox:main] Chromium GPU process gone, refreshing main window surface:', details.reason);
+      if (mainWindow.isVisible()) {
+        mainWindow.webContents.reload?.();
+      }
+    }
   });
   app.on('before-quit', () => {
     isQuitting = true;
-    sqliteManager.dispose();
-    nativeExtManager.dispose();
-    disposePythonRuntime();
-    launcherManager.destroy();
-    trayManager.destroy();
+    cleanupResources();
   });
   app.on('window-all-closed', () => {
     if (isQuitting) {
-      activeWatcher?.close();
+      cleanupResources();
       app.quit();
     }
   });

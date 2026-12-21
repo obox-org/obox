@@ -5,6 +5,8 @@ export interface ElectronBrowserWindow {
   maximize: () => void;
   unmaximize: () => void;
   isMaximized: () => boolean;
+  isMinimized?: () => boolean;
+  restore?: () => void;
   close: () => void;
   destroy: () => void;
   show: () => void;
@@ -23,8 +25,12 @@ export interface ElectronBrowserWindow {
   setPosition: (x: number, y: number, animate?: boolean) => void;
   getBounds: () => { x: number; y: number; width: number; height: number };
   on: (event: string, listener: (...args: unknown[]) => void) => void;
+  once?: (event: string, listener: (...args: unknown[]) => void) => void;
   webContents: {
     send: (channel: string, ...args: unknown[]) => void;
+    on?: (event: string, listener: (...args: unknown[]) => void) => void;
+    reload?: () => void;
+    isCrashed?: () => boolean;
     openDevTools?: (options?: { mode?: 'right' | 'bottom' | 'undocked' | 'detach' }) => void;
     closeDevTools?: () => void;
     isDevToolsOpened?: () => boolean;
@@ -57,6 +63,7 @@ export interface ElectronModule {
     setPath?: (name: string, value: string) => void;
     on: (event: string, listener: (...args: unknown[]) => void) => void;
     quit: () => void;
+    exit?: (exitCode?: number) => void;
     requestSingleInstanceLock?: () => boolean;
     setAppUserModelId?: (id: string) => void;
     dock?: {

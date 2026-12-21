@@ -709,6 +709,73 @@ pub fn encode_rgba_to_png_async(
 // Native Rust Extension Host (`obox-ext-host`: index.dll / index.so / index.dylib)
 // ============================================================================
 
+pub struct ActivateRustExtensionTask {
+    extension_id: String,
+    extension_dir: String,
+    entry_rel: Option<String>,
+    context_json: String,
+}
+
+impl Task for ActivateRustExtensionTask {
+    type Output = obox_ext_host::NativeExtActionOutcome;
+    type JsValue = JsNativeExtActionOutcome;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(obox_ext_host::activate_rust_extension(
+            &self.extension_id,
+            Path::new(&self.extension_dir),
+            self.entry_rel.as_deref(),
+            &self.context_json,
+        ))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(map_native_ext_outcome(output))
+    }
+}
+
+pub struct InvokeRustExtensionCommandTask {
+    extension_id: String,
+    command_id: String,
+    args_json: String,
+    context_json: Option<String>,
+}
+
+impl Task for InvokeRustExtensionCommandTask {
+    type Output = obox_ext_host::NativeExtActionOutcome;
+    type JsValue = JsNativeExtActionOutcome;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(obox_ext_host::invoke_rust_extension_command(
+            &self.extension_id,
+            &self.command_id,
+            &self.args_json,
+            self.context_json.as_deref(),
+        ))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(map_native_ext_outcome(output))
+    }
+}
+
+pub struct DeactivateRustExtensionTask {
+    extension_id: String,
+}
+
+impl Task for DeactivateRustExtensionTask {
+    type Output = obox_ext_host::NativeExtActionOutcome;
+    type JsValue = JsNativeExtActionOutcome;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(obox_ext_host::deactivate_rust_extension(&self.extension_id))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(map_native_ext_outcome(output))
+    }
+}
+
 #[napi]
 pub fn activate_rust_extension(
     extension_id: String,
@@ -722,6 +789,21 @@ pub fn activate_rust_extension(
         entry_rel.as_deref(),
         &context_json,
     ))
+}
+
+#[napi]
+pub fn activate_rust_extension_async(
+    extension_id: String,
+    extension_dir: String,
+    entry_rel: Option<String>,
+    context_json: String,
+) -> AsyncTask<ActivateRustExtensionTask> {
+    AsyncTask::new(ActivateRustExtensionTask {
+        extension_id,
+        extension_dir,
+        entry_rel,
+        context_json,
+    })
 }
 
 #[napi]
@@ -740,8 +822,30 @@ pub fn invoke_rust_extension_command(
 }
 
 #[napi]
+pub fn invoke_rust_extension_command_async(
+    extension_id: String,
+    command_id: String,
+    args_json: String,
+    context_json: Option<String>,
+) -> AsyncTask<InvokeRustExtensionCommandTask> {
+    AsyncTask::new(InvokeRustExtensionCommandTask {
+        extension_id,
+        command_id,
+        args_json,
+        context_json,
+    })
+}
+
+#[napi]
 pub fn deactivate_rust_extension(extension_id: String) -> JsNativeExtActionOutcome {
     map_native_ext_outcome(obox_ext_host::deactivate_rust_extension(&extension_id))
+}
+
+#[napi]
+pub fn deactivate_rust_extension_async(
+    extension_id: String,
+) -> AsyncTask<DeactivateRustExtensionTask> {
+    AsyncTask::new(DeactivateRustExtensionTask { extension_id })
 }
 
 #[napi]

@@ -1,5 +1,5 @@
 import { Copy, Minus, Pin, PinOff, Square, X } from 'lucide-react';
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ExtensionContextProvider } from './api/context/ExtensionReactContext';
 import { ActivityBar } from './components/ActivityBar';
 
@@ -328,10 +328,67 @@ function OboxWorkbenchShell() {
   );
 }
 
+class WorkbenchErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error('[obox:ui] Uncaught render error:', error);
+  }
+
+  render() {
+    if (!this.state.error) {
+      return this.props.children;
+    }
+    return (
+      <div className="h-screen w-screen flex flex-col items-center justify-center gap-4 p-6 bg-[#121417] text-[#eef1f6]">
+        <div className="max-w-md w-full rounded-xl border border-[#353c48] bg-[#181b20] p-5 flex flex-col gap-3 shadow-2xl">
+          <h2 className="text-sm font-semibold">obox 界面渲染异常 / UI Render Error</h2>
+          <p className="text-xs text-[#a8b0be] font-mono break-all">
+            {this.state.error.message || String(this.state.error)}
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  localStorage.removeItem('obox.extensions.state.v1');
+                  localStorage.removeItem('obox.extensions.oix.v1');
+                } catch {
+                  // Ignore storage clear error
+                }
+                window.location.reload();
+              }}
+              className="px-3 py-1.5 rounded-md border border-[#353c48] bg-[#20242b] hover:bg-[#262b33] text-xs cursor-pointer"
+            >
+              重置缓存并重载
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-3 py-1.5 rounded-md bg-[#3b82f6] hover:bg-[#2563eb] text-white text-xs font-medium cursor-pointer"
+            >
+              重新加载
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
 export default function App() {
   return (
-    <WorkbenchProvider>
-      <OboxWorkbenchShell />
-    </WorkbenchProvider>
+    <WorkbenchErrorBoundary>
+      <WorkbenchProvider>
+        <OboxWorkbenchShell />
+      </WorkbenchProvider>
+    </WorkbenchErrorBoundary>
   );
 }

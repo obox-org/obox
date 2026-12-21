@@ -43,7 +43,7 @@ export function StatusBar() {
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const poll = async () => {
-      let nextDelay = 6000;
+      let nextDelay = 8000;
       try {
         const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(statusCmd);
         if (!cancelled && raw && typeof raw === 'object') {
@@ -60,17 +60,17 @@ export function StatusBar() {
               lastDurationMs: Number(raw.lastDurationMs ?? 0),
             },
           });
-          nextDelay = indexing ? 900 : 12000;
+          nextDelay = indexing ? 1200 : 15000;
         }
       } catch {
-        nextDelay = 5000;
+        nextDelay = 6000;
       }
       if (!cancelled) {
         timer = setTimeout(() => void poll(), nextDelay);
       }
     };
 
-    void poll();
+    timer = setTimeout(() => void poll(), 1200);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);

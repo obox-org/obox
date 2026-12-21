@@ -29,7 +29,10 @@ export interface OixInstallActionResult {
 function loadStoredExtFlags(): PersistedExtFlags {
   try {
     const raw = localStorage.getItem(STORAGE_EXT_STATE_KEY);
-    return raw ? (JSON.parse(raw) as PersistedExtFlags) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as PersistedExtFlags;
   } catch {
     return {};
   }
@@ -41,7 +44,13 @@ function loadStoredOixManifests(): ExtensionManifest[] {
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
     return (parsed as ExtensionManifest[]).filter(
-      (m) => m && !m.system && m.author?.toLowerCase() !== 'obox',
+      (m) =>
+        Boolean(m) &&
+        typeof m === 'object' &&
+        typeof m.id === 'string' &&
+        Boolean(m.contributes && typeof m.contributes === 'object') &&
+        !m.system &&
+        m.author?.toLowerCase() !== 'obox',
     );
   } catch {
     return [];
@@ -150,12 +159,24 @@ export function useExtensionsState(deps: {
 
   useEffect(() => {
     let active = true;
-    void electronBridge.scanExtensionsDirectory().then((res) => {
-      if (active) applyScanResponse(res, true);
-    });
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const runInitialScan = (attempt: number) => {
+      void electronBridge
+        .scanExtensionsDirectory()
+        .then((res) => {
+          if (active) applyScanResponse(res, true);
+        })
+        .catch(() => {
+          if (active && attempt < 3) {
+            retryTimer = setTimeout(() => runInitialScan(attempt + 1), 400 * (attempt + 1));
+          }
+        });
+    };
+    runInitialScan(0);
     const unsub = electronBridge.onExtensionsChanged((payload) => applyScanResponse(payload, true));
     return () => {
       active = false;
+      if (retryTimer) clearTimeout(retryTimer);
       unsub();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

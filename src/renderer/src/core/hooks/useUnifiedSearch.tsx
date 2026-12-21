@@ -218,6 +218,8 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
   const [indexStatus, setIndexStatus] = useState<SearchIndexStatus>(DEFAULT_INDEX_STATUS);
   const [lifecycleVersion, setLifecycleVersion] = useState(0);
   const searchSeqRef = useRef(0);
+  const inFlightRef = useRef(false);
+  const pendingDispatchRef = useRef<(() => void) | null>(null);
 
   // Re-run status polling & active search as soon as a newly installed extension finishes activating
   useEffect(() => {
@@ -279,13 +281,13 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
         const status = normalizeIndexStatus(raw);
         setIndexStatus(status);
         if (status.indexing) {
-          timer = setTimeout(() => void pollStatus(), 900);
+          timer = setTimeout(() => void pollStatus(), 1200);
         }
       } catch {
         // Retry briefly while a newly installed native extension finishes registering its commands
         if (!cancelled && warmupRetries < 10) {
           warmupRetries += 1;
-          timer = setTimeout(() => void pollStatus(), 350);
+          timer = setTimeout(() => void pollStatus(), 450);
         }
       }
     };
@@ -297,15 +299,19 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     };
   }, [active, activeProvider, lifecycleVersion, oboxApi]);
 
-  // Debounced search query dispatched across registered extension search providers
+  // Debounced, single-in-flight coalesced search dispatched across registered extension search providers
   useEffect(() => {
     if (!active || isCommandMode || !hasSearchProvider) {
+      searchSeqRef.current += 1;
+      pendingDispatchRef.current = null;
       setFileResults([]);
       setTotalFileMatches(0);
       setIsSearchingFiles(false);
       return;
     }
     if (!fileQuery) {
+      searchSeqRef.current += 1;
+      pendingDispatchRef.current = null;
       setFileResults([]);
       setTotalFileMatches(0);
       setSearchDurationMs(0);
@@ -316,7 +322,15 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     const seq = ++searchSeqRef.current;
     setIsSearchingFiles(true);
 
-    const timer = setTimeout(() => {
+    const runQuery = () => {
+      if (seq !== searchSeqRef.current) return;
+      if (inFlightRef.current) {
+        pendingDispatchRef.current = runQuery;
+        return;
+      }
+      inFlightRef.current = true;
+      pendingDispatchRef.current = null;
+
       const perProviderLimit =
         registeredSearchProviders.length > 1
           ? Math.max(15, Math.ceil(limit / registeredSearchProviders.length))
@@ -363,11 +377,18 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
           setTotalFileMatches(0);
         })
         .finally(() => {
-          if (seq === searchSeqRef.current) {
+          inFlightRef.current = false;
+          const next = pendingDispatchRef.current;
+          if (next) {
+            pendingDispatchRef.current = null;
+            next();
+          } else if (seq === searchSeqRef.current) {
             setIsSearchingFiles(false);
           }
         });
-    }, 35);
+    };
+
+    const timer = setTimeout(runQuery, 80);
 
     return () => clearTimeout(timer);
   }, [

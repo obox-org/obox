@@ -45,6 +45,8 @@ export function createNativeExtensionManager(deps: {
 }) {
   const pythonHost = new PythonExtensionHost(deps.app);
   const activeEntries = new Map<string, ActiveNativeEntry>();
+  const inFlightActivations = new Map<string, Promise<NativeExtActionOutcome>>();
+  let disposed = false;
 
   const cacheKey = (runtime: NativeExtensionRuntime, extensionId: string) =>
     `${runtime}:${extensionId}`;
@@ -117,40 +119,82 @@ export function createNativeExtensionManager(deps: {
       return existing.outcome;
     }
 
-    const entryRel = payload.entryRel ?? payload.entry;
-    let outcome: NativeExtActionOutcome;
+    // Coalesce concurrent activations for the same extension (e.g. Main + Quick Launcher booting simultaneously)
+    const pending = inFlightActivations.get(key);
+    if (pending) {
+      const outcome = await pending;
+      const loaded = activeEntries.get(key);
+      if (outcome.ok && loaded) {
+        loaded.refCount += 1;
+      }
+      return outcome;
+    }
 
-    if (payload.runtime === 'rust') {
-      const native = getOboxNativeAddon();
-      if (!native || typeof native.activateRustExtension !== 'function') {
+    const entryRel = payload.entryRel ?? payload.entry;
+    const activationPromise = (async (): Promise<NativeExtActionOutcome> => {
+      let outcome: NativeExtActionOutcome;
+      if (payload.runtime === 'rust') {
+        const native = getOboxNativeAddon();
+        if (!native) {
+          return {
+            ok: false,
+            registeredCommands: [],
+            hostCalls: [],
+            error: 'Rust N-API native addon (obox-ext-host) is not loaded.',
+          };
+        }
+        if (typeof native.activateRustExtensionAsync === 'function') {
+          outcome = await native.activateRustExtensionAsync(
+            payload.extensionId,
+            extDir,
+            entryRel,
+            payload.contextJson,
+          );
+        } else if (typeof native.activateRustExtension === 'function') {
+          outcome = native.activateRustExtension(
+            payload.extensionId,
+            extDir,
+            entryRel,
+            payload.contextJson,
+          );
+        } else {
+          return {
+            ok: false,
+            registeredCommands: [],
+            hostCalls: [],
+            error: 'Rust N-API native addon (obox-ext-host) is not loaded.',
+          };
+        }
+      } else if (payload.runtime === 'python') {
+        outcome = await pythonHost.activate(
+          payload.extensionId,
+          extDir,
+          entryRel,
+          payload.contextJson,
+        );
+      } else {
         return {
           ok: false,
           registeredCommands: [],
           hostCalls: [],
-          error: 'Rust N-API native addon (obox-ext-host) is not loaded.',
+          error: `Unsupported native extension runtime: ${String(payload.runtime)}`,
         };
       }
-      outcome = native.activateRustExtension(
-        payload.extensionId,
-        extDir,
-        entryRel,
-        payload.contextJson,
-      );
-    } else if (payload.runtime === 'python') {
-      outcome = await pythonHost.activate(payload.extensionId, extDir, entryRel, payload.contextJson);
-    } else {
-      return {
-        ok: false,
-        registeredCommands: [],
-        hostCalls: [],
-        error: `Unsupported native extension runtime: ${String(payload.runtime)}`,
-      };
-    }
 
-    if (outcome.ok) {
-      activeEntries.set(key, { extDir, refCount: 1, outcome });
+      if (outcome.ok) {
+        activeEntries.set(key, { extDir, refCount: 1, outcome });
+      }
+      return outcome;
+    })();
+
+    inFlightActivations.set(key, activationPromise);
+    try {
+      return await activationPromise;
+    } finally {
+      if (inFlightActivations.get(key) === activationPromise) {
+        inFlightActivations.delete(key);
+      }
     }
-    return outcome;
   };
 
   const invokeCommand = async (
@@ -158,7 +202,7 @@ export function createNativeExtensionManager(deps: {
   ): Promise<NativeExtActionOutcome> => {
     if (payload.runtime === 'rust') {
       const native = getOboxNativeAddon();
-      if (!native || typeof native.invokeRustExtensionCommand !== 'function') {
+      if (!native) {
         return {
           ok: false,
           registeredCommands: [],
@@ -166,12 +210,28 @@ export function createNativeExtensionManager(deps: {
           error: 'Rust N-API native addon (obox-ext-host) is not loaded.',
         };
       }
-      return native.invokeRustExtensionCommand(
-        payload.extensionId,
-        payload.commandId,
-        payload.argsJson,
-        payload.contextJson,
-      );
+      if (typeof native.invokeRustExtensionCommandAsync === 'function') {
+        return native.invokeRustExtensionCommandAsync(
+          payload.extensionId,
+          payload.commandId,
+          payload.argsJson,
+          payload.contextJson,
+        );
+      }
+      if (typeof native.invokeRustExtensionCommand === 'function') {
+        return native.invokeRustExtensionCommand(
+          payload.extensionId,
+          payload.commandId,
+          payload.argsJson,
+          payload.contextJson,
+        );
+      }
+      return {
+        ok: false,
+        registeredCommands: [],
+        hostCalls: [],
+        error: 'Rust N-API native addon (obox-ext-host) is not loaded.',
+      };
     }
 
     if (payload.runtime === 'python') {
@@ -206,10 +266,16 @@ export function createNativeExtensionManager(deps: {
 
     if (payload.runtime === 'rust') {
       const native = getOboxNativeAddon();
-      if (!native || typeof native.deactivateRustExtension !== 'function') {
+      if (!native) {
         return { ok: true, registeredCommands: [], hostCalls: [] };
       }
-      return native.deactivateRustExtension(payload.extensionId);
+      if (typeof native.deactivateRustExtensionAsync === 'function') {
+        return native.deactivateRustExtensionAsync(payload.extensionId);
+      }
+      if (typeof native.deactivateRustExtension === 'function') {
+        return native.deactivateRustExtension(payload.extensionId);
+      }
+      return { ok: true, registeredCommands: [], hostCalls: [] };
     }
 
     if (payload.runtime === 'python') {
@@ -220,6 +286,8 @@ export function createNativeExtensionManager(deps: {
   };
 
   const dispose = () => {
+    if (disposed) return;
+    disposed = true;
     const native = getOboxNativeAddon();
     for (const [key] of activeEntries) {
       const [runtime, extId] = key.split(':');
@@ -232,6 +300,7 @@ export function createNativeExtensionManager(deps: {
       }
     }
     activeEntries.clear();
+    inFlightActivations.clear();
     pythonHost.dispose();
   };
 

@@ -81,7 +81,7 @@ export function collectExtensionContributions(
   const seenThemes = new Set<string>();
 
   for (const rec of enabledExtensions) {
-    const c = rec.manifest.contributes;
+    const c = rec.manifest?.contributes ?? {};
     if (c.activityBar) activityBarItems.push(...c.activityBar);
     if (c.commands) registeredCommands.push(...c.commands);
     if (c.statusBar) statusBarItems.push(...c.statusBar);
