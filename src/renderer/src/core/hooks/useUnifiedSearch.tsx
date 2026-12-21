@@ -96,6 +96,7 @@ export interface UnifiedSearchState {
   activeProvider: SearchProviderContribution | null;
   providers: SearchProviderContribution[];
   indexStatus: SearchIndexStatus;
+  incrementalIndex: () => Promise<void>;
   rebuildIndex: () => Promise<void>;
   openFileEntry: (entry: SearchProviderEntry) => Promise<void>;
   revealFileEntry: (entry: SearchProviderEntry) => Promise<void>;
@@ -156,9 +157,35 @@ function normalizeIndexStatus(raw: unknown): SearchIndexStatus {
   return {
     ready: Boolean(obj.ready),
     indexing: Boolean(obj.indexing),
+    buildMode:
+      obj.buildMode === 'full' || obj.buildMode === 'incremental' || obj.buildMode === 'idle'
+        ? obj.buildMode
+        : undefined,
+    lastBuildMode:
+      obj.lastBuildMode === 'full' ||
+      obj.lastBuildMode === 'incremental' ||
+      obj.lastBuildMode === 'none'
+        ? obj.lastBuildMode
+        : undefined,
+    hasFullIndex: typeof obj.hasFullIndex === 'boolean' ? obj.hasFullIndex : undefined,
     indexedCount: Number(obj.indexedCount ?? 0),
+    scannedCount: typeof obj.scannedCount === 'number' ? obj.scannedCount : undefined,
+    scannedDirs: typeof obj.scannedDirs === 'number' ? obj.scannedDirs : undefined,
+    reusedDirs: typeof obj.reusedDirs === 'number' ? obj.reusedDirs : undefined,
+    changedDirs: typeof obj.changedDirs === 'number' ? obj.changedDirs : undefined,
+    addedCount: typeof obj.addedCount === 'number' ? obj.addedCount : undefined,
+    updatedCount: typeof obj.updatedCount === 'number' ? obj.updatedCount : undefined,
+    removedCount: typeof obj.removedCount === 'number' ? obj.removedCount : undefined,
     roots: Array.isArray(obj.roots) ? obj.roots.map(String) : [],
     lastDurationMs: Number(obj.lastDurationMs ?? 0),
+    lastBuildAt: typeof obj.lastBuildAt === 'number' ? obj.lastBuildAt : undefined,
+    lastFullBuildAt: typeof obj.lastFullBuildAt === 'number' ? obj.lastFullBuildAt : undefined,
+    nextScheduledBuildAt:
+      typeof obj.nextScheduledBuildAt === 'number' ? obj.nextScheduledBuildAt : undefined,
+    dailyAutoEnabled:
+      typeof obj.dailyAutoEnabled === 'boolean' ? obj.dailyAutoEnabled : undefined,
+    dailyIntervalHours:
+      typeof obj.dailyIntervalHours === 'number' ? obj.dailyIntervalHours : undefined,
     error: typeof obj.error === 'string' ? obj.error : undefined,
   };
 }
@@ -354,11 +381,26 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     registeredSearchProviders,
   ]);
 
+  const incrementalIndex = useCallback(async () => {
+    const cmd = activeProvider?.incrementalCommand ?? activeProvider?.rebuildCommand;
+    if (!cmd) return;
+    try {
+      const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(cmd, {
+        mode: 'incremental',
+      });
+      setIndexStatus(normalizeIndexStatus(raw));
+      notify(t('search.incrementalStarted'), 'info');
+    } catch {
+      // Ignore incremental build error
+    }
+  }, [activeProvider, notify, oboxApi, t]);
+
   const rebuildIndex = useCallback(async () => {
     if (!activeProvider?.rebuildCommand) return;
     try {
       const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(
         activeProvider.rebuildCommand,
+        { mode: 'full' },
       );
       setIndexStatus(normalizeIndexStatus(raw));
       notify(t('search.rebuildStarted'), 'info');
@@ -425,6 +467,7 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     activeProvider,
     providers: registeredSearchProviders,
     indexStatus,
+    incrementalIndex,
     rebuildIndex,
     openFileEntry,
     revealFileEntry,

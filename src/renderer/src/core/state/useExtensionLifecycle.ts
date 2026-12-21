@@ -151,6 +151,10 @@ function replayNativeHostCalls(
               typeof params.revealCommand === 'string' ? params.revealCommand : undefined,
             statusCommand:
               typeof params.statusCommand === 'string' ? params.statusCommand : undefined,
+            incrementalCommand:
+              typeof params.incrementalCommand === 'string'
+                ? params.incrementalCommand
+                : undefined,
             rebuildCommand:
               typeof params.rebuildCommand === 'string' ? params.rebuildCommand : undefined,
             priority: typeof params.priority === 'number' ? params.priority : 10,

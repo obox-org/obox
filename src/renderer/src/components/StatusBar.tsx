@@ -1,9 +1,9 @@
-import { AppWindow, Blocks, Globe, Palette } from 'lucide-react';
-import { Suspense } from 'react';
+import { AppWindow, Blocks, Globe, Loader2, Palette } from 'lucide-react';
+import { Suspense, useEffect, useState } from 'react';
 import { useWorkbench } from '../core/ExtensionHost';
 import { WorkbenchIcon } from '../core/iconRegistry';
 import { SUPPORTED_LOCALES } from '../core/i18n';
-import type { StatusBarContribution } from '../core/types';
+import type { SearchIndexStatus, StatusBarContribution } from '../core/types';
 
 export function StatusBar() {
   const {
@@ -12,6 +12,7 @@ export function StatusBar() {
     statusBarItems,
     dynamicStatusBarItems,
     extensions,
+    registeredSearchProviders,
     activeTheme,
     locale,
     openWindows,
@@ -24,6 +25,57 @@ export function StatusBar() {
     t,
     rt,
   } = useWorkbench();
+
+  const [bgIndexState, setBgIndexState] = useState<{
+    extensionId?: string;
+    status: SearchIndexStatus;
+  } | null>(null);
+
+  useEffect(() => {
+    const provider = registeredSearchProviders.find((p) => Boolean(p.statusCommand));
+    if (!provider?.statusCommand) {
+      setBgIndexState(null);
+      return;
+    }
+    const statusCmd = provider.statusCommand;
+    const extId = provider.extensionId;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const poll = async () => {
+      let nextDelay = 6000;
+      try {
+        const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(statusCmd);
+        if (!cancelled && raw && typeof raw === 'object') {
+          const indexing = Boolean(raw.indexing);
+          setBgIndexState({
+            extensionId: extId,
+            status: {
+              ready: Boolean(raw.ready),
+              indexing,
+              buildMode: raw.buildMode,
+              indexedCount: Number(raw.indexedCount ?? 0),
+              scannedCount: typeof raw.scannedCount === 'number' ? raw.scannedCount : undefined,
+              roots: Array.isArray(raw.roots) ? raw.roots.map(String) : [],
+              lastDurationMs: Number(raw.lastDurationMs ?? 0),
+            },
+          });
+          nextDelay = indexing ? 900 : 12000;
+        }
+      } catch {
+        nextDelay = 5000;
+      }
+      if (!cancelled) {
+        timer = setTimeout(() => void poll(), nextDelay);
+      }
+    };
+
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [oboxApi, registeredSearchProviders]);
 
   if (!settings['workbench.statusBar.visible']) {
     return null;
@@ -100,6 +152,35 @@ export function StatusBar() {
           <Blocks className="w-3 h-3" />
           <span className="tabular-nums">{t('status.extensionsCount', { count: enabledCount })}</span>
         </button>
+
+        {bgIndexState?.status.indexing && (
+          <button
+            type="button"
+            onClick={() =>
+              runtimeActions.openSettingsSection(
+                bgIndexState.extensionId ? `ext:${bgIndexState.extensionId}` : 'extensions',
+              )
+            }
+            title={t('settings.index.title')}
+            className="inline-flex items-center gap-1.5 px-2 h-full text-amber-400 hover:bg-[var(--wb-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer font-mono tabular-nums"
+          >
+            <Loader2 className="w-3 h-3 animate-spin" />
+            <span>
+              {t(
+                bgIndexState.status.buildMode === 'incremental'
+                  ? 'search.indexingIncremental'
+                  : bgIndexState.status.buildMode === 'full'
+                    ? 'search.indexingFull'
+                    : 'search.indexing',
+                {
+                  count: (
+                    bgIndexState.status.scannedCount || bgIndexState.status.indexedCount
+                  ).toLocaleString(),
+                },
+              )}
+            </span>
+          </button>
+        )}
 
         {leftContributions.map(renderContribution)}
 

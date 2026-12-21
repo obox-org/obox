@@ -138,6 +138,16 @@ unsafe extern "C" fn host_call_trampoline(
                 });
                 json!({ "ok": true })
             }
+            "workspace.getConfiguration" => {
+                let key = params.get("key").and_then(Value::as_str).unwrap_or("");
+                let val = state
+                    .snapshot
+                    .settings
+                    .get(key)
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                json!({ "ok": true, "value": val })
+            }
             "commands.registerCommand" => {
                 if let Some(cmd) = params.get("command").and_then(Value::as_str) {
                     if !cmd.is_empty() && !state.registered_commands.iter().any(|c| c == cmd) {

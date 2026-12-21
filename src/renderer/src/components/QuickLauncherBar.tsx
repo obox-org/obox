@@ -53,7 +53,7 @@ export function QuickLauncherBar({
     hasSearchProvider,
     activeProvider,
     indexStatus,
-    rebuildIndex,
+    incrementalIndex,
     openFileEntry,
     revealFileEntry,
   } = useUnifiedSearch(query, true, 40);
@@ -452,19 +452,28 @@ export function QuickLauncherBar({
                     <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                       {indexStatus.indexing && <Loader2 className="w-3 h-3 animate-spin" />}
                       {indexStatus.indexing
-                        ? t('search.indexing', {
-                            count: indexStatus.indexedCount.toLocaleString(),
-                          })
+                        ? t(
+                            indexStatus.buildMode === 'incremental'
+                              ? 'search.indexingIncremental'
+                              : indexStatus.buildMode === 'full'
+                                ? 'search.indexingFull'
+                                : 'search.indexing',
+                            {
+                              count: (
+                                indexStatus.scannedCount || indexStatus.indexedCount
+                              ).toLocaleString(),
+                            },
+                          )
                         : t('search.indexedCount', {
                             count: indexStatus.indexedCount.toLocaleString(),
                           })}
                     </span>
-                    {activeProvider.rebuildCommand && (
+                    {(activeProvider.incrementalCommand || activeProvider.rebuildCommand) && (
                       <button
                         type="button"
-                        onClick={() => void rebuildIndex()}
-                        title={t('search.rebuildIndex')}
-                        aria-label={t('search.rebuildIndex')}
+                        onClick={() => void incrementalIndex()}
+                        title={t('search.incrementalIndex')}
+                        aria-label={t('search.incrementalIndex')}
                         className="p-0.5 rounded hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
                       >
                         <RefreshCw

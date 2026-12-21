@@ -121,27 +121,95 @@ const SIDEBAR_CATEGORIES: { id: SettingCategory; labelKey: string }[] = [
   { id: 'extensions', labelKey: 'settings.cat.extensions' },
 ];
 
+function formatIndexTimestamp(ts: number | undefined): string {
+  if (!ts || ts <= 0) return '—';
+  const d = new Date(ts);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+function normalizeProviderStatus(raw: SearchIndexStatus): SearchIndexStatus {
+  return {
+    ready: Boolean(raw.ready),
+    indexing: Boolean(raw.indexing),
+    buildMode: raw.buildMode,
+    lastBuildMode: raw.lastBuildMode,
+    hasFullIndex: typeof raw.hasFullIndex === 'boolean' ? raw.hasFullIndex : undefined,
+    indexedCount: Number(raw.indexedCount ?? 0),
+    scannedCount: typeof raw.scannedCount === 'number' ? raw.scannedCount : undefined,
+    scannedDirs: typeof raw.scannedDirs === 'number' ? raw.scannedDirs : undefined,
+    reusedDirs: typeof raw.reusedDirs === 'number' ? raw.reusedDirs : undefined,
+    changedDirs: typeof raw.changedDirs === 'number' ? raw.changedDirs : undefined,
+    addedCount: typeof raw.addedCount === 'number' ? raw.addedCount : undefined,
+    updatedCount: typeof raw.updatedCount === 'number' ? raw.updatedCount : undefined,
+    removedCount: typeof raw.removedCount === 'number' ? raw.removedCount : undefined,
+    roots: Array.isArray(raw.roots) ? raw.roots.map(String) : [],
+    lastDurationMs: Number(raw.lastDurationMs ?? 0),
+    lastBuildAt: typeof raw.lastBuildAt === 'number' ? raw.lastBuildAt : undefined,
+    lastFullBuildAt: typeof raw.lastFullBuildAt === 'number' ? raw.lastFullBuildAt : undefined,
+    nextScheduledBuildAt:
+      typeof raw.nextScheduledBuildAt === 'number' ? raw.nextScheduledBuildAt : undefined,
+    dailyAutoEnabled:
+      typeof raw.dailyAutoEnabled === 'boolean' ? raw.dailyAutoEnabled : undefined,
+    dailyIntervalHours:
+      typeof raw.dailyIntervalHours === 'number' ? raw.dailyIntervalHours : undefined,
+    error: typeof raw.error === 'string' ? raw.error : undefined,
+  };
+}
+
 function SearchIndexProviderCard({
   provider,
   status,
-  rebuilding,
-  onRebuild,
+  rebuildingMode,
+  onIncrementalBuild,
+  onFullRebuild,
   t,
   rt,
 }: {
   provider: SearchProviderContribution;
   status: SearchIndexStatus | undefined;
-  rebuilding: boolean;
-  onRebuild: () => void;
+  rebuildingMode: 'incremental' | 'full' | null;
+  onIncrementalBuild: () => void;
+  onFullRebuild: () => void;
   t: (key: string, params?: Record<string, string | number>) => string;
   rt: (value: SearchProviderContribution['title']) => string;
 }) {
-  const indexing = Boolean(status?.indexing) || rebuilding;
+  const indexing = Boolean(status?.indexing) || rebuildingMode !== null;
+  const activeMode = status?.indexing
+    ? status.buildMode
+    : rebuildingMode ?? undefined;
   const count = status?.indexedCount ?? 0;
   const durationMs = status?.lastDurationMs ?? 0;
   const roots = status?.roots ?? [];
   const durationLabel =
     durationMs >= 1000 ? `${(durationMs / 1000).toFixed(2)}s` : `${Math.round(durationMs)}ms`;
+
+  const statusBadgeText = indexing
+    ? activeMode === 'incremental'
+      ? t('settings.index.buildingIncremental')
+      : activeMode === 'full' && status?.hasFullIndex === false
+        ? t('settings.index.buildingFirstFull')
+        : activeMode === 'full'
+          ? t('settings.index.buildingFull')
+          : t('settings.index.building')
+    : status?.ready
+      ? t('settings.index.ready')
+      : t('settings.index.idle');
+
+  const lastModeLabel =
+    status?.lastBuildMode === 'incremental'
+      ? t('settings.index.modeIncremental')
+      : status?.lastBuildMode === 'full'
+        ? t('settings.index.modeFull')
+        : '';
+
+  const hasDelta =
+    (status?.addedCount ?? 0) > 0 ||
+    (status?.updatedCount ?? 0) > 0 ||
+    (status?.removedCount ?? 0) > 0;
 
   return (
     <div className="p-4 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] flex flex-col gap-3">
@@ -161,11 +229,7 @@ function SearchIndexProviderCard({
                     : 'border-[var(--wb-border)] bg-[var(--wb-bg)] text-[var(--wb-text-muted)]'
               }`}
             >
-              {indexing
-                ? t('settings.index.building')
-                : status?.ready
-                  ? t('settings.index.ready')
-                  : t('settings.index.idle')}
+              {statusBadgeText}
             </span>
           </div>
           {provider.extensionId && (
@@ -175,24 +239,70 @@ function SearchIndexProviderCard({
           )}
         </div>
 
-        {provider.rebuildCommand && (
-          <button
-            type="button"
-            disabled={indexing}
-            onClick={onRebuild}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] disabled:opacity-60 transition-colors cursor-pointer shrink-0"
-          >
-            {indexing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="w-3.5 h-3.5" />
-            )}
-            <span>{indexing ? t('settings.index.rebuilding') : t('settings.index.rebuildBtn')}</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          {(provider.incrementalCommand || provider.rebuildCommand) && (
+            <button
+              type="button"
+              disabled={indexing}
+              onClick={onIncrementalBuild}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-accent)] bg-[var(--wb-accent-soft)] hover:bg-[var(--wb-accent)] hover:text-[var(--wb-accent-fg)] text-[var(--wb-accent)] disabled:opacity-60 transition-colors cursor-pointer shrink-0"
+            >
+              {indexing && activeMode === 'incremental' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {indexing && activeMode === 'incremental'
+                  ? t('settings.index.incrementalBuilding')
+                  : t('settings.index.incrementalBtn')}
+              </span>
+            </button>
+          )}
+
+          {provider.rebuildCommand && (
+            <button
+              type="button"
+              disabled={indexing}
+              onClick={onFullRebuild}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] disabled:opacity-60 transition-colors cursor-pointer shrink-0"
+            >
+              {indexing && activeMode === 'full' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {indexing && activeMode === 'full'
+                  ? t('settings.index.rebuilding')
+                  : t('settings.index.rebuildBtn')}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+      {indexing && (
+        <div className="px-3 py-2 rounded-md border border-amber-500/35 bg-amber-500/10 text-amber-300 text-[11px] font-mono flex items-center justify-between gap-2 flex-wrap">
+          <span className="inline-flex items-center gap-1.5">
+            <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+            <span>
+              {t('settings.index.liveProgress', {
+                scanned: (status?.scannedCount ?? count).toLocaleString(),
+                dirs: (status?.scannedDirs ?? 0).toLocaleString(),
+                reused: (status?.reusedDirs ?? 0).toLocaleString(),
+              })}
+            </span>
+          </span>
+          {activeMode === 'incremental' && hasDelta && (
+            <span className="tabular-nums">
+              +{(status?.addedCount ?? 0).toLocaleString()} ~{(status?.updatedCount ?? 0).toLocaleString()} -{(status?.removedCount ?? 0).toLocaleString()}
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
         <div className="px-3 py-2 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)]">
           <div className="text-[11px] text-[var(--wb-text-muted)]">
             {t('settings.index.countLabel')}
@@ -211,10 +321,33 @@ function SearchIndexProviderCard({
         </div>
         <div className="px-3 py-2 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)]">
           <div className="text-[11px] text-[var(--wb-text-muted)]">
-            {t('settings.index.rootsCountLabel')}
+            {t('settings.index.lastBuildLabel')}
           </div>
-          <div className="font-mono font-semibold text-sm text-[var(--wb-text)] mt-0.5 tabular-nums">
-            {roots.length}
+          <div className="font-mono font-medium text-xs text-[var(--wb-text)] mt-1 tabular-nums truncate">
+            {status?.lastBuildAt
+              ? `${lastModeLabel ? `${lastModeLabel} · ` : ''}${formatIndexTimestamp(status.lastBuildAt)}`
+              : '—'}
+          </div>
+          {status?.lastBuildMode === 'incremental' && hasDelta && (
+            <div className="font-mono text-[10px] text-[var(--wb-text-muted)] mt-0.5 tabular-nums">
+              <span className="text-emerald-400">+{(status.addedCount ?? 0).toLocaleString()}</span>{' '}
+              <span className="text-sky-400">~{(status.updatedCount ?? 0).toLocaleString()}</span>{' '}
+              <span className="text-rose-400">-{(status.removedCount ?? 0).toLocaleString()}</span>
+            </div>
+          )}
+        </div>
+        <div className="px-3 py-2 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)]">
+          <div className="text-[11px] text-[var(--wb-text-muted)]">
+            {t('settings.index.scheduleLabel')}
+          </div>
+          <div className="font-mono font-medium text-xs text-[var(--wb-text)] mt-1 tabular-nums truncate">
+            {status?.dailyAutoEnabled === false
+              ? t('settings.index.scheduleOff')
+              : status?.nextScheduledBuildAt
+                ? t('settings.index.nextBuild', {
+                    time: formatIndexTimestamp(status.nextScheduledBuildAt),
+                  })
+                : '24h'}
           </div>
         </div>
       </div>
@@ -222,7 +355,7 @@ function SearchIndexProviderCard({
       {roots.length > 0 && (
         <div className="flex flex-col gap-1">
           <div className="text-[11px] text-[var(--wb-text-muted)]">
-            {t('settings.index.rootsLabel')}
+            {t('settings.index.rootsLabel')} ({roots.length})
           </div>
           <div className="flex flex-wrap gap-1.5">
             {roots.map((root) => (
@@ -270,7 +403,9 @@ export default function SettingsView() {
   const [jsonDraft, setJsonDraft] = useState('');
   const [jsonError, setJsonError] = useState('');
   const [indexStatuses, setIndexStatuses] = useState<Record<string, SearchIndexStatus>>({});
-  const [rebuildingIds, setRebuildingIds] = useState<Record<string, boolean>>({});
+  const [rebuildingModes, setRebuildingModes] = useState<
+    Record<string, 'incremental' | 'full' | null>
+  >({});
   const [extensionsGroupExpanded, setExtensionsGroupExpanded] = useState(false);
 
   const installedUserExtensions = useMemo(
@@ -330,14 +465,7 @@ export default function SettingsView() {
               provider.statusCommand,
             );
             if (raw && typeof raw === 'object') {
-              next[provider.id] = {
-                ready: Boolean(raw.ready),
-                indexing: Boolean(raw.indexing),
-                indexedCount: Number(raw.indexedCount ?? 0),
-                roots: Array.isArray(raw.roots) ? raw.roots.map(String) : [],
-                lastDurationMs: Number(raw.lastDurationMs ?? 0),
-                error: typeof raw.error === 'string' ? raw.error : undefined,
-              };
+              next[provider.id] = normalizeProviderStatus(raw);
               if (raw.indexing) anyIndexing = true;
             }
           } catch {
@@ -348,7 +476,7 @@ export default function SettingsView() {
 
       if (cancelled) return;
       setIndexStatuses((prev) => ({ ...prev, ...next }));
-      timer = setTimeout(() => void refreshStatuses(), anyIndexing ? 800 : 4000);
+      timer = setTimeout(() => void refreshStatuses(), anyIndexing ? 700 : 3500);
     };
 
     void refreshStatuses();
@@ -358,29 +486,32 @@ export default function SettingsView() {
     };
   }, [indexableProviders, oboxApi]);
 
-  const handleRebuildProviderIndex = async (provider: SearchProviderContribution) => {
-    if (!provider.rebuildCommand) return;
-    setRebuildingIds((prev) => ({ ...prev, [provider.id]: true }));
+  const handleBuildProviderIndex = async (
+    provider: SearchProviderContribution,
+    mode: 'incremental' | 'full',
+  ) => {
+    const commandId =
+      mode === 'incremental'
+        ? (provider.incrementalCommand ?? provider.rebuildCommand)
+        : provider.rebuildCommand;
+    if (!commandId) return;
+    setRebuildingModes((prev) => ({ ...prev, [provider.id]: mode }));
     try {
-      const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(provider.rebuildCommand);
+      const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(commandId, { mode });
       if (raw && typeof raw === 'object') {
         setIndexStatuses((prev) => ({
           ...prev,
-          [provider.id]: {
-            ready: Boolean(raw.ready),
-            indexing: Boolean(raw.indexing),
-            indexedCount: Number(raw.indexedCount ?? 0),
-            roots: Array.isArray(raw.roots) ? raw.roots.map(String) : [],
-            lastDurationMs: Number(raw.lastDurationMs ?? 0),
-            error: typeof raw.error === 'string' ? raw.error : undefined,
-          },
+          [provider.id]: normalizeProviderStatus(raw),
         }));
       }
-      notify(t('search.rebuildStarted'), 'info');
+      notify(
+        mode === 'incremental' ? t('search.incrementalStarted') : t('search.rebuildStarted'),
+        'info',
+      );
     } catch {
-      // Ignore rebuild error
+      // Ignore build error
     } finally {
-      setRebuildingIds((prev) => ({ ...prev, [provider.id]: false }));
+      setRebuildingModes((prev) => ({ ...prev, [provider.id]: null }));
     }
   };
 
@@ -900,8 +1031,11 @@ export default function SettingsView() {
                             key={provider.id}
                             provider={provider}
                             status={indexStatuses[provider.id]}
-                            rebuilding={Boolean(rebuildingIds[provider.id])}
-                            onRebuild={() => void handleRebuildProviderIndex(provider)}
+                            rebuildingMode={rebuildingModes[provider.id] ?? null}
+                            onIncrementalBuild={() =>
+                              void handleBuildProviderIndex(provider, 'incremental')
+                            }
+                            onFullRebuild={() => void handleBuildProviderIndex(provider, 'full')}
                             t={t}
                             rt={rt}
                           />

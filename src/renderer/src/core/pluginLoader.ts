@@ -386,6 +386,8 @@ export function parseExtensionManifest(
           openCommand: typeof item.openCommand === 'string' ? item.openCommand : undefined,
           revealCommand: typeof item.revealCommand === 'string' ? item.revealCommand : undefined,
           statusCommand: typeof item.statusCommand === 'string' ? item.statusCommand : undefined,
+          incrementalCommand:
+            typeof item.incrementalCommand === 'string' ? item.incrementalCommand : undefined,
           rebuildCommand: typeof item.rebuildCommand === 'string' ? item.rebuildCommand : undefined,
           priority: typeof item.priority === 'number' ? item.priority : 10,
           extensionId: id,

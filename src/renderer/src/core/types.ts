@@ -127,6 +127,7 @@ export interface SearchProviderContribution {
   openCommand?: string;
   revealCommand?: string;
   statusCommand?: string;
+  incrementalCommand?: string;
   rebuildCommand?: string;
   priority?: number;
   /** Automatically attached by the host from the owning extension */
@@ -153,15 +154,31 @@ export interface SearchProviderResponse {
   totalMatches: number;
   indexedCount: number;
   indexing: boolean;
+  buildMode?: 'idle' | 'full' | 'incremental';
   durationMs: number;
 }
 
 export interface SearchIndexStatus {
   ready: boolean;
   indexing: boolean;
+  buildMode?: 'idle' | 'full' | 'incremental';
+  lastBuildMode?: 'none' | 'full' | 'incremental';
+  hasFullIndex?: boolean;
   indexedCount: number;
+  scannedCount?: number;
+  scannedDirs?: number;
+  reusedDirs?: number;
+  changedDirs?: number;
+  addedCount?: number;
+  updatedCount?: number;
+  removedCount?: number;
   roots: string[];
   lastDurationMs: number;
+  lastBuildAt?: number;
+  lastFullBuildAt?: number;
+  nextScheduledBuildAt?: number;
+  dailyAutoEnabled?: boolean;
+  dailyIntervalHours?: number;
   error?: string;
 }
 
