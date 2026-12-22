@@ -1,6 +1,0 @@
-{
-  "ext.name": "远程桌面",
-  "ext.description": "Windows 远程桌面 (mstsc) 连接管理器，支持完整 RDP 参数配置与本地 SQLite3 持久化存储。",
-  "app.name": "远程桌面",
-  "app.shortDescription": "管理 Windows 远程桌面连接并一键调用系统 mstsc 连接"
-}

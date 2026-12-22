@@ -1,0 +1,28 @@
+{
+  "color-studio.studio": {
+    "src/ColorStudioApp.tsx": "532771ae87a7f5e83c8f5a56080ba13386bc10b7aefaa65a5aa8eda5ece879e9"
+  },
+  "crypto-hash.community": {
+    "src/CryptoHashApp.tsx": "b20d90782f816360a3d61a2037ac378b8036bdcce1345c3f6ec73160bf6f2f84"
+  },
+  "focus-timer.focuslab": {
+    "src/FocusTimerApp.tsx": "8b63fbc1aeb5c6756a32bc3331a063ccf49a30bb9b0b8fa26a5ac132f3d56ab1"
+  },
+  "http-reference.nettools": {
+    "src/HttpReferenceApp.tsx": "350f877b107b1904902399d09bf31c1f224f70902b9cfd216a7fd1670c177eb5"
+  },
+  "json-toolkit.community": {
+    "src/JsonToolkitApp.tsx": "0aa4bbb6053dc1801e077fa186e7e71916554dc69b38d53a13d7a48377b71766"
+  },
+  "matplotlib-studio.pydata": {
+    "src/MatplotlibStudioApp.tsx": "62b652bfb3818b6b1bcc1d9843c7e4b70c703c0876d0a63785ff2528b432aeda",
+    "src/MatplotlibToolbar.tsx": "c5462d191b71761581547324ffa4dfe88304e589163fdf22a946c4c769c67daa",
+    "src/chartPresets.ts": "b5c8a280c799732b729fa5f6abc5a0b57aeb21774d555ea3aab3abeb4a60168b"
+  },
+  "regex-lab.community": {
+    "src/RegexLabApp.tsx": "fba04cc1e8a651cd2061d03902edcf26a8a571a0a1d4700509b5dfaff09e0224"
+  },
+  "timestamp-bytes.community": {
+    "src/TimestampBytesApp.tsx": "4ccd6aed6f9aa6dccd333e6cae461332a84709d54274c05311e99cd776d112a7"
+  }
+}

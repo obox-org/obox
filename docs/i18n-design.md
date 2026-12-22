@@ -20,7 +20,7 @@ obox 为所有扩展（开发目录 `extensions/{name}`，安装目录 `{name}.{
 
 ### 模式 A：类 VS Code 的独立 `i18n/<locale>.json` 语言包 + `%key%` NLS 占位符（推荐）
 
-任意扩展目录均可内置 `i18n/` 目录（参见 `extensions/apps/` 与 `extensions/base64-inspector/`）：
+任意扩展目录均可内置 `i18n/` 目录（参见 `extensions/apps/` 与 [base64-inspector](https://github.com/obox-org/base64-inspector)）：
 
 ```text
 # 开发目录（安装后自动落盘为 ~/obox/extensions/base64-inspector.community/）
@@ -58,7 +58,7 @@ extensions/base64-inspector/
 
 ### 模式 B：内联多语言对象 `LocalizedText`（适合轻量单文件扩展/主题包）
 
-对于纯主题包（如 `extensions/emerald-night-theme`，安装至 `~/obox/extensions/emerald-night-theme.community`）或单清单动态扩展，可直接在字段内写多语言映射：
+对于纯主题包（如 [emerald-night-theme](https://github.com/obox-org/emerald-night-theme)，安装至 `~/obox/extensions/emerald-night-theme.community`）或单清单动态扩展，可直接在字段内写多语言映射：
 
 ```json
 {

@@ -33,6 +33,23 @@ export function resolveSystemExtensionsDir(app: ElectronModule['app']): string {
   return installExtensionsDir;
 }
 
+// The legacy multi-file TSX app imports two siblings absent from the manifest.
+function withLegacyImports(dir: string, files: Record<string, string>) {
+  if (!files['src/MatplotlibStudioApp.tsx']) return files;
+  try {
+    const root = fs.realpathSync(dir);
+    for (const key of ['src/chartPresets.ts', 'src/MatplotlibToolbar.tsx']) {
+      const file = fs.realpathSync(path.join(root, key));
+      if (!file.startsWith(root + path.sep)) continue;
+      const stat = fs.statSync(file);
+      if (stat.isFile() && stat.size <= 256 * 1024) files[key] = fs.readFileSync(file, 'utf8');
+    }
+  } catch {
+    // Incomplete packages fail verification when opened.
+  }
+  return files;
+}
+
 function normalizeNativeScannedEntries(
   entries: RawScannedExtensionEntry[],
 ): RawScannedExtensionEntry[] {
@@ -40,7 +57,7 @@ function normalizeNativeScannedEntries(
     const legacy = entry as RawScannedExtensionEntry & { i18NFiles?: Record<string, string> };
     return {
       ...entry,
-      entryFiles: entry.entryFiles ?? {},
+      entryFiles: withLegacyImports(entry.extensionDir, entry.entryFiles ?? {}),
       i18nFiles: entry.i18nFiles ?? legacy.i18NFiles ?? {},
     };
   });
@@ -152,7 +169,7 @@ export function scanExtensionsDirectoryOnDisk(
         extensionDir,
         manifestPath,
         manifestRaw,
-        entryFiles,
+        entryFiles: withLegacyImports(extensionDir, entryFiles),
         i18nFiles,
         origin: resolvedOrigin,
       });

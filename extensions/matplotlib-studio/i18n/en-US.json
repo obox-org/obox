@@ -1,7 +1,0 @@
-{
-  "ext.name": "Matplotlib Chart Studio",
-  "ext.description": "Interactive Matplotlib gallery extension powered by Python 3.14t (Rust middleware calling PyO3 obox_py.pyd) and native Matplotlib WebAgg with a custom-drawn full toolbar.",
-  "nav.title": "Matplotlib Studio",
-  "app.name": "Matplotlib Chart Studio",
-  "app.shortDesc": "Interactive Matplotlib WebAgg charts with custom toolbar and NumPy/Pandas presets"
-}

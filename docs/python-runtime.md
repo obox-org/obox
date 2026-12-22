@@ -41,6 +41,6 @@ Extension / React App (@obox/api: obox.python)
 - **`libs/py/src/embed.rs`**：基于 `pyo3::ffi` 的 `PyConfig_InitIsolatedConfig` + `Py_InitializeFromConfig`，读取 `python314t._pth` 与嵌入式目录结构在进程内初始化隔离态 Python 3.14t（即使打包后移除 `python.exe` 也可正常运行）。
 - **`libs/py/src/webagg.rs`**：内置无 Tornado 依赖的 Matplotlib WebAgg 核心桥接层，支持 `render`、`event`、`toolbar`、`subplots`、`grid`、`get_state`、`export_png` 命令，并在同一次调用内自动合并返回 `image_mode` + 差异/全量 PNG 帧。
 
-## 4. 示例扩展 (`extensions/matplotlib-studio/`)
+## 4. 示例扩展 ([matplotlib-studio](https://github.com/obox-org/matplotlib-studio))
 
 内置 8 类 NumPy / Pandas / Matplotlib 交互式图表示例（折线置信区间、分组柱状误差棒、气泡散点拟合、2×2 多子图仪表盘、Pandas 相关系数热力图、极坐标雷达图、小提琴分布图、3D 曲面图），全程经由 Rust 中间件调用 `obox_py.pyd` + Matplotlib WebAgg 渲染。

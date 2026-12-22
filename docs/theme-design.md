@@ -4,8 +4,8 @@
 
 obox 通过 `:root` CSS Custom Properties 统一驱动整个工作台与微前端容器的配色，所有主题均通过 `contributes.themes` 扩展点注册：
 - 默认基础主题（`obsidian-slate` 深色 / `paper-studio` 浅色）由系统扩展 `extensions/settings`（打包为 `<obox>/extensions/settings.obox`）注册；
-- 系统主题包由 `extensions/theme-pack`（打包为 `<obox>/extensions/theme-pack.obox`）注册；
-- 用户主题扩展示例由 `extensions/emerald-night-theme`（安装至 `~/obox/extensions/emerald-night-theme.community`）注册；
+- 可选主题包由 [theme-pack](https://github.com/obox-org/theme-pack) 单独发布；
+- 用户主题扩展示例由 [emerald-night-theme](https://github.com/obox-org/emerald-night-theme)（安装至 `~/obox/extensions/emerald-night-theme.community`）注册；
 - 用户运行时动态加载的主题同样实时合并进 `registeredThemes` 并可落盘至 `~/obox/extensions/{name}.{author}`。
 
 ## 2. Tailwind CSS v4 `.dark` 双模同步

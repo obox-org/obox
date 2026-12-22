@@ -1,3 +1,6 @@
+import { createElement, lazy, type ComponentType } from 'react';
+import legacySources from './legacySources.json';
+import type { MicroAppProps } from './types';
 import type { RawExtensionScanEntry } from './electronBridge';
 import {
   resolveExtensionAppComponent,
@@ -18,6 +21,28 @@ import type {
   ThemeContribution,
   ViewContribution,
 } from './types';
+
+function installedComponent<P>(
+  id: string, path: string | undefined, files: Record<string, string>, name = 'default',
+): ComponentType<P> | undefined {
+  const entry = path?.replace(/^\.\//, '');
+  if (!entry || !Object.hasOwn(legacySources, id)) return;
+  const hashes = legacySources[id as keyof typeof legacySources];
+  if (!Object.hasOwn(hashes, entry) || !files[entry]) return;
+  return lazy(async () => {
+    try {
+      const { loadLegacyModule } = await import('./legacyTsx');
+      const module = await loadLegacyModule(entry, files, hashes);
+      if (typeof module[name] !== 'function') throw new Error('Missing component');
+      return { default: module[name] as ComponentType<P> };
+    } catch (error) {
+      console.warn('Unable to open legacy extension', id, error);
+      return { default: () => name === 'default'
+        ? createElement('p', { role: 'alert' }, 'Unsupported extension package: ' + id)
+        : null };
+    }
+  });
+}
 
 export interface ExtensionLoadDiagnostic {
   folderName: string;
@@ -250,7 +275,8 @@ export function parseExtensionManifest(
             text: resolveNlsValue(item.text, i18nBundles, id),
             tooltip: item.tooltip ? resolveNlsValue(item.tooltip, i18nBundles) : undefined,
             widgetEntry,
-            render: resolveExtensionStatusWidget(resolvedFolder, widgetEntry),
+            render: resolveExtensionStatusWidget(resolvedFolder, widgetEntry) ??
+              installedComponent<{ onAction?: () => void }>(id, widgetEntry, entryFiles, 'StatusBarWidget'),
             command: typeof item.command === 'string' ? item.command : undefined,
             commandArg: typeof item.commandArg === 'string' ? item.commandArg : undefined,
             commandArgs: Array.isArray(item.commandArgs) ? item.commandArgs : undefined,
@@ -267,7 +293,8 @@ export function parseExtensionManifest(
           const entryClean = entry?.replace(/^\.\//, '');
           const isReactModule = Boolean(entryClean && entryClean.endsWith('.tsx'));
           const component = isReactModule
-            ? resolveExtensionAppComponent(resolvedFolder, entryClean)
+            ? resolveExtensionAppComponent(resolvedFolder, entryClean) ??
+              installedComponent<MicroAppProps>(id, entryClean, entryFiles)
             : undefined;
           const resolvedHtml =
             !isReactModule

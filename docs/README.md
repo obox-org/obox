@@ -2,6 +2,8 @@
 
 **obox** 是一个基于 **electron-vite + React + Tailwind CSS** 构建的类 VS Code 扩展式桌面工具箱程序（定位于模块化工具箱，不含代码编辑器）。
 
+用户扩展由 [obox-org](https://github.com/obox-org) 下的独立仓库维护和发布。例如，前往 [文件搜索发布页](https://github.com/obox-org/file-search/releases) 下载对应平台的 `.oix`。
+
 ## 核心架构文档
 
 | 文档 | 说明 |
@@ -28,21 +30,10 @@ obox/
 │   └── 3.14t/                        # Python 3.14t Free-Threaded embed 运行时目录（预装 numpy/pandas/matplotlib）
 ├── libs/
 │   └── py/                           # Rust + PyO3 本地库（暴露 obox_py.pyd 的 exec 与 runtime_info 接口）
-├── extensions/                       # 扩展开发目录：新增扩展只需在此开发，无需修改 src/；目录名仅为 {扩展名}
+├── extensions/                       # 仅保留三个系统扩展
 │   ├── apps/                         # [系统扩展 author:obox] 应用中心 → 打包为 <obox>/extensions/apps.obox
 │   ├── extensions/                   # [系统扩展 author:obox] 扩展管理 → 打包为 <obox>/extensions/extensions.obox
-│   ├── settings/                     # [系统扩展 author:obox] 系统设置与核心主题 → 打包为 <obox>/extensions/settings.obox
-│   ├── json-toolkit/                 # [系统扩展 author:obox] JSON 格式化工具箱
-│   ├── regex-lab/                    # [系统扩展 author:obox] 正则表达式实验室
-│   ├── crypto-hash/                  # [系统扩展 author:obox] 加密摘要与 JWT 解析
-│   ├── timestamp-bytes/              # [系统扩展 author:obox] 时间戳与字节换算（含状态栏实时时钟）
-│   ├── theme-pack/                   # [系统扩展 author:obox] 精选工作台主题包
-│   ├── matplotlib-studio/            # [用户扩展 author:pydata] Matplotlib 图表工作室（Rust PyO3 .pyd + Matplotlib WebAgg + 自绘完整工具栏）
-│   ├── base64-inspector/             # [用户扩展 author:community] HTML 沙箱微前端 → 通过 .oix 安装至 ~/obox/extensions/base64-inspector.community
-│   ├── emerald-night-theme/          # [用户扩展 author:community] 翡翠暗夜主题 → 通过 .oix 安装至 ~/obox/extensions/emerald-night-theme.community
-│   ├── color-studio/                 # [用户扩展 author:studio] 色彩工作室
-│   ├── focus-timer/                  # [用户扩展 author:focuslab] 专注计时器
-│   └── http-reference/               # [用户扩展 author:nettools] HTTP 状态码速查
+│   └── settings/                     # [系统扩展 author:obox] 系统设置与核心主题 → 打包为 <obox>/extensions/settings.obox
 ├── resources/
 │   ├── icon.png                      # obox 主程序应用图标（主窗口、任务栏/Dock 与安装包共用）
 │   └── tray-icon.png                 # obox 系统托盘图标（Electron Tray 专用 32x32 PNG）

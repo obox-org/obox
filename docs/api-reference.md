@@ -207,7 +207,7 @@ export default function MyToolApp({ close }: MicroAppProps) {
 
 ## 3. 沙箱 HTML 微前端的 `window.obox` RPC 桥
 
-对于纯 HTML/JS 扩展（如 `extensions/base64-inspector/index.html`），`SandboxMicroApp` 会在加载 `srcDoc` 时自动注入轻量级 `window.obox` 对象，通过 `postMessage` 与宿主通信，无需任何构建工具即可调用：
+对于纯 HTML/JS 扩展（如 [base64-inspector](https://github.com/obox-org/base64-inspector)），`SandboxMicroApp` 会在加载 `srcDoc` 时自动注入轻量级 `window.obox` 对象，通过 `postMessage` 与宿主通信，无需任何构建工具即可调用：
 
 ```js
 // 在纯 HTML 扩展中直接调用：

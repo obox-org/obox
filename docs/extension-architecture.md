@@ -8,7 +8,7 @@ obox 严格区分**开发态目录名**与**打包/安装态目录名**，并以
 | :--- | :--- | :--- |
 | **目录名格式** | `{扩展名}`（**不加作者后缀**） | `{扩展名}.{author}`（打包与安装时自动拼接作者名） |
 | **系统扩展 (`author === "obox"`)** | `./extensions/{扩展名}` | `<obox安装目录>/extensions/{扩展名}.obox` |
-| **用户扩展 (`author !== "obox"`)** | `./extensions/{扩展名}`（示例）或任意外部项目 | `~/obox/extensions/{扩展名}.{author}` |
+| **用户扩展 (`author !== "obox"`)** | 独立仓库，例如 [file-search](https://github.com/obox-org/file-search) | `~/obox/extensions/{扩展名}.{author}` |
 
 ### 1.1 开发目录结构（项目根目录 `extensions/`）
 
@@ -16,14 +16,7 @@ obox 严格区分**开发态目录名**与**打包/安装态目录名**，并以
 extensions/
 ├── apps/                  # 系统扩展 (author: obox, locked: true) → 打包为 <obox>/extensions/apps.obox
 ├── extensions/            # 系统扩展 (author: obox, locked: true) → 打包为 <obox>/extensions/extensions.obox
-├── settings/              # 系统扩展 (author: obox, locked: true) → 打包为 <obox>/extensions/settings.obox
-├── json-toolkit/          # 系统扩展 (author: obox) → 打包为 <obox>/extensions/json-toolkit.obox
-├── regex-lab/             # 系统扩展 (author: obox) → 打包为 <obox>/extensions/regex-lab.obox
-├── crypto-hash/           # 系统扩展 (author: obox) → 打包为 <obox>/extensions/crypto-hash.obox
-├── timestamp-bytes/       # 系统扩展 (author: obox) → 打包为 <obox>/extensions/timestamp-bytes.obox
-├── theme-pack/            # 系统扩展 (author: obox) → 打包为 <obox>/extensions/theme-pack.obox
-├── base64-inspector/      # 用户扩展示例 (author: community) → 安装至 ~/obox/extensions/base64-inspector.community
-└── emerald-night-theme/   # 用户扩展示例 (author: community) → 安装至 ~/obox/extensions/emerald-night-theme.community
+└── settings/              # 系统扩展 (author: obox, locked: true) → 打包为 <obox>/extensions/settings.obox
 ```
 
 ### 1.2 安装包打包与安装落盘策略
@@ -32,7 +25,7 @@ extensions/
    - 执行 `npm run stage:extensions`（已串联到 `package:win` / `package:mac` / `package:linux`）；
    - 扫描开发目录 `./extensions/{扩展名}`，读取 `manifest.json` 的 `author`：
      - 仅将 **`author === "obox"` 的系统扩展**复制到 `build/extensions/{扩展名}.obox`；
-     - `author !== "obox"` 的用户扩展**不打入安装包系统目录**，可通过 `npm run install:user-extensions` 或桌面端动态安装写入 `~/obox/extensions/{扩展名}.{author}`。
+     - `author !== "obox"` 的用户扩展**不打入安装包系统目录**，从独立仓库的发布页下载 `.oix` 并通过桌面端安装到 `~/obox/extensions/{扩展名}.{author}`。
 2. **`electron-builder.yml` 配置**：
    ```yaml
    appId: com.obox.desktop

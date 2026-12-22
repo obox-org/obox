@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @source "../../../extensions";
+/* Utility classes used only by the pinned source-only OIX packages. */
+@source inline("antialiased backdrop-blur-[2px] bg-[var(--wb-bg)]/80 disabled:opacity-35 disabled:opacity-40 disabled:pointer-events-none duration-300 focus-within:border-[var(--wb-accent)] font-sans gap-3.5 grid-cols-[60px_1fr_38px] h-1.5 h-48 lg:divide-x lg:divide-y-0 lg:grid-cols-[1fr_320px] lg:w-72 max-w-xs mb-1 min-h-[300px] min-w-[240px] ml-auto mr-1 mx-1 mx-1.5 opacity-90 p-2 p-3.5 pb-2 shrink text-5xl text-amber-500 text-right top-11 w-72 w-fit w-px whitespace-pre-wrap z-10 z-30");
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
