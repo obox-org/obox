@@ -106,7 +106,7 @@ fn call_py_bridge_webagg(cmd: &Value) -> Value {
         }
     };
     let cmd_json = cmd.to_string();
-    match (cfg.2)(&cfg.embed_dir, &cfg.pyd_path, &cmd_json) {
+    match (cfg.2)(&cfg.0, &cfg.1, &cmd_json) {
         Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|_| {
             json!({
                 "ok": false,
@@ -132,7 +132,7 @@ fn call_py_bridge_exec(code: &str, globals_json: Option<&str>) -> Value {
             return json!({ "ok": false, "error": "Python .pyd bridge lock poisoned." });
         }
     };
-    match (cfg.2)(&cfg.embed_dir, &cfg.pyd_path, code, globals_json) {
+    match (cfg.2)(&cfg.0, &cfg.1, code, globals_json) {
         Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|_| {
             json!({
                 "ok": false,
@@ -158,7 +158,7 @@ fn call_py_bridge_runtime_info() -> Value {
             return json!({ "ready": false, "error": "Python .pyd bridge lock poisoned." });
         }
     };
-    match (cfg.2)(&cfg.embed_dir, &cfg.pyd_path) {
+    match (cfg.2)(&cfg.0, &cfg.1) {
         Ok(raw) => {
             let mut val: Value = serde_json::from_str(&raw).unwrap_or_else(|_| {
                 json!({
