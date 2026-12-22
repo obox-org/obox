@@ -475,9 +475,132 @@ def _handle_export_png(cmd):
     dpi = max(72, min(dpi, 600))
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=dpi, facecolor=fig.get_facecolor())
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     return {
         "ok": True,
-        "pngBase64": base64.b64encode(buf.getvalue()).decode("ascii"),
+        "pngBase64": b64,
+        "base64": b64,
+        "dataUrl": f"data:image/png;base64,{b64}",
+    }
+
+
+def _handle_render_png(cmd):
+    """Executes Matplotlib code in-process via obox_py.pyd, renders a crisp PNG, and immediately closes temp figures."""
+    started = time.perf_counter()
+    code = str(cmd.get("code") or "")
+    theme = cmd.get("theme")
+    dpi = int(cmd.get("dpi") or 150)
+    dpi = max(72, min(dpi, 600))
+    extra_globals = cmd.get("globals")
+
+    prev_fignums = set(plt.get_fignums())
+    prev_rc = plt.rcParams.copy()
+    _apply_theme(theme)
+
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    prev_stdout = sys.stdout
+    prev_stderr = sys.stderr
+    prev_show = plt.show
+
+    sys.stdout = stdout_buf
+    sys.stderr = stderr_buf
+    plt.show = lambda *a, **kw: None
+
+    ok = True
+    error_msg = None
+    exec_globals = {"__name__": "__obox_matplotlib_render__"}
+    if isinstance(extra_globals, dict):
+        exec_globals.update(extra_globals)
+
+    try:
+        exec(compile(code, "<obox-matplotlib-render>", "exec"), exec_globals)
+    except Exception as exc:
+        ok = False
+        error_msg = str(exc)
+        stderr_buf.write(traceback.format_exc())
+    finally:
+        sys.stdout = prev_stdout
+        sys.stderr = prev_stderr
+        plt.show = prev_show
+
+    all_fignums = list(plt.get_fignums())
+    new_fignums = [n for n in all_fignums if n not in prev_fignums]
+    target_nums = new_fignums if new_fignums else all_fignums
+    figure_count = len(new_fignums) if new_fignums else len(all_fignums)
+
+    png_b64 = ""
+    px_w = 0
+    px_h = 0
+
+    try:
+        if ok and target_nums:
+            fig = plt.figure(target_nums[-1])
+            width_in = cmd.get("widthInches")
+            height_in = cmd.get("heightInches")
+            width_px = cmd.get("width")
+            height_px = cmd.get("height")
+            if width_in and height_in:
+                try:
+                    fig.set_size_inches(float(width_in), float(height_in), forward=True)
+                except Exception:
+                    pass
+            elif width_px and height_px:
+                try:
+                    fig.set_size_inches(
+                        max(1.5, float(width_px) / float(dpi)),
+                        max(1.5, float(height_px) / float(dpi)),
+                        forward=True,
+                    )
+                except Exception:
+                    pass
+
+            buf = io.BytesIO()
+            fig.savefig(
+                buf,
+                format="png",
+                dpi=dpi,
+                facecolor=fig.get_facecolor(),
+                edgecolor="none",
+            )
+            png_bytes = buf.getvalue()
+            png_b64 = base64.b64encode(png_bytes).decode("ascii")
+            w_in, h_in = fig.get_size_inches()
+            px_w = max(1, int(round(float(w_in) * dpi)))
+            px_h = max(1, int(round(float(h_in) * dpi)))
+        elif ok and not target_nums:
+            ok = False
+            error_msg = "Matplotlib script executed without creating any figure."
+    except Exception as exc:
+        ok = False
+        error_msg = str(exc)
+        stderr_buf.write(traceback.format_exc())
+    finally:
+        for fig_num in new_fignums:
+            try:
+                plt.close(fig_num)
+            except Exception:
+                pass
+        try:
+            plt.rcParams.update(prev_rc)
+        except Exception:
+            pass
+
+    duration_ms = int(round((time.perf_counter() - started) * 1000))
+    return {
+        "ok": ok,
+        "stdout": stdout_buf.getvalue(),
+        "stderr": stderr_buf.getvalue(),
+        "error": error_msg,
+        "durationMs": duration_ms,
+        "figureCount": figure_count,
+        "width": px_w,
+        "height": px_h,
+        "dpi": dpi,
+        "pngBase64": png_b64,
+        "base64": png_b64,
+        "dataUrl": f"data:image/png;base64,{png_b64}" if png_b64 else "",
+        "backend": "matplotlib-webagg-pyd",
     }
 
 
@@ -487,6 +610,8 @@ def dispatch(cmd_json):
         op = cmd.get("op")
         if op == "render":
             res = _handle_render(cmd)
+        elif op == "render_png":
+            res = _handle_render_png(cmd)
         elif op == "event":
             res = _handle_event(cmd)
         elif op == "toolbar":
@@ -543,8 +668,11 @@ fn ensure_webagg_module<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
 
 /// Dispatches a JSON command to the in-process Matplotlib WebAgg (`backend_webagg_core`) engine.
 pub(crate) fn webagg_command_in_python(py: Python<'_>, cmd_json: &str) -> PyResult<String> {
-    let embed_dir = option_env!("OBOX_EMBED_PYTHON_DIR").unwrap_or("python/3.14t");
-    let _ = crate::sync_pth_into_sys_path(py, Path::new(embed_dir));
+    let embed_dir = std::env::var("OBOX_EMBED_PYTHON_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| option_env!("OBOX_EMBED_PYTHON_DIR").unwrap_or("python/3.14t").to_string());
+    let _ = crate::sync_pth_into_sys_path(py, Path::new(&embed_dir));
 
     let runtime_mod = ensure_webagg_module(py)?;
     let out = runtime_mod.call_method1("dispatch", (cmd_json,))?;

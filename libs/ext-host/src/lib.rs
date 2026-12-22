@@ -51,6 +51,132 @@ thread_local! {
     static ACTIVE_CALL: RefCell<Option<ActiveCallState>> = const { RefCell::new(None) };
 }
 
+pub type PyExecHookFn = fn(&str, &str, &str, Option<&str>) -> Result<String, String>;
+pub type PyInfoHookFn = fn(&str, &str) -> Result<String, String>;
+pub type PyWebAggHookFn = fn(&str, &str, &str) -> Result<String, String>;
+
+struct PyBridgeConfig {
+    embed_dir: String,
+    pyd_path: String,
+    exec_fn: PyExecHookFn,
+    info_fn: PyInfoHookFn,
+    webagg_fn: PyWebAggHookFn,
+}
+
+static PY_BRIDGE_CONFIG: OnceLock<RwLock<Option<PyBridgeConfig>>> = OnceLock::new();
+
+fn py_bridge_slot() -> &'static RwLock<Option<PyBridgeConfig>> {
+    PY_BRIDGE_CONFIG.get_or_init(|| RwLock::new(None))
+}
+
+/// Registers the in-process Rust->Python `.pyd` (`obox_py.pyd` / `obox_py.so`) bridge callbacks
+/// so native Rust extensions calling `obox.python.*` / `obox.python.matplotlib.*` execute
+/// directly through the embedded Python 3.14t `.pyd` engine.
+pub fn configure_py_bridge(
+    embed_dir: String,
+    pyd_path: String,
+    exec_fn: PyExecHookFn,
+    info_fn: PyInfoHookFn,
+    webagg_fn: PyWebAggHookFn,
+) {
+    if let Ok(mut guard) = py_bridge_slot().write() {
+        *guard = Some(PyBridgeConfig {
+            embed_dir,
+            pyd_path,
+            exec_fn,
+            info_fn,
+            webagg_fn,
+        });
+    }
+}
+
+fn call_py_bridge_webagg(cmd: &Value) -> Value {
+    let cfg = match py_bridge_slot().read() {
+        Ok(guard) => match guard.as_ref() {
+            Some(c) => (c.embed_dir.clone(), c.pyd_path.clone(), c.webagg_fn),
+            None => {
+                return json!({
+                    "ok": false,
+                    "error": "Python .pyd bridge is not configured in obox-ext-host (missing obox_py.pyd)."
+                });
+            }
+        },
+        Err(_) => {
+            return json!({ "ok": false, "error": "Python .pyd bridge lock poisoned." });
+        }
+    };
+    let cmd_json = cmd.to_string();
+    match (cfg.2)(&cfg.embed_dir, &cfg.pyd_path, &cmd_json) {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|_| {
+            json!({
+                "ok": false,
+                "error": format!("Invalid JSON returned by obox_py.webagg_command: {raw}")
+            })
+        }),
+        Err(err) => json!({ "ok": false, "error": err }),
+    }
+}
+
+fn call_py_bridge_exec(code: &str, globals_json: Option<&str>) -> Value {
+    let cfg = match py_bridge_slot().read() {
+        Ok(guard) => match guard.as_ref() {
+            Some(c) => (c.embed_dir.clone(), c.pyd_path.clone(), c.exec_fn),
+            None => {
+                return json!({
+                    "ok": false,
+                    "error": "Python .pyd bridge is not configured in obox-ext-host (missing obox_py.pyd)."
+                });
+            }
+        },
+        Err(_) => {
+            return json!({ "ok": false, "error": "Python .pyd bridge lock poisoned." });
+        }
+    };
+    match (cfg.2)(&cfg.embed_dir, &cfg.pyd_path, code, globals_json) {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|_| {
+            json!({
+                "ok": false,
+                "error": format!("Invalid JSON returned by obox_py.exec: {raw}")
+            })
+        }),
+        Err(err) => json!({ "ok": false, "error": err }),
+    }
+}
+
+fn call_py_bridge_runtime_info() -> Value {
+    let cfg = match py_bridge_slot().read() {
+        Ok(guard) => match guard.as_ref() {
+            Some(c) => (c.embed_dir.clone(), c.pyd_path.clone(), c.info_fn),
+            None => {
+                return json!({
+                    "ready": false,
+                    "error": "Python .pyd bridge is not configured in obox-ext-host (missing obox_py.pyd)."
+                });
+            }
+        },
+        Err(_) => {
+            return json!({ "ready": false, "error": "Python .pyd bridge lock poisoned." });
+        }
+    };
+    match (cfg.2)(&cfg.embed_dir, &cfg.pyd_path) {
+        Ok(raw) => {
+            let mut val: Value = serde_json::from_str(&raw).unwrap_or_else(|_| {
+                json!({
+                    "ready": false,
+                    "error": format!("Invalid JSON returned by obox_py.runtime_info: {raw}")
+                })
+            });
+            if let Some(obj) = val.as_object_mut() {
+                obj.entry("ready").or_insert_with(|| json!(true));
+                obj.entry("pythonDir").or_insert_with(|| json!(cfg.0));
+                obj.entry("pydPath").or_insert_with(|| json!(cfg.1));
+            }
+            val
+        }
+        Err(err) => json!({ "ready": false, "error": err }),
+    }
+}
+
 fn sanitize_db_filename(raw: &str) -> String {
     let trimmed = raw.trim();
     let cleaned: String = trimmed
@@ -733,6 +859,55 @@ unsafe extern "C" fn host_call_trampoline(
                     "backend": "rust-native",
                     "durationMs": started.elapsed().as_secs_f64() * 1000.0
                 })
+            }
+
+            // ---------------- Python 3.14t (.pyd) & Matplotlib WebAgg ----------------
+            "python.getRuntimeInfo" => call_py_bridge_runtime_info(),
+            "python.exec" => {
+                let code = params.get("code").and_then(Value::as_str).unwrap_or("");
+                let globals_val = params
+                    .get("globals")
+                    .or_else(|| params.get("options").and_then(|o| o.get("globals")));
+                let globals_json = globals_val
+                    .filter(|v| !v.is_null())
+                    .map(|v| v.to_string());
+                call_py_bridge_exec(code, globals_json.as_deref())
+            }
+            "python.matplotlib.webaggCommand" => call_py_bridge_webagg(&params),
+            "python.matplotlib.renderPng" => {
+                let mut cmd = params.as_object().cloned().unwrap_or_default();
+                cmd.insert("op".to_string(), json!("render_png"));
+                call_py_bridge_webagg(&Value::Object(cmd))
+            }
+            "python.matplotlib.renderToCanvas" => {
+                let mut cmd = params.as_object().cloned().unwrap_or_default();
+                cmd.insert("op".to_string(), json!("render"));
+                call_py_bridge_webagg(&Value::Object(cmd))
+            }
+            "python.matplotlib.toolbarAction" => {
+                let action = params.get("action").and_then(Value::as_str).unwrap_or("home");
+                call_py_bridge_webagg(&json!({ "op": "toolbar", "action": action }))
+            }
+            "python.matplotlib.getToolbarState" => {
+                call_py_bridge_webagg(&json!({ "op": "get_state" }))
+            }
+            "python.matplotlib.adjustSubplots" => {
+                let sub = params.get("params").cloned().unwrap_or_else(|| params.clone());
+                call_py_bridge_webagg(&json!({ "op": "subplots", "params": sub }))
+            }
+            "python.matplotlib.toggleGrid" => {
+                let enabled = params
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                call_py_bridge_webagg(&json!({ "op": "grid", "enabled": enabled }))
+            }
+            "python.matplotlib.exportPngBase64" => {
+                let dpi = params.get("dpi").and_then(Value::as_u64).unwrap_or(200);
+                call_py_bridge_webagg(&json!({ "op": "export_png", "dpi": dpi }))
+            }
+            "python.matplotlib.dispose" => {
+                call_py_bridge_webagg(&json!({ "op": "dispose" }))
             }
 
             // ---------------- Debug Runtime Metrics ----------------

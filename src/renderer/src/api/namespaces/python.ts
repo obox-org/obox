@@ -1,5 +1,8 @@
+import type { PyWebAggResponse } from '../../../../preload/index.d';
 import type {
   MplLoadProgress,
+  MplRenderPngOptions,
+  MplRenderPngResult,
   MplRenderResult,
   MplSubplotParams,
   MplThemeStyle,
@@ -7,10 +10,13 @@ import type {
 } from '../../core/webaggMplEngine';
 import {
   adjustMplSubplots,
+  disposeMplFigure,
   exportMplFigurePngBase64,
   getMplToolbarState,
   invokeMplToolbarAction,
+  renderMatplotlibPng,
   renderMatplotlibToCanvas,
+  sendMplWebAggCommand,
   subscribeMplProgress,
   toggleMplGrid,
 } from '../../core/webaggMplEngine';
@@ -46,6 +52,12 @@ export function createPythonNamespace(host: OboxHostBridge): { python: OboxPytho
     },
 
     matplotlib: {
+      webaggCommand(command: Record<string, unknown>): Promise<PyWebAggResponse> {
+        return sendMplWebAggCommand(command);
+      },
+      renderPng(options: MplRenderPngOptions): Promise<MplRenderPngResult> {
+        return renderMatplotlibPng(options);
+      },
       renderToCanvas(options: {
         code: string;
         container: HTMLElement;
@@ -69,6 +81,9 @@ export function createPythonNamespace(host: OboxHostBridge): { python: OboxPytho
       },
       exportPngBase64(dpi?: number): Promise<string> {
         return exportMplFigurePngBase64(dpi);
+      },
+      dispose(): Promise<void> {
+        return disposeMplFigure();
       },
       onLoadProgress(listener: (p: MplLoadProgress) => void): () => void {
         return subscribeMplProgress(listener);

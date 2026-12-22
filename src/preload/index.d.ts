@@ -363,6 +363,9 @@ export interface PyWebAggResponse {
   };
   messages?: PyWebAggMessage[];
   pngBase64?: string;
+  base64?: string;
+  dataUrl?: string;
+  dpi?: number;
   backend?: string;
 }
 

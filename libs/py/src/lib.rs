@@ -210,8 +210,11 @@ fn read_pth(embed_dir: Option<&str>) -> PyResult<String> {
 
 /// Shared runtime info core used by both `obox_py.runtime_info()` and the C-ABI entry point.
 pub(crate) fn runtime_info_in_python(py: Python<'_>) -> PyResult<String> {
-    let embed_dir = option_env!("OBOX_EMBED_PYTHON_DIR").unwrap_or("python/3.14t");
-    let pth_config = sync_pth_into_sys_path(py, Path::new(embed_dir));
+    let embed_dir = std::env::var("OBOX_EMBED_PYTHON_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| option_env!("OBOX_EMBED_PYTHON_DIR").unwrap_or("python/3.14t").to_string());
+    let pth_config = sync_pth_into_sys_path(py, Path::new(&embed_dir));
 
     let sys_mod = PyModule::import(py, "sys")?;
     let python_version: String = sys_mod.getattr("version")?.extract()?;
@@ -228,7 +231,7 @@ pub(crate) fn runtime_info_in_python(py: Python<'_>) -> PyResult<String> {
         executable,
         gil_enabled,
         free_threaded: !gil_enabled,
-        embed_python_dir: embed_dir.to_string(),
+        embed_python_dir: embed_dir,
         pth_config,
         packages: PackageVersions {
             numpy: probe_package_version(py, "numpy"),

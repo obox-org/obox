@@ -1319,6 +1319,51 @@ class SearchAPI:
 # ============================================================================
 
 
+def _load_obox_py() -> Any | None:
+    """Loads the compiled PyO3 backend module (`obox_py.pyd` / `obox_py.so`)."""
+    existing = sys.modules.get("obox_py")
+    if existing is not None:
+        return existing
+
+    pyd_dir = os.environ.get("OBOX_PYD_DIR", "").strip()
+    pyd_path = os.environ.get("OBOX_PYD_PATH", "").strip()
+    search_dirs: list[str] = []
+    if pyd_dir and os.path.isdir(pyd_dir):
+        search_dirs.append(pyd_dir)
+    if pyd_path and os.path.isfile(pyd_path):
+        parent = os.path.dirname(pyd_path)
+        if parent and parent not in search_dirs:
+            search_dirs.append(parent)
+
+    for d in search_dirs:
+        if d not in sys.path:
+            sys.path.insert(0, d)
+
+    try:
+        import obox_py  # type: ignore
+
+        return obox_py
+    except Exception:
+        pass
+
+    if pyd_path and os.path.isfile(pyd_path):
+        try:
+            import importlib.machinery
+            import importlib.util
+
+            loader = importlib.machinery.ExtensionFileLoader("obox_py", pyd_path)
+            spec = importlib.util.spec_from_loader("obox_py", loader)
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules["obox_py"] = mod
+                spec.loader.exec_module(mod)
+                return mod
+        except Exception:
+            pass
+
+    return None
+
+
 def _pkg_version(name: str) -> str | None:
     try:
         mod = __import__(name)
@@ -1332,34 +1377,75 @@ class MatplotlibAPI:
         self._bridge = bridge
         self._progress_emitter = EventEmitter()
 
+    def _call_pyd_webagg(self, command: dict[str, Any]) -> dict[str, Any]:
+        mod = _load_obox_py()
+        if mod is not None and callable(getattr(mod, "webagg_command", None)):
+            raw = mod.webagg_command(json.dumps(command, ensure_ascii=False))
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                return {"ok": False, "error": f"Invalid JSON returned from obox_py.webagg_command: {raw}"}
+        return {
+            "ok": False,
+            "error": "Native PyO3 module obox_py.pyd/obox_py.so is not available in this Python process.",
+        }
+
+    def webagg_command(self, command: dict[str, Any]) -> dict[str, Any]:
+        payload = dict(command or {})
+        return self._call_pyd_webagg(payload)
+
+    def render_png(
+        self,
+        code_or_options: str | dict[str, Any],
+        theme: dict[str, Any] | None = None,
+        dpi: int | None = None,
+        globals_dict: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if isinstance(code_or_options, dict):
+            cmd = dict(code_or_options)
+        else:
+            cmd = {"code": str(code_or_options)}
+            if theme is not None:
+                cmd["theme"] = theme
+            if dpi is not None:
+                cmd["dpi"] = int(dpi)
+            if globals_dict is not None:
+                cmd["globals"] = dict(globals_dict)
+        cmd["op"] = "render_png"
+        return self._call_pyd_webagg(cmd)
+
     def render_to_canvas(self, options: dict[str, Any]) -> dict[str, Any]:
         payload = {k: v for k, v in (options or {}).items() if k != "container"}
-        self._bridge.record_call("python.matplotlib.renderToCanvas", payload)
-        return {"ok": True}
+        payload["op"] = "render"
+        return self._call_pyd_webagg(payload)
 
     def toolbar_action(self, action: str) -> dict[str, Any]:
-        self._bridge.record_call("python.matplotlib.toolbarAction", {"action": str(action)})
-        return {"mode": str(action)}
+        return self._call_pyd_webagg({"op": "toolbar", "action": str(action)})
 
     def get_toolbar_state(self) -> dict[str, Any]:
-        self._bridge.record_call("python.matplotlib.getToolbarState", {})
-        return {"mode": "none", "canBack": False, "canForward": False}
+        return self._call_pyd_webagg({"op": "get_state"})
 
     def adjust_subplots(self, params: dict[str, Any]) -> dict[str, Any]:
-        self._bridge.record_call("python.matplotlib.adjustSubplots", dict(params or {}))
-        return {"ok": True}
+        return self._call_pyd_webagg({"op": "subplots", "params": dict(params or {})})
 
-    def toggle_grid(self, enabled: bool) -> None:
-        self._bridge.record_call("python.matplotlib.toggleGrid", {"enabled": bool(enabled)})
+    def toggle_grid(self, enabled: bool) -> dict[str, Any]:
+        return self._call_pyd_webagg({"op": "grid", "enabled": bool(enabled)})
 
     def export_png_base64(self, dpi: int | None = None) -> str:
-        self._bridge.record_call("python.matplotlib.exportPngBase64", {"dpi": dpi})
-        return ""
+        res = self._call_pyd_webagg({"op": "export_png", "dpi": int(dpi) if dpi else 200})
+        return str(res.get("pngBase64") or res.get("base64") or "")
+
+    def dispose(self) -> dict[str, Any]:
+        return self._call_pyd_webagg({"op": "dispose"})
 
     def on_load_progress(self, listener: Callable[[Any], Any]) -> Callable[[], None]:
         disp = self._progress_emitter.event(listener)
         return disp.dispose
 
+    webaggCommand = webagg_command
+    renderPng = render_png
     renderToCanvas = render_to_canvas
     toolbarAction = toolbar_action
     getToolbarState = get_toolbar_state
@@ -1376,15 +1462,31 @@ class PythonAPI:
 
     def uses_matplotlib(self, code: str) -> bool:
         low = str(code).lower()
-        return any(tok in low for tok in ("matplotlib", "pyplot", "plt.", "pylab"))
+        return any(tok in low for tok in ("matplotlib", "pyplot", "plt.", "pylab", "mpl_toolkits"))
 
     def get_runtime_info(self) -> dict[str, Any]:
+        mod = _load_obox_py()
+        pyd_path = os.environ.get("OBOX_PYD_PATH") or (
+            getattr(mod, "__file__", None) if mod is not None else None
+        )
+        if mod is not None and callable(getattr(mod, "runtime_info", None)):
+            try:
+                parsed = json.loads(mod.runtime_info())
+                if isinstance(parsed, dict):
+                    parsed.setdefault("ready", True)
+                    parsed.setdefault("pythonDir", os.environ.get("OBOX_EMBED_PYTHON_DIR") or os.path.dirname(sys.executable))
+                    parsed.setdefault("pythonExecutable", sys.executable)
+                    parsed["pydPath"] = pyd_path
+                    return parsed
+            except Exception:
+                pass
+
         gil_enabled = getattr(sys, "_is_gil_enabled", None)
         free_threaded = bool(callable(gil_enabled) and not gil_enabled())
         return {
-            "pythonDir": os.path.dirname(sys.executable),
+            "pythonDir": os.environ.get("OBOX_EMBED_PYTHON_DIR") or os.path.dirname(sys.executable),
             "pythonExecutable": sys.executable,
-            "pydPath": None,
+            "pydPath": pyd_path,
             "ready": True,
             "pythonVersion": sys.version.split()[0],
             "freeThreaded": free_threaded,
@@ -1396,11 +1498,27 @@ class PythonAPI:
         }
 
     def exec(self, code: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        mod = _load_obox_py()
+        globals_dict = (options or {}).get("globals")
+        if mod is not None and callable(getattr(mod, "exec", None)):
+            globals_json = (
+                json.dumps(globals_dict, ensure_ascii=False)
+                if isinstance(globals_dict, dict)
+                else None
+            )
+            raw = mod.exec(str(code), globals_json)
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                pass
+
         started = time.perf_counter()
         uses_mpl = self.uses_matplotlib(code)
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
-        ns: dict[str, Any] = dict((options or {}).get("globals") or {})
+        ns: dict[str, Any] = dict(globals_dict or {})
         try:
             with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
                 compiled = compile(str(code), "<obox-python>", "exec")

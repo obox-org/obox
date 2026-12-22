@@ -2110,6 +2110,35 @@ pub struct MatplotlibApi {
 }
 
 impl MatplotlibApi {
+    /// Dispatches a raw WebAgg JSON command directly to the PyO3 (`obox_py.pyd`) Matplotlib engine.
+    pub fn webagg_command(&self, command: Value) -> Result<Value, String> {
+        host_rpc("python.matplotlib.webaggCommand", command)
+    }
+
+    /// Renders Matplotlib Python code to a crisp PNG (base64 + dataUrl) via `obox_py.pyd` and
+    /// immediately disposes temporary figures to keep memory usage low.
+    pub fn render_png(&self, options: Value) -> Result<Value, String> {
+        host_rpc("python.matplotlib.renderPng", options)
+    }
+
+    /// Convenience helper to render Matplotlib code to PNG via `obox_py.pyd`.
+    pub fn render_png_code(
+        &self,
+        code: &str,
+        theme: Option<Value>,
+        dpi: Option<u32>,
+    ) -> Result<Value, String> {
+        let mut payload = serde_json::Map::new();
+        payload.insert("code".to_string(), json!(code));
+        if let Some(t) = theme {
+            payload.insert("theme".to_string(), t);
+        }
+        if let Some(d) = dpi {
+            payload.insert("dpi".to_string(), json!(d));
+        }
+        self.render_png(Value::Object(payload))
+    }
+
     pub fn render_to_canvas(&self, options: Value) -> Result<Value, String> {
         host_rpc("python.matplotlib.renderToCanvas", options)
     }
@@ -2134,10 +2163,15 @@ impl MatplotlibApi {
     pub fn export_png_base64(&self, dpi: Option<u32>) -> Result<String, String> {
         let resp = host_rpc("python.matplotlib.exportPngBase64", json!({ "dpi": dpi }))?;
         Ok(resp
-            .get("base64")
+            .get("pngBase64")
+            .or_else(|| resp.get("base64"))
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string())
+    }
+
+    pub fn dispose(&self) -> Result<Value, String> {
+        host_rpc("python.matplotlib.dispose", json!({}))
     }
 
     pub fn on_load_progress<F>(&self, listener: F) -> Disposable

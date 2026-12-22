@@ -239,6 +239,7 @@ export interface OboxNativeAddon {
   sqliteCloseAll?(): number;
 
   // Rust Middleware -> Embedded Python 3.14t (`obox_py.pyd` / `obox_py.so` + Matplotlib WebAgg)
+  configureRustExtPyBridge?(embedDir: string, pydPath: string): boolean;
   pyExecPydAsync?(
     embedDir: string,
     pydPath: string,

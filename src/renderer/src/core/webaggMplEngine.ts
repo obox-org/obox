@@ -39,6 +39,32 @@ export interface MplRenderResult {
   error?: string;
 }
 
+export interface MplRenderPngOptions {
+  code: string;
+  theme?: MplThemeStyle | { classic: true };
+  dpi?: number;
+  width?: number;
+  height?: number;
+  widthInches?: number;
+  heightInches?: number;
+  globals?: Record<string, unknown>;
+}
+
+export interface MplRenderPngResult {
+  ok: boolean;
+  pngBase64: string;
+  dataUrl: string;
+  width: number;
+  height: number;
+  dpi: number;
+  durationMs: number;
+  figureCount: number;
+  stdout: string;
+  stderr: string;
+  backend: string;
+  error?: string;
+}
+
 export interface MplLoadProgress {
   stage: 'idle' | 'loading-runtime' | 'loading-packages' | 'ready' | 'error';
   message: string;
@@ -627,5 +653,72 @@ export async function exportMplFigurePngBase64(dpi = 200): Promise<string> {
   if (!res.ok) {
     throw new Error(res.error || 'Failed to export PNG from Matplotlib WebAgg');
   }
-  return res.pngBase64 ?? '';
+  return res.pngBase64 ?? res.base64 ?? '';
+}
+
+export async function renderMatplotlibPng(
+  options: MplRenderPngOptions,
+): Promise<MplRenderPngResult> {
+  const started = performance.now();
+  const dpi = options.dpi ?? 150;
+  try {
+    const res = await getElectronBridge().pyWebAggCommand({
+      op: 'render_png',
+      code: options.code,
+      theme: options.theme ?? { classic: true },
+      dpi,
+      ...(options.width ? { width: options.width } : {}),
+      ...(options.height ? { height: options.height } : {}),
+      ...(options.widthInches ? { widthInches: options.widthInches } : {}),
+      ...(options.heightInches ? { heightInches: options.heightInches } : {}),
+      ...(options.globals ? { globals: options.globals } : {}),
+    });
+    const pngBase64 = res.pngBase64 ?? res.base64 ?? '';
+    return {
+      ok: Boolean(res.ok && pngBase64),
+      pngBase64,
+      dataUrl: res.dataUrl ?? (pngBase64 ? `data:image/png;base64,${pngBase64}` : ''),
+      width: res.width ?? 0,
+      height: res.height ?? 0,
+      dpi: res.dpi ?? dpi,
+      durationMs: Math.round(res.durationMs ?? performance.now() - started),
+      figureCount: res.figureCount ?? (pngBase64 ? 1 : 0),
+      stdout: res.stdout ?? '',
+      stderr: res.stderr ?? '',
+      backend: res.backend ?? 'matplotlib-webagg-pyd',
+      error: res.error ?? undefined,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      pngBase64: '',
+      dataUrl: '',
+      width: 0,
+      height: 0,
+      dpi,
+      durationMs: Math.round(performance.now() - started),
+      figureCount: 0,
+      stdout: '',
+      stderr: errMsg,
+      backend: 'matplotlib-webagg-pyd',
+      error: errMsg,
+    };
+  }
+}
+
+export async function sendMplWebAggCommand(
+  command: Record<string, unknown>,
+): Promise<PyWebAggResponse> {
+  return getElectronBridge().pyWebAggCommand(command);
+}
+
+export async function disposeMplFigure(): Promise<void> {
+  if (activeSurface) {
+    activeSurface.dispose();
+    activeSurface = null;
+  }
+  await getElectronBridge()
+    .pyWebAggCommand({ op: 'dispose' })
+    .catch(() => {});
 }

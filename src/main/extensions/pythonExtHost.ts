@@ -17,6 +17,10 @@ sdk_dir = os.environ.get("OBOX_PY_SDK_DIR", "")
 if sdk_dir and os.path.isdir(sdk_dir) and sdk_dir not in sys.path:
     sys.path.insert(0, sdk_dir)
 
+pyd_dir = os.environ.get("OBOX_PYD_DIR", "")
+if pyd_dir and os.path.isdir(pyd_dir) and pyd_dir not in sys.path:
+    sys.path.insert(0, pyd_dir)
+
 import obox_ext_sdk
 sys.modules["obox"] = obox_ext_sdk
 
@@ -282,12 +286,23 @@ function resolvePythonSdkDir(app?: ElectronModule['app']): string {
 function resolvePythonBinary(app?: ElectronModule['app']): {
   executable: string;
   pythonHome?: string;
+  pydDir?: string | null;
+  pydPath?: string | null;
 } {
   const loc = locateEmbeddedPython(app);
   if (loc.pythonExecutable) {
-    return { executable: loc.pythonExecutable, pythonHome: loc.pythonDir };
+    return {
+      executable: loc.pythonExecutable,
+      pythonHome: loc.pythonDir,
+      pydDir: loc.pydDir,
+      pydPath: loc.pydPath,
+    };
   }
-  return { executable: process.platform === 'win32' ? 'python' : 'python3' };
+  return {
+    executable: process.platform === 'win32' ? 'python' : 'python3',
+    pydDir: loc.pydDir,
+    pydPath: loc.pydPath,
+  };
 }
 
 export class PythonExtensionHost {
@@ -306,13 +321,15 @@ export class PythonExtensionHost {
       return this.child;
     }
 
-    const { executable, pythonHome } = resolvePythonBinary(this.app);
+    const { executable, pythonHome, pydDir, pydPath } = resolvePythonBinary(this.app);
     const sdkDir = resolvePythonSdkDir(this.app);
     const child = spawn(executable, ['-u', '-c', PYTHON_HOST_DRIVER], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        ...(pythonHome ? { PYTHONHOME: pythonHome } : {}),
+        ...(pythonHome ? { PYTHONHOME: pythonHome, OBOX_EMBED_PYTHON_DIR: pythonHome } : {}),
+        ...(pydDir ? { OBOX_PYD_DIR: pydDir } : {}),
+        ...(pydPath ? { OBOX_PYD_PATH: pydPath } : {}),
         PYTHONUTF8: '1',
         OBOX_PY_SDK_DIR: sdkDir,
       },
@@ -384,7 +401,7 @@ export class PythonExtensionHost {
     }
   }
 
-  private sendRequest(payload: Record<string, unknown>, timeoutMs = 20000): Promise<NativeExtActionOutcome> {
+  private sendRequest(payload: Record<string, unknown>, timeoutMs = 60000): Promise<NativeExtActionOutcome> {
     return new Promise((resolve) => {
       let worker: ChildProcessWithoutNullStreams;
       try {

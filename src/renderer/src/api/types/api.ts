@@ -17,8 +17,11 @@ import type {
   StatusBarAlignment,
   ViewColumn,
 } from './common';
+import type { PyWebAggResponse } from '../../../../preload/index.d';
 import type {
   MplLoadProgress,
+  MplRenderPngOptions,
+  MplRenderPngResult,
   MplRenderResult,
   MplSubplotParams,
   MplThemeStyle,
@@ -30,6 +33,8 @@ import type { OboxWorkspaceAPI } from './workspace';
 
 export type {
   MplLoadProgress,
+  MplRenderPngOptions,
+  MplRenderPngResult,
   MplRenderResult,
   MplSubplotParams,
   MplThemeStyle,
@@ -133,6 +138,8 @@ export interface OboxPythonAPI {
   getRuntimeInfo(): Promise<PyRuntimeInfo>;
   exec(code: string, options?: PyExecOptions): Promise<PyExecResult>;
   readonly matplotlib: {
+    webaggCommand(command: Record<string, unknown>): Promise<PyWebAggResponse>;
+    renderPng(options: MplRenderPngOptions): Promise<MplRenderPngResult>;
     renderToCanvas(options: {
       code: string;
       container: HTMLElement;
@@ -145,6 +152,7 @@ export interface OboxPythonAPI {
     adjustSubplots(params: MplSubplotParams): Promise<MplToolbarState>;
     toggleGrid(enabled: boolean): Promise<void>;
     exportPngBase64(dpi?: number): Promise<string>;
+    dispose(): Promise<void>;
     onLoadProgress(listener: (progress: MplLoadProgress) => void): () => void;
   };
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { NativeExtActionOutcome } from '../../../libs/napi/index.d';
 import { getOboxNativeAddon } from '../native/oboxNative';
+import { locateEmbeddedPython } from '../python/pyRuntime';
 import type { ElectronModule } from '../types';
 import { PythonExtensionHost } from './pythonExtHost';
 import { sanitizeSegment } from './scanner';
@@ -49,6 +50,17 @@ export function createNativeExtensionManager(deps: {
   const activeEntries = new Map<string, ActiveNativeEntry>();
   const inFlightActivations = new Map<string, Promise<NativeExtActionOutcome>>();
   let disposed = false;
+  let pyBridgeConfigured = false;
+
+  const ensureRustPyBridgeConfigured = () => {
+    if (pyBridgeConfigured) return;
+    const native = getOboxNativeAddon();
+    if (!native || typeof native.configureRustExtPyBridge !== 'function') return;
+    const loc = locateEmbeddedPython(deps.app);
+    if (loc.pydPath && fs.existsSync(loc.pydPath)) {
+      pyBridgeConfigured = Boolean(native.configureRustExtPyBridge(loc.pythonDir, loc.pydPath));
+    }
+  };
 
   const cacheKey = (runtime: NativeExtensionRuntime, extensionId: string) =>
     `${runtime}:${extensionId}`;
@@ -146,6 +158,7 @@ export function createNativeExtensionManager(deps: {
             error: 'Rust N-API native addon (obox-ext-host) is not loaded.',
           };
         }
+        ensureRustPyBridgeConfigured();
         if (typeof native.activateRustExtensionAsync === 'function') {
           outcome = await native.activateRustExtensionAsync(
             payload.extensionId,
@@ -216,6 +229,7 @@ export function createNativeExtensionManager(deps: {
           error: 'Rust N-API native addon (obox-ext-host) is not loaded.',
         };
       }
+      ensureRustPyBridgeConfigured();
       if (typeof native.invokeRustExtensionCommandAsync === 'function') {
         return native.invokeRustExtensionCommandAsync(
           payload.extensionId,

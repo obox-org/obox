@@ -932,12 +932,34 @@ impl Task for PyExecPydTask {
 }
 
 #[napi]
+pub fn configure_rust_ext_py_bridge(embed_dir: String, pyd_path: String) -> bool {
+    if embed_dir.trim().is_empty() || pyd_path.trim().is_empty() {
+        return false;
+    }
+    obox_ext_host::configure_py_bridge(
+        embed_dir,
+        pyd_path,
+        py_bridge::exec_via_pyd,
+        py_bridge::runtime_info_via_pyd,
+        py_bridge::webagg_via_pyd,
+    );
+    true
+}
+
+#[napi]
 pub fn py_exec_pyd_async(
     embed_dir: String,
     pyd_path: String,
     code: String,
     globals_json: Option<String>,
 ) -> AsyncTask<PyExecPydTask> {
+    obox_ext_host::configure_py_bridge(
+        embed_dir.clone(),
+        pyd_path.clone(),
+        py_bridge::exec_via_pyd,
+        py_bridge::runtime_info_via_pyd,
+        py_bridge::webagg_via_pyd,
+    );
     AsyncTask::new(PyExecPydTask {
         embed_dir,
         pyd_path,
@@ -969,6 +991,13 @@ pub fn py_runtime_info_pyd_async(
     embed_dir: String,
     pyd_path: String,
 ) -> AsyncTask<PyRuntimeInfoPydTask> {
+    obox_ext_host::configure_py_bridge(
+        embed_dir.clone(),
+        pyd_path.clone(),
+        py_bridge::exec_via_pyd,
+        py_bridge::runtime_info_via_pyd,
+        py_bridge::webagg_via_pyd,
+    );
     AsyncTask::new(PyRuntimeInfoPydTask {
         embed_dir,
         pyd_path,
@@ -1001,6 +1030,13 @@ pub fn py_webagg_pyd_async(
     pyd_path: String,
     cmd_json: String,
 ) -> AsyncTask<PyWebaggPydTask> {
+    obox_ext_host::configure_py_bridge(
+        embed_dir.clone(),
+        pyd_path.clone(),
+        py_bridge::exec_via_pyd,
+        py_bridge::runtime_info_via_pyd,
+        py_bridge::webagg_via_pyd,
+    );
     AsyncTask::new(PyWebaggPydTask {
         embed_dir,
         pyd_path,
