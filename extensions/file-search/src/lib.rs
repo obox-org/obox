@@ -3,9 +3,9 @@ use obox_ext_sdk::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+mod store;
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_INDEX_ENTRIES: usize = 10_000_000;
 const MAX_SCAN_DEPTH: usize = 64;
-const FLUSH_BATCH_SIZE: usize = 8_192;
+
 const DAILY_INTERVAL_HOURS: u64 = 24;
 const DAILY_INTERVAL_MS: u64 = DAILY_INTERVAL_HOURS * 60 * 60 * 1000;
 const SCHEDULER_CHECK_SECS: u64 = 60;
@@ -24,7 +24,6 @@ const INDEX_MAGIC_V2: &[u8; 8] = b"OBOXIDX2";
 const INDEX_FORMAT_VERSION_V1: u32 = 1;
 const INDEX_FORMAT_VERSION_V2: u32 = 2;
 const MAX_STRING_BYTES: usize = 64 * 1024;
-const SEARCH_CANCEL_STRIDE: usize = 4_096;
 
 const MODE_IDLE: u8 = 0;
 const MODE_FULL: u8 = 1;
@@ -69,7 +68,8 @@ fn user_home_dir() -> Option<PathBuf> {
     if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(profile));
     }
-    if let (Some(drive), Some(path)) = (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {
+    if let (Some(drive), Some(path)) = (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH"))
+    {
         let mut p = PathBuf::from(drive);
         p.push(path);
         return Some(p);
@@ -88,14 +88,20 @@ fn resolve_storage_dir(raw: &str) -> PathBuf {
         }
     } else if trimmed == "~" {
         if let Some(home) = user_home_dir() {
-            return home.join("obox").join("storage").join("file-search.community");
+            return home
+                .join("obox")
+                .join("storage")
+                .join("file-search.community");
         }
     } else if !trimmed.is_empty() {
         return PathBuf::from(trimmed);
     }
 
     if let Some(home) = user_home_dir() {
-        return home.join("obox").join("storage").join("file-search.community");
+        return home
+            .join("obox")
+            .join("storage")
+            .join("file-search.community");
     }
     std::env::temp_dir().join("obox-file-search")
 }
@@ -142,80 +148,23 @@ fn normalize_path_lower_and_depth(path: &str) -> (String, u16) {
     }
 }
 
-/// Zero-allocation slice helper to obtain the parent directory of an indexed path.
-fn parent_dir_slice(path: &str) -> &str {
-    let trimmed = path.trim_end_matches(['\\', '/']);
-    let Some(pos) = trimmed.rfind(['\\', '/']) else {
-        return "";
-    };
-    if pos == 0 {
-        return &path[..1];
-    }
-    // Preserve Windows drive root `C:\`
-    let bytes = trimmed.as_bytes();
-    if pos == 2 && bytes[1] == b':' {
-        return &path[..=pos];
-    }
-    &trimmed[..pos]
-}
-
-// Snapshot and incremental builds share immutable records. Only the vector of
-// Arc handles is copied when publishing a partial index during the initial scan.
-type IndexedEntry = Arc<EntryData>;
-
-struct EntryData {
-    path: Box<str>,
-    normalized: Option<Box<str>>,
-    ext: Box<str>,
-    #[cfg(unix)]
-    escaped_name: Option<Box<str>>,
-    size: u64,
-    modified_ms: u64,
+struct IndexedEntry<'a> {
+    name: &'a str,
+    lower: &'a str,
+    path: &'a str,
+    dir_hits: &'a [Option<usize>],
     depth: u16,
     is_dir: bool,
 }
-
-impl EntryData {
-    fn from_raw(
-        path: String,
-        is_dir: bool,
-        ext: String,
-        size: u64,
-        modified_ms: u64,
-    ) -> IndexedEntry {
-        let (lower, depth) = normalize_path_lower_and_depth(&path);
-        let normalized = (lower != path).then(|| lower.into_boxed_str());
-        #[cfg(unix)]
-        let escaped_name = path.rsplit('/').next().filter(|n| n.contains('\\'))
-            .map(|n| to_lowercase_fast(n).into_boxed_str());
-        Arc::new(Self {
-            #[cfg(unix)]
-            escaped_name,
-            path: path.into_boxed_str(),
-            normalized,
-            ext: ext.into_boxed_str(),
-            size,
-            modified_ms,
-            depth,
-            is_dir,
-        })
-    }
-
-    fn name(&self) -> &str {
-        // Use platform path semantics: a backslash is a valid Unix filename byte.
-        Path::new(self.path.as_ref()).file_name().and_then(|s| s.to_str()).unwrap_or("")
-    }
-
-    fn path_lower(&self) -> &str {
-        self.normalized.as_deref().unwrap_or(&self.path)
-    }
-
-    fn name_lower(&self) -> &str {
-        #[cfg(unix)]
-        if let Some(name) = &self.escaped_name {
-            return name;
+impl IndexedEntry<'_> {
+    fn ext(&self) -> &str {
+        if self.is_dir {
+            return "";
         }
-        self.path_lower().rsplit('/').next().unwrap_or("")
+        Path::new(self.lower)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
     }
 }
 
@@ -271,55 +220,6 @@ struct IndexStatusDto {
     error: Option<String>,
 }
 
-struct PersistedIndex {
-    last_full_build_ms: u64,
-    last_build_ms: u64,
-    last_build_mode: u8,
-    last_duration_ms: f64,
-    last_added: usize,
-    last_updated: usize,
-    last_removed: usize,
-    roots: Vec<String>,
-    dir_mtimes: HashMap<String, u64>,
-    entries: Vec<IndexedEntry>,
-}
-
-struct PersistedMeta<'a> {
-    last_full_build_ms: u64,
-    last_build_ms: u64,
-    last_build_mode: u8,
-    last_duration_ms: f64,
-    last_added: usize,
-    last_updated: usize,
-    last_removed: usize,
-    roots: &'a [String],
-    dir_mtimes: &'a HashMap<String, u64>,
-    entries: &'a [IndexedEntry],
-}
-
-fn write_u8<W: Write>(w: &mut W, v: u8) -> std::io::Result<()> {
-    w.write_all(&[v])
-}
-
-fn write_u32<W: Write>(w: &mut W, v: u32) -> std::io::Result<()> {
-    w.write_all(&v.to_le_bytes())
-}
-
-fn write_u64<W: Write>(w: &mut W, v: u64) -> std::io::Result<()> {
-    w.write_all(&v.to_le_bytes())
-}
-
-fn write_f64<W: Write>(w: &mut W, v: f64) -> std::io::Result<()> {
-    w.write_all(&v.to_le_bytes())
-}
-
-fn write_str<W: Write>(w: &mut W, s: &str) -> std::io::Result<()> {
-    let bytes = s.as_bytes();
-    let len = bytes.len().min(MAX_STRING_BYTES) as u32;
-    write_u32(w, len)?;
-    w.write_all(&bytes[..len as usize])
-}
-
 fn read_u8<R: Read>(r: &mut R) -> std::io::Result<u8> {
     let mut buf = [0u8; 1];
     r.read_exact(&mut buf)?;
@@ -369,143 +269,9 @@ fn skip_str<R: Read>(r: &mut R, scratch: &mut Vec<u8>) -> std::io::Result<()> {
     r.read_exact(scratch)
 }
 
-fn save_index_to_disk(cache_path: &Path, snapshot: &PersistedMeta<'_>) -> Result<(), String> {
-    if let Some(parent) = cache_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create storage dir failed: {e}"))?;
-    }
-    let tmp_path = cache_path.with_extension("bin.tmp");
-    {
-        let file = File::create(&tmp_path).map_err(|e| format!("create temp index failed: {e}"))?;
-        let mut w = BufWriter::with_capacity(512 * 1024, file);
-        w.write_all(INDEX_MAGIC_V2).map_err(|e| e.to_string())?;
-        write_u32(&mut w, INDEX_FORMAT_VERSION_V2).map_err(|e| e.to_string())?;
-        write_u64(&mut w, snapshot.last_full_build_ms).map_err(|e| e.to_string())?;
-        write_u64(&mut w, snapshot.last_build_ms).map_err(|e| e.to_string())?;
-        write_u8(&mut w, snapshot.last_build_mode).map_err(|e| e.to_string())?;
-        write_f64(&mut w, snapshot.last_duration_ms).map_err(|e| e.to_string())?;
-        write_u64(&mut w, snapshot.last_added as u64).map_err(|e| e.to_string())?;
-        write_u64(&mut w, snapshot.last_updated as u64).map_err(|e| e.to_string())?;
-        write_u64(&mut w, snapshot.last_removed as u64).map_err(|e| e.to_string())?;
-
-        write_u32(&mut w, snapshot.roots.len() as u32).map_err(|e| e.to_string())?;
-        for root in snapshot.roots {
-            write_str(&mut w, root).map_err(|e| e.to_string())?;
-        }
-
-        write_u32(&mut w, snapshot.dir_mtimes.len() as u32).map_err(|e| e.to_string())?;
-        for (dir, mtime) in snapshot.dir_mtimes {
-            write_str(&mut w, dir).map_err(|e| e.to_string())?;
-            write_u64(&mut w, *mtime).map_err(|e| e.to_string())?;
-        }
-
-        write_u32(&mut w, snapshot.entries.len() as u32).map_err(|e| e.to_string())?;
-        for entry in snapshot.entries {
-            write_str(&mut w, entry.name()).map_err(|e| e.to_string())?;
-            write_str(&mut w, &entry.path).map_err(|e| e.to_string())?;
-            write_u8(&mut w, if entry.is_dir { 1 } else { 0 }).map_err(|e| e.to_string())?;
-            write_str(&mut w, &entry.ext).map_err(|e| e.to_string())?;
-            write_u64(&mut w, entry.size).map_err(|e| e.to_string())?;
-            write_u64(&mut w, entry.modified_ms).map_err(|e| e.to_string())?;
-        }
-
-        w.flush().map_err(|e| e.to_string())?;
-    }
-
-    if fs::rename(&tmp_path, cache_path).is_err() {
-        let _ = fs::remove_file(cache_path);
-        fs::rename(&tmp_path, cache_path)
-            .map_err(|e| format!("replace index cache failed: {e}"))?;
-    }
-    Ok(())
-}
-
-fn load_index_from_disk(cache_path: &Path, cancel_flag: &AtomicBool) -> Option<PersistedIndex> {
-    let file = File::open(cache_path).ok()?;
-    let mut r = BufReader::with_capacity(512 * 1024, file);
-
-    let mut magic = [0u8; 8];
-    r.read_exact(&mut magic).ok()?;
-    let version = read_u32(&mut r).ok()?;
-    let is_v1 = &magic == INDEX_MAGIC_V1 && version == INDEX_FORMAT_VERSION_V1;
-    let is_v2 = &magic == INDEX_MAGIC_V2 && version == INDEX_FORMAT_VERSION_V2;
-    if !is_v1 && !is_v2 {
-        return None;
-    }
-
-    let last_full_build_ms = read_u64(&mut r).ok()?;
-    let last_build_ms = read_u64(&mut r).ok()?;
-    let last_build_mode = read_u8(&mut r).ok()?;
-    let last_duration_ms = read_f64(&mut r).ok()?;
-    let last_added = read_u64(&mut r).ok()? as usize;
-    let last_updated = read_u64(&mut r).ok()? as usize;
-    let last_removed = read_u64(&mut r).ok()? as usize;
-
-    let roots_len = read_u32(&mut r).ok()? as usize;
-    if roots_len > 4096 {
-        return None;
-    }
-    let mut roots = Vec::with_capacity(roots_len);
-    for _ in 0..roots_len {
-        roots.push(read_str(&mut r).ok()?);
-    }
-
-    let dirs_len = read_u32(&mut r).ok()? as usize;
-    if dirs_len > MAX_INDEX_ENTRIES {
-        return None;
-    }
-    let mut dir_mtimes = HashMap::with_capacity(dirs_len);
-    for _ in 0..dirs_len {
-        let dir = read_str(&mut r).ok()?;
-        let mtime = read_u64(&mut r).ok()?;
-        dir_mtimes.insert(dir, mtime);
-    }
-
-    let entries_len = read_u32(&mut r).ok()? as usize;
-    if entries_len > MAX_INDEX_ENTRIES {
-        return None;
-    }
-
-    // Decode directly into the final vector. Avoid retaining raw entries, worker
-    // chunks and a second merged vector at startup. Keep the v1/v2 disk layout.
-    let mut entries = Vec::with_capacity(entries_len);
-    let mut skip_buf = Vec::new();
-    for i in 0..entries_len {
-        if i & 0x3FFF == 0 && cancel_flag.load(Ordering::Relaxed) {
-            return None;
-        }
-        skip_str(&mut r, &mut skip_buf).ok()?; // name is the last path component
-        let path = read_str(&mut r).ok()?;
-        if is_v1 {
-            skip_str(&mut r, &mut skip_buf).ok()?;
-        }
-        let is_dir = read_u8(&mut r).ok()? != 0;
-        let ext = read_str(&mut r).ok()?;
-        let size = read_u64(&mut r).ok()?;
-        let modified_ms = read_u64(&mut r).ok()?;
-        entries.push(EntryData::from_raw(path, is_dir, ext, size, modified_ms));
-    }
-
-    if cancel_flag.load(Ordering::Relaxed) {
-        return None;
-    }
-
-    Some(PersistedIndex {
-        last_full_build_ms,
-        last_build_ms,
-        last_build_mode,
-        last_duration_ms,
-        last_added,
-        last_updated,
-        last_removed,
-        roots,
-        dir_mtimes,
-        entries,
-    })
-}
-
 struct FileSearchEngine {
-    entries: RwLock<Arc<Vec<IndexedEntry>>>,
-    dir_mtimes: RwLock<HashMap<String, u64>>,
+    writer: Mutex<()>,
+    workers: Mutex<Vec<thread::JoinHandle<()>>>,
     roots: RwLock<Vec<String>>,
     configured_roots: RwLock<Option<Vec<String>>>,
     storage_dir: RwLock<PathBuf>,
@@ -538,8 +304,8 @@ struct FileSearchEngine {
 impl FileSearchEngine {
     fn new() -> Self {
         Self {
-            entries: RwLock::new(Arc::new(Vec::new())),
-            dir_mtimes: RwLock::new(HashMap::new()),
+            writer: Mutex::new(()),
+            workers: Mutex::new(Vec::new()),
             roots: RwLock::new(Vec::new()),
             configured_roots: RwLock::new(None),
             storage_dir: RwLock::new(resolve_storage_dir("")),
@@ -638,6 +404,14 @@ impl FileSearchEngine {
         }
     }
 
+    fn spawn_worker(&self, task: impl FnOnce() + Send + 'static) {
+        let mut workers = self.workers.lock().unwrap();
+        if !self.stopping.load(Ordering::SeqCst) {
+            workers.retain(|w| !w.is_finished());
+            workers.push(thread::spawn(task));
+        }
+    }
+
     fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
@@ -647,6 +421,11 @@ impl FileSearchEngine {
         if let Ok(mut stopped) = self.scheduler_stop.0.lock() {
             *stopped = true;
             self.scheduler_stop.1.notify_all();
+        }
+        // The host may unload the dynamic library as soon as deactivate returns.
+        let handles = std::mem::take(&mut *self.workers.lock().unwrap());
+        for handle in handles {
+            let _ = handle.join();
         }
         self.scheduler_started.store(false, Ordering::SeqCst);
     }
@@ -675,86 +454,61 @@ impl FileSearchEngine {
         // Start daily background scheduler (runs at most one incremental build per 24h)
         if !self.scheduler_started.swap(true, Ordering::SeqCst) {
             let eng_sched = Arc::clone(self);
-            thread::spawn(move || {
+            self.spawn_worker(move || {
                 eng_sched.run_daily_scheduler();
             });
         }
 
-        // Load persisted index or trigger first-time full build on a background thread
-        let eng_init = Arc::clone(self);
-        thread::spawn(move || {
-            eng_init.background_initialize(custom_roots);
+        let init = Arc::clone(self);
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.indexing.store(true, Ordering::SeqCst);
+        self.spawn_worker(move || {
+            let _guard = init.writer.lock().unwrap();
+            let loaded = store::load(&init, gen);
+            if init.generation.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            match loaded {
+                Ok(Some(summary)) => {
+                    let desired: Vec<_> = resolve_scan_roots(custom_roots.clone())
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect();
+                    let changed = summary.roots != desired;
+                    init.publish(summary);
+                    if changed {
+                        init.start_incremental_index(custom_roots, false);
+                    } else {
+                        init.maybe_trigger_daily_incremental(custom_roots);
+                    }
+                }
+                result => {
+                    if let Err(err) = result {
+                        eprintln!("Cannot restore file search cache: {err}");
+                    }
+                    init.indexing.store(false, Ordering::SeqCst);
+                    init.start_full_index(custom_roots, true);
+                }
+            }
         });
     }
 
-    fn background_initialize(self: &Arc<Self>, custom_roots: Option<Vec<String>>) {
-        if self.stopping.load(Ordering::SeqCst) {
-            return;
-        }
-        // If already loaded in memory from an earlier activation in the same process
-        if self.has_full_index.load(Ordering::SeqCst) {
-            self.maybe_trigger_daily_incremental(custom_roots);
-            return;
-        }
-
-        let cache_path = self.cache_file_path();
-        if let Some(loaded) = load_index_from_disk(&cache_path, &self.stopping) {
-            if self.stopping.load(Ordering::SeqCst) {
-                return;
-            }
-            let has_valid_data = !loaded.entries.is_empty() || loaded.last_full_build_ms > 0;
-            if has_valid_data {
-                let count = loaded.entries.len();
-                let loaded_roots = loaded.roots.clone();
-                if let Ok(mut entries) = self.entries.write() {
-                    *entries = Arc::new(loaded.entries);
-                }
-                if let Ok(mut mtimes) = self.dir_mtimes.write() {
-                    *mtimes = loaded.dir_mtimes;
-                }
-                if let Ok(mut roots) = self.roots.write() {
-                    *roots = loaded.roots;
-                }
-                if let Ok(mut dur) = self.last_duration_ms.write() {
-                    *dur = loaded.last_duration_ms;
-                }
-                self.indexed_count.store(count, Ordering::SeqCst);
-                self.last_full_build_at
-                    .store(loaded.last_full_build_ms, Ordering::SeqCst);
-                self.last_build_at
-                    .store(loaded.last_build_ms, Ordering::SeqCst);
-                self.last_build_mode
-                    .store(loaded.last_build_mode, Ordering::SeqCst);
-                self.added_count.store(loaded.last_added, Ordering::SeqCst);
-                self.updated_count
-                    .store(loaded.last_updated, Ordering::SeqCst);
-                self.removed_count
-                    .store(loaded.last_removed, Ordering::SeqCst);
-                self.has_full_index.store(true, Ordering::SeqCst);
-                self.ready.store(true, Ordering::SeqCst);
-                self.recompute_next_schedule();
-
-                let desired_roots: Vec<String> = resolve_scan_roots(custom_roots.clone())
-                    .iter()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .collect();
-                let roots_changed = loaded_roots != desired_roots;
-                let now = now_epoch_ms();
-                let daily_due = self.daily_auto_enabled.load(Ordering::Relaxed)
-                    && now.saturating_sub(loaded.last_build_ms) >= DAILY_INTERVAL_MS;
-
-                if (roots_changed || daily_due) && !self.stopping.load(Ordering::SeqCst) {
-                    let _ = self.start_incremental_index(custom_roots, false);
-                }
-                return;
-            }
-        }
-
-        if self.stopping.load(Ordering::SeqCst) {
-            return;
-        }
-        // First run ever (no persisted index cache): perform the one-time initial full index build in background
-        let _ = self.start_full_index(custom_roots, false);
+    fn publish(&self, s: store::Summary) {
+        *self.roots.write().unwrap() = s.roots;
+        *self.last_duration_ms.write().unwrap() = s.elapsed;
+        self.indexed_count.store(s.count, Ordering::SeqCst);
+        self.scanned_count.store(s.count, Ordering::SeqCst);
+        self.added_count.store(s.added, Ordering::SeqCst);
+        self.updated_count.store(s.updated, Ordering::SeqCst);
+        self.removed_count.store(s.removed, Ordering::SeqCst);
+        self.last_full_build_at.store(s.full, Ordering::SeqCst);
+        self.last_build_at.store(s.last, Ordering::SeqCst);
+        self.last_build_mode.store(s.mode, Ordering::SeqCst);
+        self.has_full_index.store(true, Ordering::SeqCst);
+        self.recompute_next_schedule();
+        self.ready.store(true, Ordering::SeqCst);
+        self.build_mode.store(MODE_IDLE, Ordering::SeqCst);
+        self.indexing.store(false, Ordering::SeqCst);
     }
 
     fn maybe_trigger_daily_incremental(self: &Arc<Self>, custom_roots: Option<Vec<String>>) {
@@ -796,11 +550,7 @@ impl FileSearchEngine {
             if stopped {
                 break;
             }
-            let custom_roots = self
-                .configured_roots
-                .read()
-                .ok()
-                .and_then(|g| g.clone());
+            let custom_roots = self.configured_roots.read().ok().and_then(|g| g.clone());
             self.maybe_trigger_daily_incremental(custom_roots);
         }
     }
@@ -810,434 +560,72 @@ impl FileSearchEngine {
         explicit_roots: Option<Vec<String>>,
         force: bool,
     ) -> IndexStatusDto {
-        // First time ever: if full index has never been built yet, build it once
-        if !self.has_full_index.load(Ordering::SeqCst) {
-            return self.start_full_index(explicit_roots, force);
-        }
-        if !force && self.indexing.load(Ordering::SeqCst) {
-            return self.status();
-        }
-
-        let effective_custom = explicit_roots
-            .or_else(|| self.configured_roots.read().ok().and_then(|g| g.clone()));
-        let roots = resolve_scan_roots(effective_custom);
-        let root_strings: Vec<String> = roots
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-
-        let my_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Ok(mut guard) = self.roots.write() {
-            *guard = root_strings;
-        }
-        if let Ok(mut err) = self.last_error.write() {
-            *err = None;
-        }
-
-        // Keep existing entries live & searchable during background incremental build!
-        self.scanned_count.store(0, Ordering::SeqCst);
-        self.scanned_dirs.store(0, Ordering::SeqCst);
-        self.reused_dirs.store(0, Ordering::SeqCst);
-        self.changed_dirs.store(0, Ordering::SeqCst);
-        self.added_count.store(0, Ordering::SeqCst);
-        self.updated_count.store(0, Ordering::SeqCst);
-        self.removed_count.store(0, Ordering::SeqCst);
-        self.build_mode.store(MODE_INCREMENTAL, Ordering::SeqCst);
-        self.indexing.store(true, Ordering::SeqCst);
-
-        let engine = Arc::clone(self);
-        thread::spawn(move || {
-            engine.run_incremental_scan(roots, my_gen);
-        });
-
-        self.status()
+        let mode = if self.has_full_index.load(Ordering::SeqCst) {
+            MODE_INCREMENTAL
+        } else {
+            MODE_FULL
+        };
+        self.start_scan(explicit_roots, force, mode)
     }
 
     fn start_full_index(
         self: &Arc<Self>,
-        explicit_roots: Option<Vec<String>>,
+        roots: Option<Vec<String>>,
         force: bool,
     ) -> IndexStatusDto {
-        if !force
-            && (self.indexing.load(Ordering::SeqCst)
-                || (self.ready.load(Ordering::SeqCst)
-                    && self.has_full_index.load(Ordering::SeqCst)
-                    && self.indexed_count.load(Ordering::SeqCst) > 0))
+        self.start_scan(roots, force, MODE_FULL)
+    }
+
+    fn start_scan(
+        self: &Arc<Self>,
+        roots: Option<Vec<String>>,
+        force: bool,
+        mode: u8,
+    ) -> IndexStatusDto {
+        if self.stopping.load(Ordering::SeqCst)
+            || (!force && self.indexing.swap(true, Ordering::SeqCst))
         {
             return self.status();
         }
-
-        let effective_custom = explicit_roots
-            .or_else(|| self.configured_roots.read().ok().and_then(|g| g.clone()));
-        let roots = resolve_scan_roots(effective_custom);
-        let root_strings: Vec<String> = roots
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-
-        let my_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Ok(mut guard) = self.roots.write() {
-            *guard = root_strings;
-        }
-        if let Ok(mut err) = self.last_error.write() {
-            *err = None;
-        }
-
-        let has_existing_live_index = self.indexed_count.load(Ordering::SeqCst) > 0;
-        self.scanned_count.store(0, Ordering::SeqCst);
-        self.scanned_dirs.store(0, Ordering::SeqCst);
-        self.reused_dirs.store(0, Ordering::SeqCst);
-        self.changed_dirs.store(0, Ordering::SeqCst);
-        self.added_count.store(0, Ordering::SeqCst);
-        self.updated_count.store(0, Ordering::SeqCst);
-        self.removed_count.store(0, Ordering::SeqCst);
-        if !has_existing_live_index {
-            if let Ok(mut entries) = self.entries.write() {
-                *entries = Arc::new(Vec::new());
-            }
-            if let Ok(mut mtimes) = self.dir_mtimes.write() {
-                mtimes.clear();
-            }
-            self.indexed_count.store(0, Ordering::SeqCst);
-            self.ready.store(false, Ordering::SeqCst);
-        }
-        self.build_mode.store(MODE_FULL, Ordering::SeqCst);
+        let roots =
+            resolve_scan_roots(roots.or_else(|| self.configured_roots.read().unwrap().clone()));
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.indexing.store(true, Ordering::SeqCst);
-
-        let engine = Arc::clone(self);
-        thread::spawn(move || {
-            engine.run_full_scan(roots, my_gen, !has_existing_live_index);
+        self.build_mode.store(mode, Ordering::SeqCst);
+        for n in [
+            &self.scanned_count,
+            &self.scanned_dirs,
+            &self.reused_dirs,
+            &self.changed_dirs,
+            &self.added_count,
+            &self.updated_count,
+            &self.removed_count,
+        ] {
+            n.store(0, Ordering::Relaxed);
+        }
+        *self.last_error.write().unwrap() = None;
+        let engine = self.clone();
+        self.spawn_worker(move || {
+            let _guard = engine.writer.lock().unwrap();
+            if gen != engine.generation.load(Ordering::SeqCst) {
+                return;
+            }
+            let result = store::scan(&engine, roots, gen, mode);
+            if gen != engine.generation.load(Ordering::SeqCst) {
+                return;
+            }
+            match result {
+                Ok(summary) => engine.publish(summary),
+                Err(err) => {
+                    *engine.last_error.write().unwrap() = Some(err.to_string());
+                    engine.build_mode.store(MODE_IDLE, Ordering::SeqCst);
+                    engine.indexing.store(false, Ordering::SeqCst);
+                }
+            }
         });
-
         self.status()
     }
 
-    fn run_full_scan(
-        self: &Arc<Self>,
-        roots: Vec<PathBuf>,
-        my_gen: u64,
-        stream_live_snapshots: bool,
-    ) {
-        let started = Instant::now();
-
-        let queue_state = Arc::new((
-            Mutex::new((VecDeque::<(PathBuf, usize)>::new(), 0usize)),
-            Condvar::new(),
-        ));
-        let staged_entries: Arc<Mutex<Vec<IndexedEntry>>> = Arc::new(Mutex::new(Vec::new()));
-        let staged_dir_mtimes: Arc<Mutex<HashMap<String, u64>>> =
-            Arc::new(Mutex::new(HashMap::new()));
-        let last_live_publish = Arc::new(Mutex::new((0usize, Instant::now())));
-
-        if let Ok(mut guard) = queue_state.0.lock() {
-            for root in &roots {
-                guard.0.push_back((root.clone(), 0));
-            }
-        }
-
-        let worker_count = thread::available_parallelism()
-            .map(|n| n.get().clamp(2, 6))
-            .unwrap_or(4);
-
-        let mut handles = Vec::with_capacity(worker_count);
-        for _ in 0..worker_count {
-            let engine = Arc::clone(self);
-            let q = Arc::clone(&queue_state);
-            let staged_e = Arc::clone(&staged_entries);
-            let staged_m = Arc::clone(&staged_dir_mtimes);
-            let live_pub = Arc::clone(&last_live_publish);
-            handles.push(thread::spawn(move || {
-                full_worker_loop(
-                    engine,
-                    q,
-                    staged_e,
-                    staged_m,
-                    live_pub,
-                    my_gen,
-                    stream_live_snapshots,
-                );
-            }));
-        }
-
-        for h in handles {
-            let _ = h.join();
-        }
-
-        if self.generation.load(Ordering::SeqCst) != my_gen || self.stopping.load(Ordering::SeqCst)
-        {
-            return;
-        }
-
-        let final_dir_mtimes = staged_dir_mtimes
-            .lock()
-            .map(|mut g| std::mem::take(&mut *g))
-            .unwrap_or_default();
-
-        let final_entries = staged_entries
-            .lock()
-            .map(|mut g| std::mem::take(&mut *g))
-            .unwrap_or_default();
-        let total_count = final_entries.len();
-
-        let arc_entries = Arc::new(final_entries);
-        if let Ok(mut entries) = self.entries.write() {
-            *entries = Arc::clone(&arc_entries);
-        }
-        if let Ok(mut mtimes) = self.dir_mtimes.write() {
-            *mtimes = final_dir_mtimes;
-        }
-
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let finished_at = now_epoch_ms();
-        if let Ok(mut dur) = self.last_duration_ms.write() {
-            *dur = elapsed_ms;
-        }
-        self.indexed_count.store(total_count, Ordering::SeqCst);
-        self.scanned_count.store(total_count, Ordering::SeqCst);
-        self.added_count.store(total_count, Ordering::SeqCst);
-        self.updated_count.store(0, Ordering::SeqCst);
-        self.removed_count.store(0, Ordering::SeqCst);
-        self.last_full_build_at.store(finished_at, Ordering::SeqCst);
-        self.last_build_at.store(finished_at, Ordering::SeqCst);
-        self.last_build_mode.store(MODE_FULL, Ordering::SeqCst);
-        self.has_full_index.store(true, Ordering::SeqCst);
-        self.recompute_next_schedule();
-        self.ready.store(true, Ordering::SeqCst);
-        self.indexing.store(false, Ordering::SeqCst);
-        self.build_mode.store(MODE_IDLE, Ordering::SeqCst);
-
-        self.persist_current_index();
-    }
-
-    fn run_incremental_scan(self: &Arc<Self>, roots: Vec<PathBuf>, my_gen: u64) {
-        let started = Instant::now();
-
-        // Snapshot current Arc in ~20ns (never blocks searches!)
-        let old_entries = match self.entries.read() {
-            Ok(g) => Arc::clone(&*g),
-            Err(_) => Arc::new(Vec::new()),
-        };
-
-        // Group entry indices by parent directory without cloning IndexedEntry structs
-        let mut existing_indices_by_dir: HashMap<String, Vec<usize>> = HashMap::new();
-        for (idx, item) in old_entries.iter().enumerate() {
-            if idx & 0x3FFF == 0
-                && (self.generation.load(Ordering::Relaxed) != my_gen
-                    || self.stopping.load(Ordering::Relaxed))
-            {
-                return;
-            }
-            let parent = parent_dir_slice(&item.path);
-            if let Some(list) = existing_indices_by_dir.get_mut(parent) {
-                list.push(idx);
-            } else {
-                existing_indices_by_dir.insert(parent.to_string(), vec![idx]);
-            }
-        }
-
-        let existing_dir_mtimes: HashMap<String, u64> = self
-            .dir_mtimes
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-
-        let existing_indices_by_dir = Arc::new(existing_indices_by_dir);
-        let existing_dir_mtimes = Arc::new(existing_dir_mtimes);
-
-        let queue_state = Arc::new((
-            Mutex::new((VecDeque::<(PathBuf, usize)>::new(), 0usize)),
-            Condvar::new(),
-        ));
-        let new_entries: Arc<Mutex<Vec<IndexedEntry>>> =
-            Arc::new(Mutex::new(Vec::with_capacity(old_entries.len())));
-        let new_dir_mtimes: Arc<Mutex<HashMap<String, u64>>> = Arc::new(Mutex::new(
-            HashMap::with_capacity(existing_dir_mtimes.len()),
-        ));
-
-        if let Ok(mut guard) = queue_state.0.lock() {
-            for root in &roots {
-                guard.0.push_back((root.clone(), 0));
-            }
-        }
-
-        let worker_count = thread::available_parallelism()
-            .map(|n| n.get().clamp(2, 6))
-            .unwrap_or(4);
-
-        let mut handles = Vec::with_capacity(worker_count);
-        for _ in 0..worker_count {
-            let engine = Arc::clone(self);
-            let q = Arc::clone(&queue_state);
-            let prev_entries = Arc::clone(&old_entries);
-            let old_by_dir = Arc::clone(&existing_indices_by_dir);
-            let old_mtimes = Arc::clone(&existing_dir_mtimes);
-            let out_entries = Arc::clone(&new_entries);
-            let out_mtimes = Arc::clone(&new_dir_mtimes);
-            handles.push(thread::spawn(move || {
-                incremental_worker_loop(
-                    engine,
-                    q,
-                    prev_entries,
-                    old_by_dir,
-                    old_mtimes,
-                    out_entries,
-                    out_mtimes,
-                    my_gen,
-                );
-            }));
-        }
-
-        for h in handles {
-            let _ = h.join();
-        }
-
-        if self.generation.load(Ordering::SeqCst) != my_gen || self.stopping.load(Ordering::SeqCst)
-        {
-            return;
-        }
-
-        let final_entries = new_entries
-            .lock()
-            .map(|mut g| std::mem::take(&mut *g))
-            .unwrap_or_default();
-        let final_mtimes = new_dir_mtimes
-            .lock()
-            .map(|mut g| std::mem::take(&mut *g))
-            .unwrap_or_default();
-
-        let mut deleted_dir_entries = 0usize;
-        for (old_dir, old_children) in existing_indices_by_dir.iter() {
-            if !final_mtimes.contains_key(old_dir) {
-                deleted_dir_entries = deleted_dir_entries.saturating_add(old_children.len());
-            }
-        }
-        if deleted_dir_entries > 0 {
-            self.removed_count
-                .fetch_add(deleted_dir_entries, Ordering::Relaxed);
-        }
-
-        let count = final_entries.len();
-        if let Ok(mut entries) = self.entries.write() {
-            *entries = Arc::new(final_entries);
-        }
-        if let Ok(mut mtimes) = self.dir_mtimes.write() {
-            *mtimes = final_mtimes;
-        }
-
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let finished_at = now_epoch_ms();
-        if let Ok(mut dur) = self.last_duration_ms.write() {
-            *dur = elapsed_ms;
-        }
-        self.indexed_count.store(count, Ordering::SeqCst);
-        self.scanned_count.store(count, Ordering::SeqCst);
-        self.last_build_at.store(finished_at, Ordering::SeqCst);
-        self.last_build_mode
-            .store(MODE_INCREMENTAL, Ordering::SeqCst);
-        self.recompute_next_schedule();
-        self.ready.store(true, Ordering::SeqCst);
-        self.indexing.store(false, Ordering::SeqCst);
-        self.build_mode.store(MODE_IDLE, Ordering::SeqCst);
-
-        self.persist_current_index();
-    }
-
-    fn persist_current_index(&self) {
-        if self.stopping.load(Ordering::Relaxed) {
-            return;
-        }
-        // Zero-copy Arc snapshot (never blocks searches or deep-clones millions of entries!)
-        let entries_arc = match self.entries.read() {
-            Ok(g) => Arc::clone(&*g),
-            Err(_) => return,
-        };
-        let dir_mtimes = match self.dir_mtimes.read() {
-            Ok(g) => g.clone(),
-            Err(_) => return,
-        };
-        let roots = self.roots.read().map(|g| g.clone()).unwrap_or_default();
-        let last_duration_ms = self.last_duration_ms.read().map(|g| *g).unwrap_or(0.0);
-
-        let meta = PersistedMeta {
-            last_full_build_ms: self.last_full_build_at.load(Ordering::Relaxed),
-            last_build_ms: self.last_build_at.load(Ordering::Relaxed),
-            last_build_mode: self.last_build_mode.load(Ordering::Relaxed),
-            last_duration_ms,
-            last_added: self.added_count.load(Ordering::Relaxed),
-            last_updated: self.updated_count.load(Ordering::Relaxed),
-            last_removed: self.removed_count.load(Ordering::Relaxed),
-            roots: &roots,
-            dir_mtimes: &dir_mtimes,
-            entries: &entries_arc,
-        };
-
-        let cache_path = self.cache_file_path();
-        if let Err(err) = save_index_to_disk(&cache_path, &meta) {
-            if let Ok(mut err_slot) = self.last_error.write() {
-                *err_slot = Some(format!("Failed to persist index cache: {err}"));
-            }
-        }
-    }
-
-    fn flush_staged_batch(
-        &self,
-        staged: &Mutex<Vec<IndexedEntry>>,
-        batch: &mut Vec<IndexedEntry>,
-        my_gen: u64,
-        live_publish: Option<&Mutex<(usize, Instant)>>,
-    ) -> bool {
-        if batch.is_empty() {
-            return true;
-        }
-        if self.generation.load(Ordering::Relaxed) != my_gen
-            || self.stopping.load(Ordering::Relaxed)
-        {
-            batch.clear();
-            return false;
-        }
-        if let Ok(mut entries) = staged.lock() {
-            if entries.len() >= MAX_INDEX_ENTRIES {
-                batch.clear();
-                return false;
-            }
-            let remaining = MAX_INDEX_ENTRIES - entries.len();
-            if batch.len() > remaining {
-                batch.truncate(remaining);
-            }
-            entries.append(batch);
-            let len = entries.len();
-            self.scanned_count.store(len, Ordering::Relaxed);
-
-            // During the very first full scan, periodically publish a live searchable
-            // snapshot without holding `self.entries.write()` on every small batch.
-            if let Some(pub_lock) = live_publish {
-                if let Ok(mut state) = pub_lock.try_lock() {
-                    let (last_len, last_time) = *state;
-                    let delta = len.saturating_sub(last_len);
-                    let elapsed = last_time.elapsed();
-                    let should_publish = (last_len == 0 && len >= 8_192)
-                        || (delta >= 65_536 && elapsed >= Duration::from_millis(1200))
-                        || (delta >= 16_384 && elapsed >= Duration::from_millis(2500));
-                    if should_publish {
-                        let snap = Arc::new(entries.clone()); // shared records, no string copies
-                        if let Ok(mut live) = self.entries.write() {
-                            *live = snap;
-                        }
-                        self.indexed_count.store(len, Ordering::Relaxed);
-                        *state = (len, Instant::now());
-                    }
-                }
-            }
-
-            return len < MAX_INDEX_ENTRIES;
-        }
-        batch.clear();
-        true
-    }
-
-    /// Everything-class two-phase parallel search using `std::thread::scope`
-    /// with per-worker bounded top-K compaction and sub-millisecond cancellation
-    /// whenever a newer keystroke arrives.
     fn search(&self, query: &str, limit: usize) -> SearchResponseDto {
         let started = Instant::now();
         let my_seq = self.search_seq.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1261,567 +649,22 @@ impl FileSearchEngine {
         let parsed = parse_query(trimmed);
         let max_results = limit.clamp(1, 500);
 
-        // Lock-free snapshot in ~20ns
-        let snapshot = match self.entries.read() {
-            Ok(g) => Arc::clone(&*g),
-            Err(_) => {
-                return SearchResponseDto {
-                    query: query.to_string(),
-                    entries: Vec::new(),
-                    total_matches: 0,
-                    indexed_count,
-                    indexing,
-                    build_mode,
-                    duration_ms: started.elapsed().as_secs_f64() * 1000.0,
-                };
-            }
-        };
-
-        let total_entries = snapshot.len();
-        if total_entries == 0 {
-            return SearchResponseDto {
-                query: query.to_string(),
-                entries: Vec::new(),
-                total_matches: 0,
-                indexed_count: 0,
-                indexing,
-                build_mode,
-                duration_ms: started.elapsed().as_secs_f64() * 1000.0,
-            };
-        }
-
-        let worker_count = if total_entries < 24_000 {
-            1
+        let (entries, total_matches) = if indexed_count == 0 {
+            (vec![], 0)
         } else {
-            thread::available_parallelism()
-                .map(|n| n.get().clamp(2, 8))
-                .unwrap_or(4)
-        };
-        let keep_cap = (max_results * 3).max(96);
-        let compact_trigger = keep_cap * 4;
-
-        // Phase 1: Ultra-fast exact / prefix / byte-substring search (no path-fuzzy explosion)
-        let (mut scored, mut total_matches, cancelled) = run_parallel_scan(
-            &snapshot,
-            worker_count,
-            keep_cap,
-            compact_trigger,
-            &self.search_seq,
-            my_seq,
-            |item| score_entry_fast(item, &parsed),
-        );
-
-        // Phase 2: Filename-only fuzzy subsequence fallback ONLY when Phase 1 returned
-        // fewer than `max_results` items, query tokens are >= 2 bytes, and search wasn't superseded.
-        let can_fuzzy = !cancelled
-            && scored.len() < max_results
-            && !parsed.tokens.is_empty()
-            && parsed
-                .tokens
-                .iter()
-                .all(|t| !t.match_path && t.text.len() >= 2);
-
-        if can_fuzzy {
-            let existing_indices: Vec<usize> = scored.iter().map(|&(_, idx)| idx).collect();
-            let fuzzy_need = max_results.saturating_sub(scored.len()).max(16);
-            let (fuzzy_hits, fuzzy_total, _) = run_parallel_scan(
-                &snapshot,
-                worker_count,
-                fuzzy_need * 2,
-                fuzzy_need * 8,
-                &self.search_seq,
-                my_seq,
-                |item| {
-                    if score_entry_fast(item, &parsed).is_some() {
-                        return None;
-                    }
-                    score_entry_name_fuzzy(item, &parsed)
-                },
-            );
-            total_matches = total_matches.saturating_add(fuzzy_total);
-            for hit in fuzzy_hits {
-                if !existing_indices.contains(&hit.1) {
-                    scored.push(hit);
-                }
-            }
-        }
-
-        if scored.len() > max_results {
-            scored.select_nth_unstable_by(max_results, |a, b| {
-                b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1))
-            });
-            scored.truncate(max_results);
-        }
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-
-        let entries: Vec<SearchEntryDto> = scored
-            .into_iter()
-            .map(|(score, idx)| {
-                let item = &snapshot[idx];
-                SearchEntryDto {
-                    name: item.name().to_owned(),
-                    path: item.path.to_string(),
-                    parent_dir: parent_dir_slice(&item.path).to_string(),
-                    is_dir: item.is_dir,
-                    ext: item.ext.to_string(),
-                    size: item.size as f64,
-                    modified_ms: item.modified_ms as f64,
-                    score,
-                }
+            store::search(self, &parsed, max_results, my_seq).unwrap_or_else(|err| {
+                *self.last_error.write().unwrap() = Some(err.to_string());
+                (vec![], 0)
             })
-            .collect();
-
+        };
         SearchResponseDto {
             query: query.to_string(),
             entries,
             total_matches,
-            indexed_count: total_entries,
+            indexed_count,
             indexing: self.indexing.load(Ordering::Relaxed),
             build_mode: mode_to_str(self.build_mode.load(Ordering::Relaxed)).to_string(),
             duration_ms: started.elapsed().as_secs_f64() * 1000.0,
-        }
-    }
-}
-
-fn compact_top_k(buf: &mut Vec<(f64, usize)>, keep_cap: usize) {
-    if buf.len() > keep_cap {
-        buf.select_nth_unstable_by(keep_cap, |a, b| {
-            b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1))
-        });
-        buf.truncate(keep_cap);
-    }
-}
-
-fn run_parallel_scan<F>(
-    entries: &[IndexedEntry],
-    worker_count: usize,
-    keep_cap: usize,
-    compact_trigger: usize,
-    search_seq: &AtomicU64,
-    my_seq: u64,
-    scorer: F,
-) -> (Vec<(f64, usize)>, usize, bool)
-where
-    F: Fn(&IndexedEntry) -> Option<f64> + Sync,
-{
-    let total = entries.len();
-    if worker_count <= 1 || total < 16_384 {
-        let mut hits: Vec<(f64, usize)> = Vec::with_capacity(keep_cap.min(256));
-        let mut matched = 0usize;
-        let mut cancelled = false;
-        for (idx, item) in entries.iter().enumerate() {
-            if idx & (SEARCH_CANCEL_STRIDE - 1) == 0
-                && search_seq.load(Ordering::Relaxed) != my_seq
-            {
-                cancelled = true;
-                break;
-            }
-            if let Some(score) = scorer(item) {
-                matched += 1;
-                hits.push((score, idx));
-                if hits.len() >= compact_trigger {
-                    compact_top_k(&mut hits, keep_cap);
-                }
-            }
-        }
-        compact_top_k(&mut hits, keep_cap);
-        return (hits, matched, cancelled);
-    }
-
-    let chunk_size = total.div_ceil(worker_count);
-    let mut merged: Vec<(f64, usize)> = Vec::with_capacity(keep_cap * 2);
-    let mut total_matched = 0usize;
-    let mut any_cancelled = false;
-
-    thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(worker_count);
-        for (chunk_idx, slice) in entries.chunks(chunk_size).enumerate() {
-            let base_offset = chunk_idx * chunk_size;
-            let scorer_ref = &scorer;
-            handles.push(scope.spawn(move || {
-                let mut local_hits: Vec<(f64, usize)> = Vec::with_capacity(keep_cap.min(256));
-                let mut local_matched = 0usize;
-                let mut local_cancelled = false;
-                for (i, item) in slice.iter().enumerate() {
-                    if i & (SEARCH_CANCEL_STRIDE - 1) == 0
-                        && search_seq.load(Ordering::Relaxed) != my_seq
-                    {
-                        local_cancelled = true;
-                        break;
-                    }
-                    if let Some(score) = scorer_ref(item) {
-                        local_matched += 1;
-                        local_hits.push((score, base_offset + i));
-                        if local_hits.len() >= compact_trigger {
-                            compact_top_k(&mut local_hits, keep_cap);
-                        }
-                    }
-                }
-                compact_top_k(&mut local_hits, keep_cap);
-                (local_hits, local_matched, local_cancelled)
-            }));
-        }
-
-        for h in handles {
-            if let Ok((mut local_hits, local_matched, local_cancelled)) = h.join() {
-                total_matched = total_matched.saturating_add(local_matched);
-                any_cancelled |= local_cancelled;
-                merged.append(&mut local_hits);
-            }
-        }
-    });
-
-    (merged, total_matched, any_cancelled)
-}
-
-fn scan_directory_entries(
-    dir: &Path,
-    depth: usize,
-    engine: &FileSearchEngine,
-    my_gen: u64,
-    local_subdirs: &mut Vec<(PathBuf, usize)>,
-) -> Vec<IndexedEntry> {
-    let mut children = Vec::new();
-    let Ok(read_dir) = fs::read_dir(dir) else {
-        return children;
-    };
-
-    for entry_res in read_dir {
-        if engine.generation.load(Ordering::Relaxed) != my_gen
-            || engine.stopping.load(Ordering::Relaxed)
-        {
-            break;
-        }
-        let Ok(entry) = entry_res else {
-            continue;
-        };
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-
-        let path = entry.path();
-        if should_skip_virtual_mount(&path) {
-            continue;
-        }
-
-        let is_dir = file_type.is_dir();
-        let path_str = path.to_string_lossy().into_owned();
-        let ext = if is_dir {
-            String::new()
-        } else {
-            path.extension()
-                .map(|e| to_lowercase_fast(&e.to_string_lossy()))
-                .unwrap_or_default()
-        };
-
-        let (size, modified_ms) = match entry.metadata() {
-            Ok(meta) => {
-                let sz = if is_dir { 0 } else { meta.len() };
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0);
-                (sz, mtime)
-            }
-            Err(_) => (0, 0),
-        };
-
-        children.push(EntryData::from_raw(
-            path_str,
-            is_dir,
-            ext,
-            size,
-            modified_ms,
-        ));
-
-        if is_dir && depth < MAX_SCAN_DEPTH {
-            local_subdirs.push((path, depth + 1));
-        }
-    }
-
-    children
-}
-
-fn full_worker_loop(
-    engine: Arc<FileSearchEngine>,
-    queue_state: Arc<(Mutex<(VecDeque<(PathBuf, usize)>, usize)>, Condvar)>,
-    staged_entries: Arc<Mutex<Vec<IndexedEntry>>>,
-    staged_dir_mtimes: Arc<Mutex<HashMap<String, u64>>>,
-    live_publish: Arc<Mutex<(usize, Instant)>>,
-    my_gen: u64,
-    stream_live_snapshots: bool,
-) {
-    let mut local_batch: Vec<IndexedEntry> = Vec::with_capacity(FLUSH_BATCH_SIZE);
-    let mut local_mtimes: Vec<(String, u64)> = Vec::with_capacity(256);
-    let mut local_subdirs: Vec<(PathBuf, usize)> = Vec::with_capacity(128);
-    let pub_opt = if stream_live_snapshots {
-        Some(live_publish.as_ref())
-    } else {
-        None
-    };
-
-    loop {
-        if engine.generation.load(Ordering::Relaxed) != my_gen
-            || engine.stopping.load(Ordering::Relaxed)
-            || engine.scanned_count.load(Ordering::Relaxed) >= MAX_INDEX_ENTRIES
-        {
-            break;
-        }
-
-        let next_item = {
-            let mut guard = match queue_state.0.lock() {
-                Ok(g) => g,
-                Err(_) => break,
-            };
-            loop {
-                if engine.generation.load(Ordering::Relaxed) != my_gen
-                    || engine.stopping.load(Ordering::Relaxed)
-                    || engine.scanned_count.load(Ordering::Relaxed) >= MAX_INDEX_ENTRIES
-                {
-                    return;
-                }
-                if let Some(item) = guard.0.pop_front() {
-                    guard.1 += 1;
-                    break Some(item);
-                }
-                if guard.1 == 0 {
-                    queue_state.1.notify_all();
-                    break None;
-                }
-                guard = match queue_state
-                    .1
-                    .wait_timeout(guard, Duration::from_millis(120))
-                {
-                    Ok((g, _)) => g,
-                    Err(_) => break None,
-                };
-            }
-        };
-
-        let Some((dir, depth)) = next_item else {
-            break;
-        };
-
-        local_subdirs.clear();
-        let parent_str = dir.to_string_lossy().into_owned();
-        let mtime = dir_mtime_ms(&dir);
-        local_mtimes.push((parent_str, mtime));
-        engine.scanned_dirs.fetch_add(1, Ordering::Relaxed);
-        engine.changed_dirs.fetch_add(1, Ordering::Relaxed);
-
-        let mut children = scan_directory_entries(&dir, depth, &engine, my_gen, &mut local_subdirs);
-        local_batch.append(&mut children);
-
-        if local_batch.len() >= FLUSH_BATCH_SIZE {
-            let keep_going =
-                engine.flush_staged_batch(&staged_entries, &mut local_batch, my_gen, pub_opt);
-            if !keep_going {
-                local_subdirs.clear();
-            }
-        }
-
-        if local_mtimes.len() >= 256 {
-            if let Ok(mut map) = staged_dir_mtimes.lock() {
-                for (k, v) in local_mtimes.drain(..) {
-                    map.insert(k, v);
-                }
-            }
-        }
-
-        if let Ok(mut guard) = queue_state.0.lock() {
-            if engine.scanned_count.load(Ordering::Relaxed) < MAX_INDEX_ENTRIES
-                && engine.generation.load(Ordering::Relaxed) == my_gen
-                && !engine.stopping.load(Ordering::Relaxed)
-            {
-                for sub in local_subdirs.drain(..) {
-                    guard.0.push_back(sub);
-                }
-            }
-            guard.1 = guard.1.saturating_sub(1);
-            queue_state.1.notify_all();
-        }
-    }
-
-    let _ = engine.flush_staged_batch(&staged_entries, &mut local_batch, my_gen, pub_opt);
-    if !local_mtimes.is_empty() {
-        if let Ok(mut map) = staged_dir_mtimes.lock() {
-            for (k, v) in local_mtimes.drain(..) {
-                map.insert(k, v);
-            }
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn incremental_worker_loop(
-    engine: Arc<FileSearchEngine>,
-    queue_state: Arc<(Mutex<(VecDeque<(PathBuf, usize)>, usize)>, Condvar)>,
-    prev_entries: Arc<Vec<IndexedEntry>>,
-    existing_by_dir: Arc<HashMap<String, Vec<usize>>>,
-    existing_dir_mtimes: Arc<HashMap<String, u64>>,
-    new_entries: Arc<Mutex<Vec<IndexedEntry>>>,
-    new_dir_mtimes: Arc<Mutex<HashMap<String, u64>>>,
-    my_gen: u64,
-) {
-    let mut local_batch: Vec<IndexedEntry> = Vec::with_capacity(FLUSH_BATCH_SIZE);
-    let mut local_mtimes: Vec<(String, u64)> = Vec::with_capacity(256);
-    let mut local_subdirs: Vec<(PathBuf, usize)> = Vec::with_capacity(128);
-
-    loop {
-        if engine.generation.load(Ordering::Relaxed) != my_gen
-            || engine.stopping.load(Ordering::Relaxed)
-            || engine.scanned_count.load(Ordering::Relaxed) >= MAX_INDEX_ENTRIES
-        {
-            break;
-        }
-
-        let next_item = {
-            let mut guard = match queue_state.0.lock() {
-                Ok(g) => g,
-                Err(_) => break,
-            };
-            loop {
-                if engine.generation.load(Ordering::Relaxed) != my_gen
-                    || engine.stopping.load(Ordering::Relaxed)
-                    || engine.scanned_count.load(Ordering::Relaxed) >= MAX_INDEX_ENTRIES
-                {
-                    return;
-                }
-                if let Some(item) = guard.0.pop_front() {
-                    guard.1 += 1;
-                    break Some(item);
-                }
-                if guard.1 == 0 {
-                    queue_state.1.notify_all();
-                    break None;
-                }
-                guard = match queue_state
-                    .1
-                    .wait_timeout(guard, Duration::from_millis(120))
-                {
-                    Ok((g, _)) => g,
-                    Err(_) => break None,
-                };
-            }
-        };
-
-        let Some((dir, depth)) = next_item else {
-            break;
-        };
-
-        local_subdirs.clear();
-        let dir_str = dir.to_string_lossy().into_owned();
-        let cur_mtime = dir_mtime_ms(&dir);
-        engine.scanned_dirs.fetch_add(1, Ordering::Relaxed);
-
-        let unchanged = cur_mtime != 0
-            && existing_dir_mtimes
-                .get(&dir_str)
-                .map(|&prev| prev == cur_mtime)
-                .unwrap_or(false)
-            && existing_by_dir.contains_key(&dir_str);
-
-        if unchanged {
-            engine.reused_dirs.fetch_add(1, Ordering::Relaxed);
-            local_mtimes.push((dir_str.clone(), cur_mtime));
-            if let Some(cached_indices) = existing_by_dir.get(&dir_str) {
-                for &idx in cached_indices {
-                    let item = &prev_entries[idx];
-                    if item.is_dir && depth < MAX_SCAN_DEPTH {
-                        let child_path = PathBuf::from(item.path.as_ref());
-                        if !should_skip_virtual_mount(&child_path) {
-                            local_subdirs.push((child_path, depth + 1));
-                        }
-                    }
-                    local_batch.push(item.clone());
-                }
-            }
-        } else {
-            engine.changed_dirs.fetch_add(1, Ordering::Relaxed);
-            local_mtimes.push((dir_str.clone(), cur_mtime));
-            let fresh = scan_directory_entries(&dir, depth, &engine, my_gen, &mut local_subdirs);
-
-            if let Some(old_indices) = existing_by_dir.get(&dir_str) {
-                let old_map: HashMap<&str, (bool, u64, u64)> = old_indices
-                    .iter()
-                    .map(|&i| {
-                        let e = &prev_entries[i];
-                        (e.path.as_ref(), (e.is_dir, e.size, e.modified_ms))
-                    })
-                    .collect();
-                let mut seen_old = 0usize;
-                let mut added = 0usize;
-                let mut updated = 0usize;
-                for item in &fresh {
-                    match old_map.get(item.path.as_ref()) {
-                        None => added += 1,
-                        Some(&(old_dir, old_size, old_mtime)) => {
-                            seen_old += 1;
-                            if old_dir != item.is_dir
-                                || old_size != item.size
-                                || old_mtime != item.modified_ms
-                            {
-                                updated += 1;
-                            }
-                        }
-                    }
-                }
-                let removed = old_map.len().saturating_sub(seen_old);
-                if added > 0 {
-                    engine.added_count.fetch_add(added, Ordering::Relaxed);
-                }
-                if updated > 0 {
-                    engine.updated_count.fetch_add(updated, Ordering::Relaxed);
-                }
-                if removed > 0 {
-                    engine.removed_count.fetch_add(removed, Ordering::Relaxed);
-                }
-            } else if !fresh.is_empty() {
-                engine.added_count.fetch_add(fresh.len(), Ordering::Relaxed);
-            }
-
-            local_batch.extend(fresh);
-        }
-
-        if local_batch.len() >= FLUSH_BATCH_SIZE
-            && !engine.flush_staged_batch(&new_entries, &mut local_batch, my_gen, None)
-        {
-            local_subdirs.clear();
-        }
-
-        if local_mtimes.len() >= 256 {
-            if let Ok(mut map) = new_dir_mtimes.lock() {
-                for (k, v) in local_mtimes.drain(..) {
-                    map.insert(k, v);
-                }
-            }
-        }
-
-        if let Ok(mut guard) = queue_state.0.lock() {
-            if engine.scanned_count.load(Ordering::Relaxed) < MAX_INDEX_ENTRIES
-                && engine.generation.load(Ordering::Relaxed) == my_gen
-                && !engine.stopping.load(Ordering::Relaxed)
-            {
-                for sub in local_subdirs.drain(..) {
-                    guard.0.push_back(sub);
-                }
-            }
-            guard.1 = guard.1.saturating_sub(1);
-            queue_state.1.notify_all();
-        }
-    }
-
-    let _ = engine.flush_staged_batch(&new_entries, &mut local_batch, my_gen, None);
-    if !local_mtimes.is_empty() {
-        if let Ok(mut map) = new_dir_mtimes.lock() {
-            for (k, v) in local_mtimes.drain(..) {
-                map.insert(k, v);
-            }
         }
     }
 }
@@ -2030,7 +873,7 @@ fn passes_filters(entry: &IndexedEntry, query: &ParsedQuery) -> bool {
     if query.only_files && entry.is_dir {
         return false;
     }
-    if !query.exts.is_empty() && (entry.is_dir || !query.exts.iter().any(|e| e == entry.ext.as_ref())) {
+    if !query.exts.is_empty() && (entry.is_dir || !query.exts.iter().any(|e| e == entry.ext())) {
         return false;
     }
     true
@@ -2046,11 +889,11 @@ fn score_entry_fast(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f64> {
         return Some(if entry.is_dir { 55.0 } else { 50.0 });
     }
 
-    let name_bytes = entry.name_lower().as_bytes();
-    let path_bytes = entry.path_lower().as_bytes();
+    let name_bytes = entry.lower.as_bytes();
+    let path_bytes = entry.path.as_bytes();
     let mut total_score = 0.0;
 
-    for token in &query.tokens {
+    for (index, token) in query.tokens.iter().enumerate() {
         let needle = token.text.as_bytes();
         let token_score = if token.match_path {
             let pos = find_bytes(path_bytes, needle)?;
@@ -2060,16 +903,15 @@ fn score_entry_fast(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f64> {
         } else if name_bytes.starts_with(needle) {
             180.0
         } else if let Some(pos) = find_bytes(name_bytes, needle) {
-            let boundary = pos == 0
-                || matches!(
-                    name_bytes[pos - 1],
-                    b'_' | b'-' | b' ' | b'.' | b'(' | b'['
-                );
+            let boundary =
+                pos == 0 || matches!(name_bytes[pos - 1], b'_' | b'-' | b' ' | b'.' | b'(' | b'[');
             (if boundary { 145.0 } else { 120.0 }) - (pos as f64).min(30.0) * 0.5
         } else if needle.len() >= 2 {
             // Only fall back to path substring when token has >= 2 bytes (avoids matching
             // every file under `C:/Users/...` on single-letter queries like `u` or `c`).
-            let pos = find_bytes(path_bytes, needle)?;
+            // A plain token cannot cross a directory separator. The filename
+            // already missed, so reuse the parent match for the entire block.
+            let pos = entry.dir_hits[index]?;
             62.0 - (pos as f64).min(40.0) * 0.25
         } else {
             return None;
@@ -2077,7 +919,7 @@ fn score_entry_fast(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f64> {
         total_score += token_score;
     }
 
-    let length_bonus = 24.0 / (entry.name().len() as f64 + 8.0);
+    let length_bonus = 24.0 / (entry.name.len() as f64 + 8.0);
     let depth_penalty = (entry.depth as f64) * 0.35;
     Some(total_score + length_bonus - depth_penalty)
 }
@@ -2090,16 +932,16 @@ fn score_entry_name_fuzzy(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f
     }
     let mut total_score = 0.0;
     for token in &query.tokens {
-        let fuzzy = fuzzy_subsequence_score(entry.name_lower(), &token.text)?;
+        let fuzzy = fuzzy_subsequence_score(entry.lower, &token.text)?;
         total_score += 75.0 + fuzzy;
     }
-    let length_bonus = 24.0 / (entry.name().len() as f64 + 8.0);
+    let length_bonus = 24.0 / (entry.name.len() as f64 + 8.0);
     let depth_penalty = (entry.depth as f64) * 0.35;
     Some(total_score + length_bonus - depth_penalty)
 }
 
 fn fuzzy_subsequence_score(haystack: &str, needle: &str) -> Option<f64> {
-    if haystack.len() < needle.len() {
+    if haystack.len() < needle.len() || (haystack.len() == needle.len() && haystack != needle) {
         return None;
     }
     if haystack.is_ascii() && needle.is_ascii() {
@@ -2235,9 +1077,8 @@ fn extract_build_args(args: &[Value]) -> (Option<String>, Option<Vec<String>>) {
 
 fn on_activate(context: &mut ExtensionContext, obox: &OboxApi) -> Result<Value, String> {
     let eng = engine();
-    let custom_roots = parse_custom_roots_setting(
-        obox.workspace.get_configuration("fileSearch.customRoots"),
-    );
+    let custom_roots =
+        parse_custom_roots_setting(obox.workspace.get_configuration("fileSearch.customRoots"));
     let daily_auto = parse_bool_setting(
         obox.workspace
             .get_configuration("fileSearch.dailyAutoIncremental"),
@@ -2247,27 +1088,31 @@ fn on_activate(context: &mut ExtensionContext, obox: &OboxApi) -> Result<Value, 
 
     {
         let eng_search = Arc::clone(&eng);
-        let d = obox.commands.register_command("fileSearch.search", move |args| {
-            let query = args.first().and_then(Value::as_str).unwrap_or("");
-            let limit = args
-                .get(1)
-                .and_then(Value::as_u64)
-                .map(|n| n as usize)
-                .unwrap_or(60);
-            let res = eng_search.search(query, limit);
-            serde_json::to_value(res).map_err(|e| e.to_string())
-        });
+        let d = obox
+            .commands
+            .register_command("fileSearch.search", move |args| {
+                let query = args.first().and_then(Value::as_str).unwrap_or("");
+                let limit = args
+                    .get(1)
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize)
+                    .unwrap_or(60);
+                let res = eng_search.search(query, limit);
+                serde_json::to_value(res).map_err(|e| e.to_string())
+            });
         context.subscriptions.push(d);
     }
 
     {
         let eng_status = Arc::clone(&eng);
         let ws_status = obox.workspace.clone();
-        let d = obox.commands.register_command("fileSearch.getStatus", move |_args| {
-            sync_settings_from_workspace(&eng_status, &ws_status);
-            let status = eng_status.status();
-            serde_json::to_value(status).map_err(|e| e.to_string())
-        });
+        let d = obox
+            .commands
+            .register_command("fileSearch.getStatus", move |_args| {
+                sync_settings_from_workspace(&eng_status, &ws_status);
+                let status = eng_status.status();
+                serde_json::to_value(status).map_err(|e| e.to_string())
+            });
         context.subscriptions.push(d);
     }
 
@@ -2305,53 +1150,61 @@ fn on_activate(context: &mut ExtensionContext, obox: &OboxApi) -> Result<Value, 
 
     {
         let env_api = obox.env.clone();
-        let d = obox.commands.register_command("fileSearch.openPath", move |args| {
-            if let Some(p) = args.first().and_then(Value::as_str) {
-                if !p.is_empty() {
-                    env_api.open_path(p);
-                    return Ok(json!({ "ok": true, "path": p }));
+        let d = obox
+            .commands
+            .register_command("fileSearch.openPath", move |args| {
+                if let Some(p) = args.first().and_then(Value::as_str) {
+                    if !p.is_empty() {
+                        env_api.open_path(p);
+                        return Ok(json!({ "ok": true, "path": p }));
+                    }
                 }
-            }
-            Ok(json!({ "ok": false, "error": "Missing path argument" }))
-        });
+                Ok(json!({ "ok": false, "error": "Missing path argument" }))
+            });
         context.subscriptions.push(d);
     }
 
     {
         let env_api = obox.env.clone();
-        let d = obox.commands.register_command("fileSearch.revealPath", move |args| {
-            if let Some(p) = args.first().and_then(Value::as_str) {
-                if !p.is_empty() {
-                    env_api.show_item_in_folder(p);
-                    return Ok(json!({ "ok": true, "path": p }));
+        let d = obox
+            .commands
+            .register_command("fileSearch.revealPath", move |args| {
+                if let Some(p) = args.first().and_then(Value::as_str) {
+                    if !p.is_empty() {
+                        env_api.show_item_in_folder(p);
+                        return Ok(json!({ "ok": true, "path": p }));
+                    }
                 }
-            }
-            Ok(json!({ "ok": false, "error": "Missing path argument" }))
-        });
+                Ok(json!({ "ok": false, "error": "Missing path argument" }))
+            });
         context.subscriptions.push(d);
     }
 
     {
         let apps_api = obox.apps.clone();
-        let d = obox.commands.register_command("fileSearch.openApp", move |_args| {
-            apps_api.open("file-search", None);
-            Ok(json!({ "ok": true }))
-        });
+        let d = obox
+            .commands
+            .register_command("fileSearch.openApp", move |_args| {
+                apps_api.open("file-search", None);
+                Ok(json!({ "ok": true }))
+            });
         context.subscriptions.push(d);
     }
 
-    let provider_disp = obox.search.register_search_provider(&SearchProviderRegistration {
-        id: "file-search.provider".to_string(),
-        title: context.l10n.t("provider.title"),
-        placeholder: Some(context.l10n.t("provider.placeholder")),
-        search_command: "fileSearch.search".to_string(),
-        open_command: Some("fileSearch.openPath".to_string()),
-        reveal_command: Some("fileSearch.revealPath".to_string()),
-        status_command: Some("fileSearch.getStatus".to_string()),
-        incremental_command: Some("fileSearch.incrementalIndex".to_string()),
-        rebuild_command: Some("fileSearch.rebuildIndex".to_string()),
-        priority: Some(100),
-    });
+    let provider_disp = obox
+        .search
+        .register_search_provider(&SearchProviderRegistration {
+            id: "file-search.provider".to_string(),
+            title: context.l10n.t("provider.title"),
+            placeholder: Some(context.l10n.t("provider.placeholder")),
+            search_command: "fileSearch.search".to_string(),
+            open_command: Some("fileSearch.openPath".to_string()),
+            reveal_command: Some("fileSearch.revealPath".to_string()),
+            status_command: Some("fileSearch.getStatus".to_string()),
+            incremental_command: Some("fileSearch.incrementalIndex".to_string()),
+            rebuild_command: Some("fileSearch.rebuildIndex".to_string()),
+            priority: Some(100),
+        });
     context.subscriptions.push(provider_disp);
 
     context.logger.info(
@@ -2399,41 +1252,4 @@ pub unsafe extern "C" fn obox_ext_invoke_command(
 #[no_mangle]
 pub unsafe extern "C" fn obox_ext_free_string(ptr: *mut std::os::raw::c_char) {
     unsafe { obox_ext_sdk::free_c_string(ptr) };
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snapshots_share_records_and_preserve_search() {
-        let entry = EntryData::from_raw("Docs/报告.TXT".into(), false, "txt".into(), 42, 7);
-        let snapshot = Arc::clone(&entry);
-        assert!(Arc::ptr_eq(&snapshot, &entry));
-        assert_eq!(entry.name(), "报告.TXT");
-        assert_eq!(entry.name_lower(), "报告.txt");
-        assert!(score_entry_fast(&snapshot, &parse_query("报告")).is_some());
-        assert_eq!(entry.path_lower(), "docs/报告.txt");
-        let folded = EntryData::from_raw("docs/x".into(), true, String::new(), 0, 0);
-        assert!(folded.normalized.is_none());
-    }
-
-    #[test]
-    fn cache_round_trip() {
-        let cache = std::env::temp_dir().join(format!("obox-test-{}.bin", std::process::id()));
-        let entries = vec![EntryData::from_raw("docs/ABC.txt".into(), false, "txt".into(), 123, 45)];
-        let meta = PersistedMeta {
-            last_full_build_ms: 1, last_build_ms: 2, last_build_mode: MODE_FULL,
-            last_duration_ms: 3.0, last_added: 1, last_updated: 0, last_removed: 0,
-            roots: &[], dir_mtimes: &HashMap::new(), entries: &entries,
-        };
-        save_index_to_disk(&cache, &meta).unwrap();
-        let loaded = load_index_from_disk(&cache, &AtomicBool::new(false)).unwrap();
-        fs::remove_file(cache).unwrap();
-        assert_eq!(loaded.entries.len(), 1);
-        let entry = &loaded.entries[0];
-        assert_eq!(entry.name(), "ABC.txt");
-        assert_eq!(entry.name_lower(), "abc.txt");
-        assert_eq!(entry.size, 123);
-    }
 }

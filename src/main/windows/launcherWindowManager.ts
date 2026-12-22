@@ -28,6 +28,11 @@ export function createLauncherWindowManager(deps: {
 }) {
   let launcherWindow: ElectronBrowserWindow | null = null;
   let readyLoaded = false;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const cancelIdleRelease = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = null;
+  };
   let lastAppliedHeight = LAUNCHER_INITIAL_HEIGHT;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -182,6 +187,7 @@ export function createLauncherWindowManager(deps: {
       if (launcherWindow) captureCurrentPosition(launcherWindow);
     });
     launcherWindow.on('closed', () => {
+      cancelIdleRelease();
       launcherWindow = null;
       readyLoaded = false;
     });
@@ -202,6 +208,7 @@ export function createLauncherWindowManager(deps: {
     },
 
     async show(): Promise<void> {
+      cancelIdleRelease();
       const win = await ensureCreated();
       const { x, y } = resolvePosition();
       win.setPosition(x, y, false);
@@ -220,6 +227,15 @@ export function createLauncherWindowManager(deps: {
         if (launcherWindow.isVisible()) {
           launcherWindow.hide();
         }
+        // Keep rapid toggles responsive, but release the hidden renderer after idle.
+        cancelIdleRelease();
+        const hidden = launcherWindow;
+        idleTimer = setTimeout(() => {
+          idleTimer = null;
+          if (launcherWindow === hidden && !hidden.isDestroyed() && !hidden.isVisible()) {
+            hidden.destroy();
+          }
+        }, 60_000);
       }
     },
 
@@ -230,6 +246,7 @@ export function createLauncherWindowManager(deps: {
     },
 
     destroy(): void {
+      cancelIdleRelease();
       if (saveTimer) {
         clearTimeout(saveTimer);
         saveTimer = null;

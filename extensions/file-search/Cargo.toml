@@ -1,6 +1,6 @@
 [package]
 name = "file-search"
-version = "1.0.0"
+version = "1.0.2"
 edition = "2021"
 description = "Installable Rust native Everything-style full-disk file search extension for obox"
 
@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 obox-ext-sdk = { path = "../../libs/ext-sdk" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
 opt-level = 3
