@@ -1,6 +1,5 @@
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::time::Instant;
@@ -146,11 +145,11 @@ fn draw_line_aa(
 }
 
 fn fill_background(buf: &mut [u8], width: u32, bg_rgba: [u8; 4]) {
-    buf.par_chunks_exact_mut((width as usize) * 4).for_each(|row| {
+    for row in buf.chunks_exact_mut((width as usize) * 4) {
         for px in row.chunks_exact_mut(4) {
             px.copy_from_slice(&bg_rgba);
         }
-    });
+    }
 }
 
 fn draw_waveform_grid(buf: &mut [u8], rect: &PlotRect, grid_rgba: [u8; 4]) {
@@ -413,25 +412,23 @@ pub fn render_heatmap_offscreen(opts: &HeatmapRenderOptions) -> Result<Offscreen
     let colormap = opts.colormap.as_str();
     let values = &opts.values;
 
-    rgba.par_chunks_exact_mut((width as usize) * 4)
-        .enumerate()
-        .for_each(|(py, row_buf)| {
-            let gy = if height > 1 {
-                (py as f64 / (height - 1) as f64) * (rows.saturating_sub(1)) as f64
+    for (py, row_buf) in rgba.chunks_exact_mut((width as usize) * 4).enumerate() {
+        let gy = if height > 1 {
+            (py as f64 / (height - 1) as f64) * (rows.saturating_sub(1)) as f64
+        } else {
+            0.0
+        };
+        for px in 0..(width as usize) {
+            let gx = if width > 1 {
+                (px as f64 / (width - 1) as f64) * (cols.saturating_sub(1)) as f64
             } else {
                 0.0
             };
-            for px in 0..(width as usize) {
-                let gx = if width > 1 {
-                    (px as f64 / (width - 1) as f64) * (cols.saturating_sub(1)) as f64
-                } else {
-                    0.0
-                };
-                let v = sample_bilinear_matrix(values, cols, rows, gx, gy);
-                let color = sample_colormap(colormap, (v - min_v) / span);
-                row_buf[px * 4..px * 4 + 4].copy_from_slice(&color);
-            }
-        });
+            let v = sample_bilinear_matrix(values, cols, rows, gx, gy);
+            let color = sample_colormap(colormap, (v - min_v) / span);
+            row_buf[px * 4..px * 4 + 4].copy_from_slice(&color);
+        }
+    }
 
     Ok(OffscreenFrame {
         width,
@@ -444,38 +441,41 @@ pub fn render_heatmap_offscreen(opts: &HeatmapRenderOptions) -> Result<Offscreen
 
 fn resize_rgba_bilinear(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
     let mut resized = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
-    resized
-        .par_chunks_exact_mut((dst_w as usize) * 4)
-        .enumerate()
-        .for_each(|(y, row_out)| {
-            let sy = if dst_h > 1 {
-                (y as f64 / (dst_h - 1) as f64) * (src_h.saturating_sub(1)) as f64
+    for (y, row_out) in resized.chunks_exact_mut((dst_w as usize) * 4).enumerate() {
+        let sy = if dst_h > 1 {
+            (y as f64 / (dst_h - 1) as f64) * (src_h.saturating_sub(1)) as f64
+        } else {
+            0.0
+        };
+        let y0 = (sy.floor() as u32).min(src_h - 1);
+        let y1 = (y0 + 1).min(src_h - 1);
+        let fy = sy - y0 as f64;
+        for x in 0..dst_w {
+            let sx = if dst_w > 1 {
+                (x as f64 / (dst_w - 1) as f64) * (src_w.saturating_sub(1)) as f64
             } else {
                 0.0
             };
-            let y0 = (sy.floor() as u32).min(src_h - 1);
-            let y1 = (y0 + 1).min(src_h - 1);
-            let fy = sy - y0 as f64;
-            for x in 0..dst_w {
-                let sx = if dst_w > 1 {
-                    (x as f64 / (dst_w - 1) as f64) * (src_w.saturating_sub(1)) as f64
-                } else {
-                    0.0
-                };
-                let x0 = (sx.floor() as u32).min(src_w - 1);
-                let x1 = (x0 + 1).min(src_w - 1);
-                let fx = sx - x0 as f64;
+            let x0 = (sx.floor() as u32).min(src_w - 1);
+            let x1 = (x0 + 1).min(src_w - 1);
+            let fx = sx - x0 as f64;
 
-                let (i00, i10) = (((y0 * src_w + x0) * 4) as usize, ((y0 * src_w + x1) * 4) as usize);
-                let (i01, i11) = (((y1 * src_w + x0) * 4) as usize, ((y1 * src_w + x1) * 4) as usize);
-                let out_idx = (x * 4) as usize;
-                for c in 0..4 {
-                    let top = src[i00 + c] as f64 + (src[i10 + c] as f64 - src[i00 + c] as f64) * fx;
-                    let bot = src[i01 + c] as f64 + (src[i11 + c] as f64 - src[i01 + c] as f64) * fx;
-                    row_out[out_idx + c] = clamp_u8(top + (bot - top) * fy);
-                }
+            let (i00, i10) = (
+                ((y0 * src_w + x0) * 4) as usize,
+                ((y0 * src_w + x1) * 4) as usize,
+            );
+            let (i01, i11) = (
+                ((y1 * src_w + x0) * 4) as usize,
+                ((y1 * src_w + x1) * 4) as usize,
+            );
+            let out_idx = (x * 4) as usize;
+            for c in 0..4 {
+                let top = src[i00 + c] as f64 + (src[i10 + c] as f64 - src[i00 + c] as f64) * fx;
+                let bot = src[i01 + c] as f64 + (src[i11 + c] as f64 - src[i01 + c] as f64) * fx;
+                row_out[out_idx + c] = clamp_u8(top + (bot - top) * fy);
             }
-        });
+        }
+    }
     resized
 }
 
@@ -483,7 +483,7 @@ fn apply_color_adjustments(work: &mut [u8], opts: &ImageFilterOptions) {
     let brightness_offset = opts.brightness.clamp(-1.0, 1.0) * 255.0;
     let contrast = opts.contrast.clamp(0.0, 3.0);
 
-    work.par_chunks_exact_mut(4).for_each(|px| {
+    for px in work.chunks_exact_mut(4) {
         let mut r = ((px[0] as f64 - 128.0) * contrast + 128.0) + brightness_offset;
         let mut g = ((px[1] as f64 - 128.0) * contrast + 128.0) + brightness_offset;
         let mut b = ((px[2] as f64 - 128.0) * contrast + 128.0) + brightness_offset;
@@ -499,37 +499,35 @@ fn apply_color_adjustments(work: &mut [u8], opts: &ImageFilterOptions) {
         px[0] = clamp_u8(r);
         px[1] = clamp_u8(g);
         px[2] = clamp_u8(b);
-    });
+    }
 }
 
 fn apply_box_blur(work: &mut [u8], width: u32, height: u32, radius: i32) {
     let src_copy = work.to_vec();
     let (w, h) = (width as i32, height as i32);
 
-    work.par_chunks_exact_mut((width as usize) * 4)
-        .enumerate()
-        .for_each(|(y, row_out)| {
-            let yi = y as i32;
-            for x in 0..w {
-                let mut sum = [0u32; 4];
-                let mut count = 0u32;
-                for dy in -radius..=radius {
-                    let ny = (yi + dy).clamp(0, h - 1);
-                    for dx in -radius..=radius {
-                        let nx = (x + dx).clamp(0, w - 1);
-                        let idx = ((ny * w + nx) * 4) as usize;
-                        for c in 0..4 {
-                            sum[c] += src_copy[idx + c] as u32;
-                        }
-                        count += 1;
+    for (y, row_out) in work.chunks_exact_mut((width as usize) * 4).enumerate() {
+        let yi = y as i32;
+        for x in 0..w {
+            let mut sum = [0u32; 4];
+            let mut count = 0u32;
+            for dy in -radius..=radius {
+                let ny = (yi + dy).clamp(0, h - 1);
+                for dx in -radius..=radius {
+                    let nx = (x + dx).clamp(0, w - 1);
+                    let idx = ((ny * w + nx) * 4) as usize;
+                    for c in 0..4 {
+                        sum[c] += src_copy[idx + c] as u32;
                     }
-                }
-                let out_idx = (x * 4) as usize;
-                for c in 0..4 {
-                    row_out[out_idx + c] = (sum[c] / count) as u8;
+                    count += 1;
                 }
             }
-        });
+            let out_idx = (x * 4) as usize;
+            for c in 0..4 {
+                row_out[out_idx + c] = (sum[c] / count) as u8;
+            }
+        }
+    }
 }
 
 /// Applies native multi-threaded RGBA offscreen image processing (bilinear resize, brightness/contrast, grayscale, invert, box blur).

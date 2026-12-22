@@ -78,7 +78,7 @@ function sendControlMessage(proc: ChildProcess, msg: Record<string, unknown>): b
   }
 }
 
-const POOL_IDLE_DESTROY_MS = 45_000;
+const POOL_IDLE_DESTROY_MS = 20_000;
 
 interface RecyclableChildBinding {
   windowId: string | null;
@@ -91,6 +91,7 @@ export function createChildWindowManager(deps: {
   preloadPath: string;
   rendererHtmlPath: string;
   getMainWindow: () => ElectronBrowserWindow | null;
+  onMemoryReclaimHint?: () => void;
 }) {
   const childWindows = new Map<string, ElectronBrowserWindow>();
   const floatingProcesses = new Map<string, ChildProcess>();
@@ -118,6 +119,7 @@ export function createChildWindowManager(deps: {
         binding.recyclable = false;
       }
       win.destroy();
+      deps.onMemoryReclaimHint?.();
     }
   };
 
@@ -150,6 +152,9 @@ export function createChildWindowManager(deps: {
       // Navigate to about:blank so previous micro-app DOM, iframes, media, and JS heap free immediately
       void win.loadURL('about:blank').catch(() => {});
       win.webContents.clearHistory?.();
+      void win.webContents.session?.clearCache?.().catch(() => {});
+      void win.webContents.session?.clearCodeCaches?.({}).catch(() => {});
+      deps.onMemoryReclaimHint?.();
     } catch {
       return false;
     }
@@ -330,6 +335,7 @@ export function createChildWindowManager(deps: {
             childWindows.delete(closedId);
             deps.getMainWindow()?.webContents.send('window:child-closed', closedId);
           }
+          deps.onMemoryReclaimHint?.();
         });
       }
 

@@ -22,6 +22,57 @@ interface ActivatedExtensionRecord {
   lastError?: string;
 }
 
+interface NativeReplayHandles {
+  statusBarItems: Map<string, ReturnType<OboxAPI['window']['createStatusBarItem']>>;
+  outputChannels: Map<string, ReturnType<OboxAPI['window']['createOutputChannel']>>;
+  webviewPanels: Map<string, ReturnType<OboxAPI['window']['createWebviewPanel']>>;
+  searchDisposables: Map<string, { dispose: () => void }>;
+}
+
+function createNativeReplayHandles(): NativeReplayHandles {
+  return {
+    statusBarItems: new Map(),
+    outputChannels: new Map(),
+    webviewPanels: new Map(),
+    searchDisposables: new Map(),
+  };
+}
+
+function disposeNativeReplayHandles(handles: NativeReplayHandles): void {
+  for (const item of handles.statusBarItems.values()) {
+    try {
+      item.dispose();
+    } catch {
+      // ignore
+    }
+  }
+  handles.statusBarItems.clear();
+  for (const ch of handles.outputChannels.values()) {
+    try {
+      ch.dispose();
+    } catch {
+      // ignore
+    }
+  }
+  handles.outputChannels.clear();
+  for (const panel of handles.webviewPanels.values()) {
+    try {
+      panel.dispose();
+    } catch {
+      // ignore
+    }
+  }
+  handles.webviewPanels.clear();
+  for (const disp of handles.searchDisposables.values()) {
+    try {
+      disp.dispose();
+    } catch {
+      // ignore
+    }
+  }
+  handles.searchDisposables.clear();
+}
+
 function buildNativeContextSnapshot(
   rec: ExtensionRecord,
   ctx: ExtensionContext,
@@ -35,6 +86,35 @@ function buildNativeContextSnapshot(
   const locale = oboxApi.env.language;
   const l10nBundle =
     rec.manifest.i18nBundles?.[locale] ?? rec.manifest.i18nBundles?.['en-US'] ?? {};
+
+  const activeTheme = oboxApi.themes.getActiveTheme();
+  const themes = oboxApi.themes.getAll().map((t) => ({
+    id: t.id,
+    label: t.label,
+    type: t.type,
+    tokens: t.tokens,
+  }));
+  const apps = oboxApi.apps.getAll().map((entry) => ({
+    id: entry.app.id,
+    name: entry.app.name,
+    shortDescription: entry.app.shortDescription,
+    icon: entry.app.icon,
+    extensionId: entry.extensionId,
+    extensionName: entry.extensionName,
+  }));
+  const extensions = oboxApi.extensions.all.map((ext) => ({
+    id: ext.id,
+    extensionName: ext.extensionName,
+    author: ext.author,
+    isSystem: ext.isSystem,
+    extensionPath: ext.extensionPath,
+    isActive: ext.isActive,
+  }));
+  const openWindows = oboxApi.window.getOpenWindows().map((w) => ({
+    id: w.id,
+    title: w.title,
+    target: w.target,
+  }));
 
   return JSON.stringify({
     extensionId: rec.manifest.id,
@@ -51,6 +131,32 @@ function buildNativeContextSnapshot(
     secrets: {},
     settings,
     l10nBundle,
+    extensionsPath: oboxApi.workspace.extensionsPath,
+    userExtensionsPath: oboxApi.workspace.userExtensionsPath,
+    machineId: oboxApi.env.machineId,
+    sessionId: oboxApi.env.sessionId,
+    extensionMode: ctx.extensionMode,
+    activeTheme: {
+      id: activeTheme.id,
+      label: activeTheme.label,
+      type: activeTheme.type,
+      tokens: activeTheme.tokens,
+    },
+    themes,
+    apps,
+    extensions,
+    commands: [],
+    searchProviders: oboxApi.search.getProviders(),
+    windowState: oboxApi.window.state,
+    defaultSettings: {},
+    openWindows,
+    packageJson: {
+      id: rec.manifest.id,
+      name: rec.manifest.name,
+      version: rec.manifest.version,
+      author: rec.manifest.author,
+      runtime: rec.manifest.runtime,
+    },
   });
 }
 
@@ -59,6 +165,7 @@ function replayNativeHostCalls(
   calls: NativeHostCall[],
   ctx: ExtensionContext,
   oboxApi: OboxAPI,
+  handles: NativeReplayHandles,
 ): void {
   for (const call of calls) {
     let params: Record<string, unknown> = {};
@@ -70,25 +177,241 @@ function replayNativeHostCalls(
     }
 
     switch (call.method) {
-      case 'window.showInformationMessage':
-        void oboxApi.window.showInformationMessage(String(params.message ?? ''));
-        break;
-      case 'window.showWarningMessage':
-        void oboxApi.window.showWarningMessage(String(params.message ?? ''));
-        break;
-      case 'window.showErrorMessage':
-        void oboxApi.window.showErrorMessage(String(params.message ?? ''));
-        break;
-      case 'window.upsertStatusBarItem': {
-        const item = oboxApi.window.createStatusBarItem(undefined, 0);
-        item.text = String(params.text ?? '');
-        if (typeof params.tooltip === 'string') item.tooltip = params.tooltip;
-        item.show();
-        ctx.subscriptions.push(item);
+      // ---------------- Window ----------------
+      case 'window.showInformationMessage': {
+        const items = Array.isArray(params.items)
+          ? params.items.map((x) => String(x))
+          : [];
+        void oboxApi.window.showInformationMessage(String(params.message ?? ''), ...items);
         break;
       }
+      case 'window.showWarningMessage': {
+        const items = Array.isArray(params.items)
+          ? params.items.map((x) => String(x))
+          : [];
+        void oboxApi.window.showWarningMessage(String(params.message ?? ''), ...items);
+        break;
+      }
+      case 'window.showErrorMessage': {
+        const items = Array.isArray(params.items)
+          ? params.items.map((x) => String(x))
+          : [];
+        void oboxApi.window.showErrorMessage(String(params.message ?? ''), ...items);
+        break;
+      }
+      case 'window.setStatusBarMessage': {
+        const text = String(params.text ?? '');
+        const timeout =
+          typeof params.hideAfterTimeout === 'number' ? params.hideAfterTimeout : undefined;
+        const disp = oboxApi.window.setStatusBarMessage(text, timeout);
+        ctx.subscriptions.push(disp);
+        break;
+      }
+      case 'window.upsertStatusBarItem': {
+        const id = String(params.id ?? `${extId}-sb`);
+        let item = handles.statusBarItems.get(id);
+        if (!item) {
+          const alignment =
+            params.alignment === 'right'
+              ? oboxApi.StatusBarAlignment.Right
+              : oboxApi.StatusBarAlignment.Left;
+          const priority = typeof params.priority === 'number' ? params.priority : 0;
+          item = oboxApi.window.createStatusBarItem(alignment, priority);
+          handles.statusBarItems.set(id, item);
+          ctx.subscriptions.push(item);
+        }
+        item.text = String(params.text ?? '');
+        if (typeof params.tooltip === 'string') item.tooltip = params.tooltip;
+        if (typeof params.icon === 'string') item.icon = params.icon;
+        if (typeof params.command === 'string') item.command = params.command;
+        if (Array.isArray(params.commandArgs)) item.commandArgs = params.commandArgs;
+        if (params.visible === false) item.hide();
+        else item.show();
+        break;
+      }
+      case 'window.hideStatusBarItem': {
+        const item = handles.statusBarItems.get(String(params.id ?? ''));
+        item?.hide();
+        break;
+      }
+      case 'window.disposeStatusBarItem': {
+        const id = String(params.id ?? '');
+        const item = handles.statusBarItems.get(id);
+        if (item) {
+          item.dispose();
+          handles.statusBarItems.delete(id);
+        }
+        break;
+      }
+      case 'window.showQuickPick': {
+        const items = Array.isArray(params.items) ? params.items : [];
+        const options =
+          params.options && typeof params.options === 'object'
+            ? (params.options as Parameters<OboxAPI['window']['showQuickPick']>[1])
+            : undefined;
+        void oboxApi.window.showQuickPick(items as never[], options);
+        break;
+      }
+      case 'window.showInputBox': {
+        const options =
+          params.options && typeof params.options === 'object'
+            ? (params.options as Parameters<OboxAPI['window']['showInputBox']>[0])
+            : undefined;
+        void oboxApi.window.showInputBox(options);
+        break;
+      }
+      case 'window.showOpenDialog': {
+        const options =
+          params.options && typeof params.options === 'object'
+            ? (params.options as Parameters<OboxAPI['window']['showOpenDialog']>[0])
+            : undefined;
+        void oboxApi.window.showOpenDialog(options);
+        break;
+      }
+      case 'window.showSaveDialog': {
+        const options =
+          params.options && typeof params.options === 'object'
+            ? (params.options as Parameters<OboxAPI['window']['showSaveDialog']>[0])
+            : undefined;
+        void oboxApi.window.showSaveDialog(options);
+        break;
+      }
+      case 'window.createOutputChannel': {
+        const name = String(params.name ?? extId);
+        if (!handles.outputChannels.has(name)) {
+          const ch = oboxApi.window.createOutputChannel(name);
+          handles.outputChannels.set(name, ch);
+          ctx.subscriptions.push(ch);
+        }
+        break;
+      }
+      case 'window.outputChannel.append': {
+        const name = String(params.name ?? extId);
+        let ch = handles.outputChannels.get(name);
+        if (!ch) {
+          ch = oboxApi.window.createOutputChannel(name);
+          handles.outputChannels.set(name, ch);
+          ctx.subscriptions.push(ch);
+        }
+        ch.append(String(params.value ?? ''));
+        break;
+      }
+      case 'window.outputChannel.appendLine': {
+        const name = String(params.name ?? extId);
+        let ch = handles.outputChannels.get(name);
+        if (!ch) {
+          ch = oboxApi.window.createOutputChannel(name);
+          handles.outputChannels.set(name, ch);
+          ctx.subscriptions.push(ch);
+        }
+        ch.appendLine(String(params.value ?? ''));
+        break;
+      }
+      case 'window.outputChannel.clear':
+        handles.outputChannels.get(String(params.name ?? extId))?.clear();
+        break;
+      case 'window.outputChannel.show':
+        handles.outputChannels
+          .get(String(params.name ?? extId))
+          ?.show(Boolean(params.preserveFocus));
+        break;
+      case 'window.outputChannel.hide':
+        handles.outputChannels.get(String(params.name ?? extId))?.hide();
+        break;
+      case 'window.outputChannel.dispose': {
+        const name = String(params.name ?? extId);
+        handles.outputChannels.get(name)?.dispose();
+        handles.outputChannels.delete(name);
+        break;
+      }
+      case 'window.createWebviewPanel': {
+        const id = String(params.id ?? `${extId}-webview`);
+        const panel = oboxApi.window.createWebviewPanel(
+          String(params.viewType ?? 'webview'),
+          String(params.title ?? 'Webview'),
+          params.options as Parameters<OboxAPI['window']['createWebviewPanel']>[2],
+        );
+        handles.webviewPanels.set(id, panel);
+        ctx.subscriptions.push(panel);
+        break;
+      }
+      case 'window.webview.setHtml': {
+        const panel = handles.webviewPanels.get(String(params.id ?? ''));
+        if (panel) panel.html = String(params.html ?? '');
+        break;
+      }
+      case 'window.openWindow': {
+        void oboxApi.window.openWindow({
+          id: typeof params.id === 'string' ? params.id : undefined,
+          title: String(params.title ?? 'obox'),
+          icon: typeof params.icon === 'string' ? params.icon : undefined,
+          target:
+            params.target === 'native' ||
+            params.target === 'floating' ||
+            params.target === 'modal' ||
+            params.target === 'embedded'
+              ? params.target
+              : 'floating',
+          width: typeof params.width === 'number' ? params.width : undefined,
+          height: typeof params.height === 'number' ? params.height : undefined,
+          minWidth: typeof params.minWidth === 'number' ? params.minWidth : undefined,
+          minHeight: typeof params.minHeight === 'number' ? params.minHeight : undefined,
+          x: typeof params.x === 'number' ? params.x : undefined,
+          y: typeof params.y === 'number' ? params.y : undefined,
+          resizable: typeof params.resizable === 'boolean' ? params.resizable : undefined,
+          alwaysOnTop: typeof params.alwaysOnTop === 'boolean' ? params.alwaysOnTop : undefined,
+          modal: typeof params.modal === 'boolean' ? params.modal : undefined,
+          frame: typeof params.frame === 'boolean' ? params.frame : undefined,
+          appId: typeof params.appId === 'string' ? params.appId : undefined,
+          url: typeof params.url === 'string' ? params.url : undefined,
+          html: typeof params.html === 'string' ? params.html : undefined,
+        });
+        break;
+      }
+      case 'window.closeWindow': {
+        const winId = String(params.windowId ?? params.id ?? '');
+        if (winId) {
+          void oboxApi.window.closeWindow(winId);
+          handles.webviewPanels.delete(winId);
+        }
+        break;
+      }
+      case 'window.focusWindow': {
+        const winId = String(params.id ?? '');
+        const found = oboxApi.window.getOpenWindows().find((w) => w.id === winId);
+        if (found) void found.focus();
+        break;
+      }
+      case 'window.updateWindow': {
+        const winId = String(params.id ?? '');
+        const found = oboxApi.window.getOpenWindows().find((w) => w.id === winId);
+        if (found) {
+          if (typeof params.title === 'string') void found.setTitle(params.title);
+          if (typeof params.alwaysOnTop === 'boolean') void found.setAlwaysOnTop(params.alwaysOnTop);
+          if (params.action === 'minimize') void found.minimize();
+          if (params.action === 'maximize') void found.maximize();
+        }
+        break;
+      }
+      case 'window.postMessage': {
+        const winId = String(params.id ?? '');
+        const found = oboxApi.window.getOpenWindows().find((w) => w.id === winId);
+        if (found) void found.postMessage(params.message);
+        else {
+          const panel = handles.webviewPanels.get(winId);
+          if (panel) void panel.postMessage(params.message);
+        }
+        break;
+      }
+
+      // ---------------- Context: GlobalState / Secrets / Logger ----------------
       case 'context.globalState.update':
         void ctx.globalState.update(String(params.key ?? ''), params.value);
+        break;
+      case 'context.globalState.setKeysForSync':
+        if (Array.isArray(params.keys)) {
+          ctx.globalState.setKeysForSync(params.keys.map((k) => String(k)));
+        }
         break;
       case 'context.secrets.store':
         void ctx.secrets.store(String(params.key ?? ''), String(params.value ?? ''));
@@ -106,10 +429,20 @@ function replayNativeHostCalls(
         else ctx.logger.info(msg);
         break;
       }
+
+      // ---------------- Workspace & Extensions ----------------
       case 'workspace.updateConfiguration':
         void oboxApi.workspace
           .getConfiguration()
           .update(String(params.key ?? ''), params.value);
+        break;
+      case 'extensions.rescan':
+        void oboxApi.extensions.rescan();
+        break;
+
+      // ---------------- Env ----------------
+      case 'env.clipboard.writeText':
+        void oboxApi.env.clipboard.writeText(String(params.value ?? ''));
         break;
       case 'env.openExternal':
         void oboxApi.env.openExternal(String(params.url ?? ''));
@@ -120,6 +453,11 @@ function replayNativeHostCalls(
       case 'env.showItemInFolder':
         void oboxApi.env.showItemInFolder(String(params.path ?? ''));
         break;
+      case 'env.launchMstsc':
+        void oboxApi.env.launchMstsc(params as never);
+        break;
+
+      // ---------------- Apps & Themes ----------------
       case 'apps.open': {
         const mode =
           params.mode === 'window' || params.mode === 'modal' || params.mode === 'embedded'
@@ -128,9 +466,17 @@ function replayNativeHostCalls(
         void oboxApi.apps.open(String(params.appId ?? ''), mode);
         break;
       }
+      case 'apps.pin':
+        oboxApi.apps.pin(String(params.appId ?? ''));
+        break;
+      case 'apps.unpin':
+        oboxApi.apps.unpin(String(params.appId ?? ''));
+        break;
       case 'themes.setTheme':
         oboxApi.themes.setTheme(String(params.themeId ?? ''));
         break;
+
+      // ---------------- Commands & Search ----------------
       case 'commands.executeCommand': {
         const cmd = String(params.command ?? '');
         const cmdArgs = Array.isArray(params.args) ? params.args : [];
@@ -141,6 +487,7 @@ function replayNativeHostCalls(
         const id = String(params.id ?? '');
         const searchCommand = String(params.searchCommand ?? '');
         if (id && searchCommand) {
+          handles.searchDisposables.get(id)?.dispose();
           const provider: SearchProviderContribution = {
             id,
             title: String(params.title ?? id),
@@ -161,10 +508,112 @@ function replayNativeHostCalls(
             extensionId: extId,
           };
           const disp = oboxApi.search.registerSearchProvider(provider);
+          handles.searchDisposables.set(id, disp);
           ctx.subscriptions.push(disp);
         }
         break;
       }
+      case 'search.unregisterSearchProvider': {
+        const id = String(params.id ?? '');
+        handles.searchDisposables.get(id)?.dispose();
+        handles.searchDisposables.delete(id);
+        break;
+      }
+
+      // ---------------- Debug ----------------
+      case 'debug.startDebugging':
+        void oboxApi.debug.startDebugging(
+          String(params.extensionId ?? extId),
+          params.config as Parameters<OboxAPI['debug']['startDebugging']>[1],
+        );
+        break;
+      case 'debug.stopDebugging':
+        void oboxApi.debug.stopDebugging(
+          typeof params.sessionId === 'string' ? params.sessionId : undefined,
+        );
+        break;
+      case 'debug.log': {
+        const level = String(params.level ?? 'info');
+        const safeLevel =
+          level === 'trace' ||
+          level === 'debug' ||
+          level === 'info' ||
+          level === 'warn' ||
+          level === 'error'
+            ? level
+            : 'info';
+        oboxApi.debug.log(
+          String(params.extensionId ?? extId),
+          safeLevel,
+          String(params.message ?? ''),
+          params.data,
+          typeof params.durationMs === 'number' ? params.durationMs : undefined,
+        );
+        break;
+      }
+      case 'debug.clearLogs':
+        oboxApi.debug.clearLogs(
+          typeof params.extensionId === 'string' ? params.extensionId : undefined,
+        );
+        break;
+      case 'debug.reloadExtension':
+        void oboxApi.debug.reloadExtension(String(params.extensionId ?? extId));
+        break;
+      case 'debug.evaluateCommand': {
+        const cmd = String(params.commandId ?? '');
+        const cmdArgs = Array.isArray(params.args) ? params.args : [];
+        if (cmd) void oboxApi.debug.evaluateCommand(cmd, ...cmdArgs);
+        break;
+      }
+      case 'debug.openDevTools':
+        void oboxApi.debug.openDevTools(
+          params.mode === 'right' ||
+            params.mode === 'bottom' ||
+            params.mode === 'undocked' ||
+            params.mode === 'detach'
+            ? params.mode
+            : undefined,
+        );
+        break;
+      case 'debug.toggleDevTools':
+        void oboxApi.debug.toggleDevTools();
+        break;
+      case 'debug.openDebugPanel':
+        oboxApi.debug.openDebugPanel(
+          typeof params.extensionId === 'string' ? params.extensionId : undefined,
+        );
+        break;
+      case 'debug.closeDebugPanel':
+        oboxApi.debug.closeDebugPanel();
+        break;
+
+      // ---------------- Native Tasks (from Python extensions) ----------------
+      case 'native.tasks.submit':
+        void oboxApi.native.tasks.submit(String(params.kind ?? ''), params.payload);
+        break;
+      case 'native.tasks.cancel':
+        void oboxApi.native.tasks.cancel(String(params.taskId ?? ''));
+        break;
+      case 'native.tasks.clearFinished':
+        void oboxApi.native.tasks.clearFinished();
+        break;
+
+      // ---------------- Python Matplotlib ----------------
+      case 'python.matplotlib.toolbarAction':
+        if (
+          params.action === 'home' ||
+          params.action === 'back' ||
+          params.action === 'forward' ||
+          params.action === 'pan' ||
+          params.action === 'zoom'
+        ) {
+          void oboxApi.python.matplotlib.toolbarAction(params.action);
+        }
+        break;
+      case 'python.matplotlib.toggleGrid':
+        void oboxApi.python.matplotlib.toggleGrid(Boolean(params.enabled));
+        break;
+
       default:
         break;
     }
@@ -288,7 +737,8 @@ export function useExtensionLifecycle(deps: {
             );
           }
 
-          replayNativeHostCalls(extId, outcome.hostCalls ?? [], ctx, oboxApi);
+          const replayHandles = createNativeReplayHandles();
+          replayNativeHostCalls(extId, outcome.hostCalls ?? [], ctx, oboxApi, replayHandles);
 
           let lastSentContextJson = contextJson;
           for (const cmdId of outcome.registeredCommands ?? []) {
@@ -311,7 +761,7 @@ export function useExtensionLifecycle(deps: {
                 contextJson: changedCtx,
               });
               if (cmdRes.hostCalls && cmdRes.hostCalls.length > 0) {
-                replayNativeHostCalls(extId, cmdRes.hostCalls, ctx, oboxApi);
+                replayNativeHostCalls(extId, cmdRes.hostCalls, ctx, oboxApi, replayHandles);
               }
               if (!cmdRes.ok) {
                 throw new Error(cmdRes.error || `Native command "${cmdId}" failed`);
@@ -342,8 +792,9 @@ export function useExtensionLifecycle(deps: {
               runtime,
             });
             if (res.hostCalls && res.hostCalls.length > 0) {
-              replayNativeHostCalls(extId, res.hostCalls, ctx, oboxApi);
+              replayNativeHostCalls(extId, res.hostCalls, ctx, oboxApi, replayHandles);
             }
+            disposeNativeReplayHandles(replayHandles);
           };
 
           record.activated = true;

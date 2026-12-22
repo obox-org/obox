@@ -10,6 +10,5 @@ obox-fs = { path = "../fs-ops" }
 obox-oix = { path = "../oix" }
 obox-render = { path = "../render" }
 obox-scanner = { path = "../scanner" }
-rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

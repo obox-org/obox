@@ -51,6 +51,124 @@ thread_local! {
     static ACTIVE_CALL: RefCell<Option<ActiveCallState>> = const { RefCell::new(None) };
 }
 
+fn sanitize_db_filename(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let cleaned: String = trimmed
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed_dots = cleaned.trim_start_matches('.');
+    if trimmed_dots.is_empty() {
+        "data.db".to_string()
+    } else if trimmed_dots.ends_with(".db") || trimmed_dots.ends_with(".sqlite") {
+        trimmed_dots.to_string()
+    } else {
+        format!("{trimmed_dots}.db")
+    }
+}
+
+fn resolve_ext_db_path(state: &ActiveCallState, params: &Value) -> Result<PathBuf, String> {
+    let base_str = if !state.snapshot.extension_path.is_empty() {
+        state.snapshot.extension_path.as_str()
+    } else if !state.snapshot.global_storage_path.is_empty() {
+        state.snapshot.global_storage_path.as_str()
+    } else {
+        return Err("Extension directory is not configured for local SQLite storage".to_string());
+    };
+    let db_name = params
+        .get("dbName")
+        .and_then(Value::as_str)
+        .unwrap_or("data.db");
+    Ok(PathBuf::from(base_str).join(sanitize_db_filename(db_name)))
+}
+
+fn fuzzy_score(query_lower: &str, haystack_lower: &str) -> Option<f64> {
+    if query_lower.is_empty() {
+        return Some(1.0);
+    }
+    if haystack_lower == query_lower {
+        return Some(1000.0);
+    }
+    if let Some(pos) = haystack_lower.find(query_lower) {
+        return Some(500.0 - (pos as f64).min(400.0));
+    }
+    let mut score = 0.0;
+    let mut consecutive = 0.0;
+    let mut h_chars = haystack_lower.chars().peekable();
+    for q in query_lower.chars() {
+        let mut matched = false;
+        while let Some(h) = h_chars.next() {
+            if h == q {
+                consecutive += 1.0;
+                score += 10.0 + consecutive * 4.0;
+                matched = true;
+                break;
+            }
+            consecutive = 0.0;
+        }
+        if !matched {
+            return None;
+        }
+    }
+    Some(score)
+}
+
+fn lttb_downsample_native(xs: &[f64], ys: &[f64], threshold: usize) -> (Vec<f64>, Vec<f64>) {
+    let n = xs.len().min(ys.len());
+    if threshold >= n || threshold < 3 {
+        return (xs[..n].to_vec(), ys[..n].to_vec());
+    }
+    let mut out_x = Vec::with_capacity(threshold);
+    let mut out_y = Vec::with_capacity(threshold);
+    let bucket_size = (n - 2) as f64 / (threshold - 2) as f64;
+    let mut a: usize = 0;
+    out_x.push(xs[0]);
+    out_y.push(ys[0]);
+
+    for i in 0..(threshold - 2) {
+        let avg_start = (((i + 1) as f64) * bucket_size).floor() as usize + 1;
+        let avg_end = ((((i + 2) as f64) * bucket_size).floor() as usize + 1).min(n);
+        let avg_len = avg_end.saturating_sub(avg_start).max(1) as f64;
+        let mut avg_x = 0.0;
+        let mut avg_y = 0.0;
+        for j in avg_start..avg_end {
+            avg_x += xs[j];
+            avg_y += ys[j];
+        }
+        avg_x /= avg_len;
+        avg_y /= avg_len;
+
+        let range_offs = ((i as f64) * bucket_size).floor() as usize + 1;
+        let range_to = (((i + 1) as f64) * bucket_size).floor() as usize + 1;
+        let range_to = range_to.min(n - 1).max(range_offs + 1);
+
+        let ax = xs[a];
+        let ay = ys[a];
+        let mut max_area = -1.0_f64;
+        let mut next_a = range_offs;
+        for j in range_offs..range_to {
+            let area = ((ax - avg_x) * (ys[j] - ay) - (ax - xs[j]) * (avg_y - ay)).abs() * 0.5;
+            if area > max_area {
+                max_area = area;
+                next_a = j;
+            }
+        }
+        out_x.push(xs[next_a]);
+        out_y.push(ys[next_a]);
+        a = next_a;
+    }
+
+    out_x.push(xs[n - 1]);
+    out_y.push(ys[n - 1]);
+    (out_x, out_y)
+}
+
 unsafe extern "C" fn host_call_trampoline(
     method_ptr: *const c_char,
     params_ptr: *const c_char,
@@ -74,6 +192,7 @@ unsafe extern "C" fn host_call_trampoline(
         };
 
         match method.as_str() {
+            // ---------------- Context: GlobalState & Secrets ----------------
             "context.globalState.keys" => {
                 let keys: Vec<String> = state.snapshot.global_state.keys().cloned().collect();
                 json!({ "ok": true, "keys": keys })
@@ -140,6 +259,44 @@ unsafe extern "C" fn host_call_trampoline(
                 });
                 json!({ "ok": true })
             }
+
+            // ---------------- Commands ----------------
+            "commands.registerCommand" => {
+                if let Some(cmd) = params.get("command").and_then(Value::as_str) {
+                    if !cmd.is_empty() && !state.registered_commands.iter().any(|c| c == cmd) {
+                        state.registered_commands.push(cmd.to_string());
+                    }
+                }
+                json!({ "ok": true })
+            }
+            "commands.unregisterCommand" => {
+                if let Some(cmd) = params.get("command").and_then(Value::as_str) {
+                    state.registered_commands.retain(|c| c != cmd);
+                }
+                state.host_calls.push(NativeHostCall {
+                    method: method.clone(),
+                    params_json: params_str.clone(),
+                });
+                json!({ "ok": true })
+            }
+            "commands.getCommands" => {
+                let filter_internal = params
+                    .get("filterInternal")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let mut cmds: Vec<String> = state.snapshot.commands.clone();
+                for c in &state.registered_commands {
+                    if !cmds.iter().any(|x| x == c) {
+                        cmds.push(c.clone());
+                    }
+                }
+                if filter_internal {
+                    cmds.retain(|c| !c.starts_with('_'));
+                }
+                json!({ "ok": true, "commands": cmds })
+            }
+
+            // ---------------- Workspace Configuration & FileSystem ----------------
             "workspace.getConfiguration" => {
                 let key = params.get("key").and_then(Value::as_str).unwrap_or("");
                 let val = state
@@ -150,14 +307,444 @@ unsafe extern "C" fn host_call_trampoline(
                     .unwrap_or(Value::Null);
                 json!({ "ok": true, "value": val })
             }
-            "commands.registerCommand" => {
-                if let Some(cmd) = params.get("command").and_then(Value::as_str) {
-                    if !cmd.is_empty() && !state.registered_commands.iter().any(|c| c == cmd) {
-                        state.registered_commands.push(cmd.to_string());
-                    }
+            "workspace.updateConfiguration" => {
+                if let Some(key) = params.get("key").and_then(Value::as_str) {
+                    let val = params.get("value").cloned().unwrap_or(Value::Null);
+                    state.snapshot.settings.insert(key.to_string(), val);
                 }
+                state.host_calls.push(NativeHostCall {
+                    method: method.clone(),
+                    params_json: params_str.clone(),
+                });
                 json!({ "ok": true })
             }
+            "workspace.fs.readFile" => {
+                let target = params.get("path").and_then(Value::as_str).unwrap_or("");
+                match fs::read_to_string(target) {
+                    Ok(content) => json!({ "ok": true, "content": content }),
+                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                }
+            }
+            "workspace.fs.writeFile" => {
+                let target = params.get("path").and_then(Value::as_str).unwrap_or("");
+                let content = params.get("content").and_then(Value::as_str).unwrap_or("");
+                match obox_fs::write_file_atomic(Path::new(target), content.as_bytes()) {
+                    Ok(()) => json!({ "ok": true }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                }
+            }
+            "workspace.fs.stat" => {
+                let target = params.get("path").and_then(Value::as_str).unwrap_or("");
+                match obox_fs::stat_path(Path::new(target)) {
+                    Ok(info) => json!({
+                        "ok": true,
+                        "stat": {
+                            "isFile": info.is_file,
+                            "isDirectory": info.is_directory,
+                            "size": info.size,
+                            "ctime": info.ctime_ms,
+                            "mtime": info.mtime_ms
+                        }
+                    }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                }
+            }
+            "workspace.fs.readDirectory" => {
+                let target = params.get("path").and_then(Value::as_str).unwrap_or("");
+                match obox_fs::read_dir_entries(Path::new(target)) {
+                    Ok(entries) => {
+                        let mapped: Vec<Value> = entries
+                            .into_iter()
+                            .map(|e| json!({ "name": e.name, "type": e.entry_type }))
+                            .collect();
+                        json!({ "ok": true, "entries": mapped })
+                    }
+                    Err(e) => json!({ "ok": false, "error": e }),
+                }
+            }
+            "workspace.fs.createDirectory" => {
+                let target = params.get("path").and_then(Value::as_str).unwrap_or("");
+                match fs::create_dir_all(target) {
+                    Ok(()) => json!({ "ok": true }),
+                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                }
+            }
+            "workspace.fs.delete" => {
+                let target = params.get("path").and_then(Value::as_str).unwrap_or("");
+                let recursive = params
+                    .get("recursive")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let p = Path::new(target);
+                let res = if p.is_dir() {
+                    if recursive {
+                        fs::remove_dir_all(p)
+                    } else {
+                        fs::remove_dir(p)
+                    }
+                } else {
+                    fs::remove_file(p)
+                };
+                match res {
+                    Ok(()) => json!({ "ok": true }),
+                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                }
+            }
+
+            // ---------------- Snapshot Read Queries ----------------
+            "extensions.all" => {
+                json!({ "ok": true, "extensions": state.snapshot.extensions })
+            }
+            "extensions.getExtension" => {
+                let ext_id = params
+                    .get("extensionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let found = state
+                    .snapshot
+                    .extensions
+                    .iter()
+                    .find(|e| e.get("id").and_then(Value::as_str) == Some(ext_id))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                json!({ "ok": true, "extension": found })
+            }
+            "apps.getAll" => json!({ "ok": true, "apps": state.snapshot.apps }),
+            "themes.getAll" => json!({ "ok": true, "themes": state.snapshot.themes }),
+            "themes.getActiveTheme" => {
+                json!({ "ok": true, "theme": state.snapshot.active_theme })
+            }
+            "search.getProviders" => {
+                json!({ "ok": true, "providers": state.snapshot.search_providers })
+            }
+            "window.getOpenWindows" => {
+                json!({ "ok": true, "windows": state.snapshot.open_windows })
+            }
+
+            // ---------------- Local SQLite3 Database (`obox.db`) ----------------
+            "db.open" => match resolve_ext_db_path(state, &params) {
+                Ok(db_path) => match obox_sqlite::sqlite_open(&db_path) {
+                    Ok(opened) => json!({
+                        "ok": true,
+                        "dbPath": opened,
+                        "engine": "rust-sqlite"
+                    }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                },
+                Err(e) => json!({ "ok": false, "error": e }),
+            },
+            "db.exec" => match resolve_ext_db_path(state, &params) {
+                Ok(db_path) => {
+                    let sql = params.get("sql").and_then(Value::as_str).unwrap_or("");
+                    match obox_sqlite::sqlite_exec(&db_path, sql) {
+                        Ok(ok) => json!({ "ok": ok }),
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    }
+                }
+                Err(e) => json!({ "ok": false, "error": e }),
+            },
+            "db.run" => match resolve_ext_db_path(state, &params) {
+                Ok(db_path) => {
+                    let sql = params.get("sql").and_then(Value::as_str).unwrap_or("");
+                    let params_val = params.get("params").cloned().unwrap_or_else(|| json!([]));
+                    let p_str = params_val.to_string();
+                    match obox_sqlite::sqlite_run(&db_path, sql, Some(&p_str)) {
+                        Ok(res) => json!({
+                            "ok": true,
+                            "changes": res.changes,
+                            "lastInsertRowid": res.last_insert_rowid
+                        }),
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    }
+                }
+                Err(e) => json!({ "ok": false, "error": e }),
+            },
+            "db.query" => match resolve_ext_db_path(state, &params) {
+                Ok(db_path) => {
+                    let sql = params.get("sql").and_then(Value::as_str).unwrap_or("");
+                    let params_val = params.get("params").cloned().unwrap_or_else(|| json!([]));
+                    let p_str = params_val.to_string();
+                    match obox_sqlite::sqlite_query(&db_path, sql, Some(&p_str)) {
+                        Ok(rows_json) => {
+                            let rows: Value =
+                                serde_json::from_str(&rows_json).unwrap_or_else(|_| json!([]));
+                            json!({ "ok": true, "rows": rows })
+                        }
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    }
+                }
+                Err(e) => json!({ "ok": false, "error": e }),
+            },
+            "db.close" => match resolve_ext_db_path(state, &params) {
+                Ok(db_path) => match obox_sqlite::sqlite_close(&db_path) {
+                    Ok(closed) => json!({ "ok": closed }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                },
+                Err(e) => json!({ "ok": false, "error": e }),
+            },
+
+            // ---------------- Native (`obox.native`: info, tasks, render, compute) ----------------
+            "native.getInfo" => json!({
+                "available": true,
+                "version": env!("CARGO_PKG_VERSION"),
+                "os": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+                "crates": [
+                    "obox-ext-host",
+                    "obox-fs",
+                    "obox-render",
+                    "obox-sqlite",
+                    "obox-tasks"
+                ]
+            }),
+            "native.tasks.submit" => {
+                let kind = params
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let payload_json = params
+                    .get("payload")
+                    .filter(|v| !v.is_null())
+                    .map(|v| v.to_string());
+                match obox_tasks::submit_task(kind, payload_json) {
+                    Ok(snap) => serde_json::to_value(snap).unwrap_or_else(|_| json!({ "ok": true })),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                }
+            }
+            "native.tasks.get" => {
+                let task_id = params.get("taskId").and_then(Value::as_str).unwrap_or("");
+                let task = obox_tasks::get_task(task_id)
+                    .and_then(|s| serde_json::to_value(s).ok())
+                    .unwrap_or(Value::Null);
+                json!({ "ok": true, "task": task })
+            }
+            "native.tasks.list" => {
+                let tasks: Vec<Value> = obox_tasks::list_tasks()
+                    .into_iter()
+                    .filter_map(|s| serde_json::to_value(s).ok())
+                    .collect();
+                json!({ "ok": true, "tasks": tasks })
+            }
+            "native.tasks.cancel" => {
+                let task_id = params.get("taskId").and_then(Value::as_str).unwrap_or("");
+                json!({ "ok": true, "cancelled": obox_tasks::cancel_task(task_id) })
+            }
+            "native.tasks.clearFinished" => {
+                json!({ "ok": true, "cleared": obox_tasks::clear_finished_tasks() })
+            }
+            "native.render.waveform" => {
+                match serde_json::from_value::<obox_render::WaveformRenderOptions>(params.clone()) {
+                    Ok(opts) => match obox_render::render_waveform_offscreen(&opts) {
+                        Ok(frame) => serde_json::to_value(frame).unwrap_or(Value::Null),
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    },
+                    Err(e) => json!({ "ok": false, "error": format!("Invalid waveform options: {e}") }),
+                }
+            }
+            "native.render.heatmap" => {
+                match serde_json::from_value::<obox_render::HeatmapRenderOptions>(params.clone()) {
+                    Ok(opts) => match obox_render::render_heatmap_offscreen(&opts) {
+                        Ok(frame) => serde_json::to_value(frame).unwrap_or(Value::Null),
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    },
+                    Err(e) => json!({ "ok": false, "error": format!("Invalid heatmap options: {e}") }),
+                }
+            }
+            "native.render.processRgba" => {
+                let rgba: Vec<u8> = params
+                    .get("rgba")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_u64().map(|n| n as u8))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let width = params.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let height = params.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let opts_val = params.get("options").cloned().unwrap_or_else(|| json!({}));
+                match serde_json::from_value::<obox_render::ImageFilterOptions>(opts_val) {
+                    Ok(opts) => match obox_render::process_rgba_offscreen(&rgba, width, height, &opts)
+                    {
+                        Ok(frame) => serde_json::to_value(frame).unwrap_or(Value::Null),
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    },
+                    Err(e) => json!({ "ok": false, "error": format!("Invalid image filter options: {e}") }),
+                }
+            }
+            "native.render.encodePng" => {
+                let rgba: Vec<u8> = params
+                    .get("rgba")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_u64().map(|n| n as u8))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let width = params.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let height = params.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+                match obox_render::encode_rgba_to_png(&rgba, width, height) {
+                    Ok(png) => json!({ "ok": true, "png": png }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                }
+            }
+            "native.compute.getBackendInfo" => json!({
+                "backend": "rust-native",
+                "wasmAvailable": false,
+                "nativeAvailable": true,
+                "os": std::env::consts::OS,
+                "arch": std::env::consts::ARCH
+            }),
+            "native.compute.fuzzySearch" => {
+                let started = std::time::Instant::now();
+                let query = params
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_lowercase();
+                let limit = params
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(50) as usize;
+                let items = params
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut scored: Vec<(f64, String)> = Vec::new();
+                for item in &items {
+                    let id = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let label = item
+                        .get("label")
+                        .or_else(|| item.get("title"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let hay = format!(
+                        "{} {}",
+                        label,
+                        item.get("keywords")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                    )
+                    .to_lowercase();
+                    if let Some(score) = fuzzy_score(&query, &hay) {
+                        scored.push((score, id));
+                    }
+                }
+                scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                let matches: Vec<Value> = scored
+                    .into_iter()
+                    .take(limit)
+                    .map(|(score, id)| json!({ "id": id, "score": score }))
+                    .collect();
+                json!({
+                    "matches": matches,
+                    "backend": "rust-native",
+                    "durationMs": started.elapsed().as_secs_f64() * 1000.0
+                })
+            }
+            "native.compute.lttbDownsample" => {
+                let started = std::time::Instant::now();
+                let xs: Vec<f64> = params
+                    .get("xs")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_f64).collect())
+                    .unwrap_or_default();
+                let ys: Vec<f64> = params
+                    .get("ys")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_f64).collect())
+                    .unwrap_or_default();
+                let threshold = params
+                    .get("threshold")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(100) as usize;
+                let (ox, oy) = lttb_downsample_native(&xs, &ys, threshold);
+                json!({
+                    "xs": ox,
+                    "ys": oy,
+                    "backend": "rust-native",
+                    "durationMs": started.elapsed().as_secs_f64() * 1000.0
+                })
+            }
+            "native.compute.formatJson" => {
+                let started = std::time::Instant::now();
+                let raw = params.get("raw").and_then(Value::as_str).unwrap_or("");
+                match serde_json::from_str::<Value>(raw) {
+                    Ok(val) => {
+                        let formatted = serde_json::to_string_pretty(&val).unwrap_or_default();
+                        json!({
+                            "ok": true,
+                            "formatted": formatted,
+                            "backend": "rust-native",
+                            "durationMs": started.elapsed().as_secs_f64() * 1000.0
+                        })
+                    }
+                    Err(e) => json!({
+                        "ok": false,
+                        "error": e.to_string(),
+                        "backend": "rust-native",
+                        "durationMs": started.elapsed().as_secs_f64() * 1000.0
+                    }),
+                }
+            }
+            "native.compute.filterTextLines" => {
+                let started = std::time::Instant::now();
+                let text = params.get("text").and_then(Value::as_str).unwrap_or("");
+                let pattern = params.get("pattern").and_then(Value::as_str).unwrap_or("");
+                let case_sensitive = params
+                    .get("caseSensitive")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let max_matches = params
+                    .get("maxMatches")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1000) as usize;
+                let needle = if case_sensitive {
+                    pattern.to_string()
+                } else {
+                    pattern.to_lowercase()
+                };
+                let mut matched_lines: Vec<Value> = Vec::new();
+                for (idx, line) in text.lines().enumerate() {
+                    let hit = if needle.is_empty() {
+                        true
+                    } else if case_sensitive {
+                        line.contains(&needle)
+                    } else {
+                        line.to_lowercase().contains(&needle)
+                    };
+                    if hit {
+                        matched_lines.push(json!({ "lineNumber": idx + 1, "text": line }));
+                        if matched_lines.len() >= max_matches {
+                            break;
+                        }
+                    }
+                }
+                json!({
+                    "matches": matched_lines,
+                    "backend": "rust-native",
+                    "durationMs": started.elapsed().as_secs_f64() * 1000.0
+                })
+            }
+
+            // ---------------- Debug Runtime Metrics ----------------
+            "debug.getRuntimeMetrics" => json!({
+                "pid": std::process::id(),
+                "platform": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+                "activeExtensions": state.snapshot.extensions.len(),
+                "loadedRustExtensions": list_loaded_rust_extensions().len()
+            }),
+
+            // ---------------- Renderer / UI Mutations (queued for replayNativeHostCalls) ----------------
             _ => {
                 state.host_calls.push(NativeHostCall {
                     method: method.clone(),

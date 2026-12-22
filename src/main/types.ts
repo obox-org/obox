@@ -34,6 +34,7 @@ export interface ElectronBrowserWindow {
     clearHistory?: () => void;
     session?: {
       clearCache?: () => Promise<void>;
+      clearCodeCaches?: (options: Record<string, unknown>) => Promise<void>;
     };
     openDevTools?: (options?: { mode?: 'right' | 'bottom' | 'undocked' | 'detach' }) => void;
     closeDevTools?: () => void;
@@ -59,12 +60,19 @@ export interface ElectronTray {
   destroy: () => void;
 }
 
+export interface ElectronProcessMetric {
+  pid: number;
+  type: string;
+}
+
 export interface ElectronModule {
   app: {
     isPackaged: boolean;
     whenReady: () => Promise<void>;
     getPath: (name: string) => string;
     setPath?: (name: string, value: string) => void;
+    disableHardwareAcceleration?: () => void;
+    getAppMetrics?: () => ElectronProcessMetric[];
     commandLine?: {
       appendSwitch: (switchName: string, value?: string) => void;
     };
@@ -75,6 +83,12 @@ export interface ElectronModule {
     setAppUserModelId?: (id: string) => void;
     dock?: {
       setIcon: (image: ElectronNativeImage | string) => void;
+    };
+  };
+  session?: {
+    defaultSession?: {
+      clearCache?: () => Promise<void>;
+      clearCodeCaches?: (options: Record<string, unknown>) => Promise<void>;
     };
   };
   BrowserWindow: new (options: Record<string, unknown>) => ElectronBrowserWindow;

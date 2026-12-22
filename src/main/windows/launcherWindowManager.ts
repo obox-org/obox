@@ -25,6 +25,7 @@ export function createLauncherWindowManager(deps: {
   preloadPath: string;
   rendererHtmlPath: string;
   appIcon?: ElectronNativeImage | string | null;
+  onMemoryReclaimHint?: () => void;
 }) {
   let launcherWindow: ElectronBrowserWindow | null = null;
   let readyLoaded = false;
@@ -230,15 +231,17 @@ export function createLauncherWindowManager(deps: {
         if (launcherWindow.isVisible()) {
           launcherWindow.hide();
         }
-        // Keep rapid toggles responsive, but release the hidden renderer after idle.
+        deps.onMemoryReclaimHint?.();
+        // Keep rapid toggles responsive, but release the hidden renderer quickly after idle.
         cancelIdleRelease();
         const hidden = launcherWindow;
         idleTimer = setTimeout(() => {
           idleTimer = null;
           if (launcherWindow === hidden && !hidden.isDestroyed() && !hidden.isVisible()) {
             hidden.destroy();
+            deps.onMemoryReclaimHint?.();
           }
-        }, 60_000);
+        }, 20_000);
       }
     },
 

@@ -1,40 +1,207 @@
 """
 obox Extension SDK for Python (Nuitka compiled `.pyd` / `.so` extensions).
 
-Provides an ExtensionContext + OboxAPI interface matching TypeScript/JavaScript extensions 1:1.
-Both camelCase (TS/JS style) and snake_case (Pythonic style) attributes/methods are supported.
-
-Every Python extension (`src/index.py` or `index.py`, compiled with Nuitka to `index.pyd` / `index.so`)
-MUST export both top-level `activate(context, obox)` and `deactivate()` functions:
-
-    def activate(context, obox):
-        context.logger.info("Python Nuitka extension activated!")
-
-        def hello(*args):
-            obox.window.show_information_message("Hello from Python (Nuitka)!")
-            return {"ok": True, "args": list(args)}
-
-        disposable = obox.commands.register_command("myPyExt.hello", hello)
-        context.subscriptions.append(disposable)
-        return {"ready": True}
-
-    def deactivate():
-        pass
+Provides 100% parity with `@obox/api` (`ExtensionContext`, all enums & primitives,
+and all 13 `OboxAPI` namespaces). Both camelCase (TS/JS style) and snake_case
+(Pythonic style) attributes/methods are supported.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
+import platform as _platform
+import shutil
+import sqlite3
+import struct
+import sys
+import time
+import urllib.parse
+import zlib
+from enum import IntEnum
 from typing import Any, Callable
 
 
+# ============================================================================
+# Enums (1:1 parity with @obox/api)
+# ============================================================================
+
+
+class StatusBarAlignment(IntEnum):
+    Left = 1
+    Right = 2
+
+
+class ColorThemeKind(IntEnum):
+    Light = 1
+    Dark = 2
+
+
+class ProgressLocation(IntEnum):
+    Window = 10
+    Notification = 15
+
+
+class ExtensionMode(IntEnum):
+    Production = 1
+    Development = 2
+    Test = 3
+
+
+class ViewColumn(IntEnum):
+    Active = -1
+    Beside = -2
+    One = 1
+    Two = 2
+
+
+class ConfigurationTarget(IntEnum):
+    Global = 1
+
+
+class LogLevel(IntEnum):
+    Off = 0
+    Trace = 1
+    Debug = 2
+    Info = 3
+    Warning = 4
+    Error = 5
+
+
+# ============================================================================
+# Core Primitives: Uri, ThemeIcon, Disposable, EventEmitter, CancellationToken
+# ============================================================================
+
+
+class Uri:
+    def __init__(
+        self,
+        scheme: str = "file",
+        authority: str = "",
+        path: str = "",
+        query: str = "",
+        fragment: str = "",
+        fs_path: str | None = None,
+    ):
+        self.scheme = scheme
+        self.authority = authority
+        self.path = path
+        self.query = query
+        self.fragment = fragment
+        self.fs_path = self.fsPath = fs_path if fs_path is not None else path
+
+    @classmethod
+    def file(cls, file_path: str) -> "Uri":
+        normalized = str(file_path).replace("\\", "/")
+        uri_path = normalized if normalized.startswith("/") else f"/{normalized}"
+        return cls(scheme="file", authority="", path=uri_path, fs_path=str(file_path))
+
+    @classmethod
+    def parse(cls, value: str) -> "Uri":
+        raw = str(value)
+        if raw.startswith("file://"):
+            return cls.file(raw[7:])
+        if "://" not in raw:
+            return cls.file(raw)
+        parsed = urllib.parse.urlsplit(raw)
+        return cls(
+            scheme=parsed.scheme,
+            authority=parsed.netloc,
+            path=parsed.path,
+            query=parsed.query,
+            fragment=parsed.fragment,
+            fs_path=parsed.path,
+        )
+
+    @classmethod
+    def join_path(cls, base: "Uri", *segments: str) -> "Uri":
+        if base.scheme == "file":
+            joined = os.path.normpath(os.path.join(base.fs_path, *segments))
+            return cls.file(joined)
+        parts = [base.path.rstrip("/")] + [s.lstrip("/") for s in segments if s]
+        next_path = "/".join(parts)
+        return cls(
+            scheme=base.scheme,
+            authority=base.authority,
+            path=next_path,
+            query=base.query,
+            fragment=base.fragment,
+            fs_path=next_path,
+        )
+
+    joinPath = join_path
+
+    def with_(
+        self,
+        scheme: str | None = None,
+        authority: str | None = None,
+        path: str | None = None,
+        query: str | None = None,
+        fragment: str | None = None,
+    ) -> "Uri":
+        next_path = path if path is not None else self.path
+        return Uri(
+            scheme=scheme if scheme is not None else self.scheme,
+            authority=authority if authority is not None else self.authority,
+            path=next_path,
+            query=query if query is not None else self.query,
+            fragment=fragment if fragment is not None else self.fragment,
+            fs_path=next_path,
+        )
+
+    def to_string(self, skip_encoding: bool = False) -> str:
+        _ = skip_encoding
+        prefix = f"{self.scheme}://{self.authority}" if self.scheme else ""
+        out = f"{prefix}{self.path}"
+        if self.query:
+            out += f"?{self.query}"
+        if self.fragment:
+            out += f"#{self.fragment}"
+        return out
+
+    toString = to_string
+
+    def __str__(self) -> str:
+        return self.to_string()
+
+    def __repr__(self) -> str:
+        return f"Uri({self.to_string()!r})"
+
+
+class ThemeIcon:
+    def __init__(self, icon_id: str, color: str | None = None):
+        self.id = str(icon_id)
+        self.color = color
+
+
 class Disposable:
-    def __init__(self, on_dispose: Callable[[], None] | None = None, kind: str = "custom", item_id: str = ""):
+    def __init__(
+        self,
+        on_dispose: Callable[[], None] | None = None,
+        kind: str = "custom",
+        item_id: str = "",
+    ):
         self._on_dispose = on_dispose
         self._disposed = False
         self.kind = kind
         self.id = item_id
+
+    @classmethod
+    def from_list(cls, *items: "Disposable") -> "Disposable":
+        captured = list(items)
+
+        def _cleanup() -> None:
+            for item in captured:
+                try:
+                    item.dispose()
+                except Exception:
+                    pass
+
+        return cls(_cleanup, kind="composite")
+
+    from_ = from_list
 
     def dispose(self) -> None:
         if not self._disposed:
@@ -43,28 +210,175 @@ class Disposable:
                 self._on_dispose()
 
 
+class EventEmitter:
+    def __init__(self) -> None:
+        self._listeners: list[Callable[[Any], Any]] = []
+        self._disposed = False
+
+    def event(self, listener: Callable[[Any], Any]) -> Disposable:
+        if self._disposed:
+            return Disposable()
+        self._listeners.append(listener)
+
+        def _unsub() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return Disposable(_unsub, kind="eventListener")
+
+    subscribe = event
+
+    def fire(self, data: Any = None) -> None:
+        if self._disposed:
+            return
+        for cb in list(self._listeners):
+            try:
+                cb(data)
+            except Exception:
+                pass
+
+    def dispose(self) -> None:
+        self._disposed = True
+        self._listeners.clear()
+
+
+class CancellationToken:
+    def __init__(self) -> None:
+        self._cancelled = False
+        self._emitter = EventEmitter()
+
+    @property
+    def is_cancellation_requested(self) -> bool:
+        return self._cancelled
+
+    isCancellationRequested = is_cancellation_requested
+
+    def on_cancellation_requested(self, listener: Callable[[Any], Any]) -> Disposable:
+        if self._cancelled:
+            try:
+                listener(None)
+            except Exception:
+                pass
+            return Disposable()
+        return self._emitter.event(listener)
+
+    onCancellationRequested = on_cancellation_requested
+
+    def _cancel(self) -> None:
+        if not self._cancelled:
+            self._cancelled = True
+            self._emitter.fire(None)
+
+    def _dispose(self) -> None:
+        self._emitter.dispose()
+
+
+class CancellationTokenSource:
+    def __init__(self) -> None:
+        self.token = CancellationToken()
+
+    def cancel(self) -> None:
+        self.token._cancel()
+
+    def dispose(self) -> None:
+        self.token._dispose()
+
+
+# ============================================================================
+# Host Bridge & Helpers
+# ============================================================================
+
+
+def _coerce_path(target: str | Uri) -> str:
+    if isinstance(target, Uri):
+        return target.fs_path
+    return str(target)
+
+
+def _sanitize_db_name(db_name: str | None) -> str:
+    raw = (db_name or "data.db").strip()
+    cleaned = "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in raw).lstrip(".")
+    if not cleaned:
+        return "data.db"
+    if cleaned.endswith(".db") or cleaned.endswith(".sqlite"):
+        return cleaned
+    return f"{cleaned}.db"
+
+
 class _HostBridge:
     """Collects host RPC calls during activate/invoke/deactivate and syncs snapshot state."""
 
     def __init__(self, snapshot: dict[str, Any]):
-        self.snapshot = snapshot
-        self.global_state_data: dict[str, Any] = dict(snapshot.get("globalState") or {})
-        self.secrets_data: dict[str, str] = dict(snapshot.get("secrets") or {})
-        self.settings_data: dict[str, Any] = dict(snapshot.get("settings") or {})
+        self.snapshot: dict[str, Any] = dict(snapshot or {})
+        self.global_state_data: dict[str, Any] = dict(self.snapshot.get("globalState") or {})
+        self.secrets_data: dict[str, str] = dict(self.snapshot.get("secrets") or {})
+        self.settings_data: dict[str, Any] = dict(self.snapshot.get("settings") or {})
+        self.default_settings_data: dict[str, Any] = dict(self.snapshot.get("defaultSettings") or {})
         self.registered_commands: list[str] = []
         self.command_handlers: dict[str, Callable[..., Any]] = {}
         self.host_calls: list[dict[str, str]] = []
+        self._seq = 1
+        self.db_connections: dict[str, sqlite3.Connection] = {}
+        self.debug_logs: list[dict[str, Any]] = []
+        self.debug_sessions: list[dict[str, Any]] = []
+        self.local_tasks: dict[str, dict[str, Any]] = {}
+        self.open_windows: list[dict[str, Any]] = list(self.snapshot.get("openWindows") or [])
+        self.search_providers: list[dict[str, Any]] = list(self.snapshot.get("searchProviders") or [])
+        self.clipboard_text: str = ""
+
+    def next_id(self, prefix: str) -> str:
+        val = self._seq
+        self._seq += 1
+        return f"{prefix}-{val}"
 
     def reset_turn(self, fresh_snapshot: dict[str, Any] | None = None) -> None:
         if fresh_snapshot:
-            self.snapshot = fresh_snapshot
+            self.snapshot = dict(fresh_snapshot)
             self.global_state_data = dict(fresh_snapshot.get("globalState") or {})
             self.secrets_data = dict(fresh_snapshot.get("secrets") or {})
             self.settings_data = dict(fresh_snapshot.get("settings") or {})
+            self.default_settings_data = dict(fresh_snapshot.get("defaultSettings") or {})
+            if "openWindows" in fresh_snapshot:
+                self.open_windows = list(fresh_snapshot.get("openWindows") or [])
+            if "searchProviders" in fresh_snapshot:
+                self.search_providers = list(fresh_snapshot.get("searchProviders") or [])
         self.host_calls = []
 
     def record_call(self, method: str, params: dict[str, Any]) -> None:
-        self.host_calls.append({"method": method, "paramsJson": json.dumps(params, ensure_ascii=False)})
+        self.host_calls.append(
+            {"method": method, "paramsJson": json.dumps(params, ensure_ascii=False, default=str)}
+        )
+
+    def close_all_dbs(self) -> None:
+        for conn in list(self.db_connections.values()):
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                conn.execute("PRAGMA shrink_memory;")
+                conn.close()
+            except Exception:
+                pass
+        self.db_connections.clear()
+
+
+# ============================================================================
+# ExtensionContext & Sub-Objects
+# ============================================================================
+
+
+class ExtensionInfo:
+    def __init__(self, data: dict[str, Any]):
+        ext_id = str(data.get("id") or data.get("extensionId") or "")
+        ext_name = str(data.get("extensionName") or ext_id)
+        ext_path = str(data.get("extensionPath") or "")
+        self.id = ext_id
+        self.extension_name = self.extensionName = ext_name
+        self.author = str(data.get("author") or "")
+        self.is_system = self.isSystem = bool(data.get("isSystem", False))
+        self.extension_path = self.extensionPath = ext_path
+        self.extension_uri = self.extensionUri = Uri.file(ext_path)
+        self.is_active = self.isActive = bool(data.get("isActive", True))
+        self.package_json = self.packageJSON = dict(data.get("packageJSON") or data.get("packageJson") or {})
+        self.exports = data.get("exports")
 
 
 class GlobalMemento:
@@ -91,6 +405,10 @@ class GlobalMemento:
 
     def set_keys_for_sync(self, keys: list[str]) -> None:
         self._sync_keys = list(keys)
+        self._bridge.record_call(
+            "context.globalState.setKeysForSync",
+            {"extensionId": self._extension_id, "keys": self._sync_keys},
+        )
 
     setKeysForSync = set_keys_for_sync
 
@@ -99,6 +417,8 @@ class SecretStorage:
     def __init__(self, extension_id: str, bridge: _HostBridge):
         self._extension_id = extension_id
         self._bridge = bridge
+        self._on_did_change_emitter = EventEmitter()
+        self.on_did_change = self.onDidChange = self._on_did_change_emitter.event
 
     def get(self, key: str) -> str | None:
         return self._bridge.secrets_data.get(key)
@@ -109,6 +429,7 @@ class SecretStorage:
             "context.secrets.store",
             {"extensionId": self._extension_id, "key": key, "value": str(value)},
         )
+        self._on_did_change_emitter.fire({"key": key})
 
     def delete(self, key: str) -> None:
         self._bridge.secrets_data.pop(key, None)
@@ -116,12 +437,14 @@ class SecretStorage:
             "context.secrets.delete",
             {"extensionId": self._extension_id, "key": key},
         )
+        self._on_did_change_emitter.fire({"key": key})
 
 
 class ExtensionLogger:
     def __init__(self, extension_id: str, bridge: _HostBridge):
         self._extension_id = extension_id
         self._bridge = bridge
+        self.log_level = self.logLevel = LogLevel.Info
 
     def _emit(self, level: str, message: Any, *args: Any) -> None:
         text = str(message)
@@ -153,7 +476,14 @@ class OboxL10n:
         self.locale = locale
         self.bundle = dict(bundle)
 
-    def t(self, message: str, *args: Any, **kwargs: Any) -> str:
+    def t(self, message: str | dict[str, Any], *args: Any, **kwargs: Any) -> str:
+        if isinstance(message, dict):
+            msg_key = str(message.get("message") or "")
+            named = dict(message.get("args") or {})
+            template = self.bundle.get(msg_key, msg_key)
+            for k, v in named.items():
+                template = template.replace(f"{{{k}}}", str(v))
+            return template
         template = self.bundle.get(message, message)
         for idx, arg in enumerate(args):
             template = template.replace(f"{{{idx}}}", str(arg))
@@ -175,14 +505,31 @@ class ExtensionContext:
         log_path = str(snapshot.get("logPath") or "")
         locale = str(snapshot.get("locale") or "en-US")
         l10n_bundle = dict(snapshot.get("l10nBundle") or {})
+        raw_mode = int(snapshot.get("extensionMode") or 1)
+        ext_mode = ExtensionMode(raw_mode) if raw_mode in (1, 2, 3) else ExtensionMode.Production
 
         self.extension_id = self.extensionId = ext_id
         self.extension_name = self.extensionName = ext_name
         self.author = author
         self.is_system = self.isSystem = is_system
         self.extension_path = self.extensionPath = ext_path
+        self.extension_uri = self.extensionUri = Uri.file(ext_path)
+        self.extension_mode = self.extensionMode = ext_mode
+        self.extension = ExtensionInfo(
+            {
+                "id": ext_id,
+                "extensionName": ext_name,
+                "author": author,
+                "isSystem": is_system,
+                "extensionPath": ext_path,
+                "isActive": True,
+                "packageJSON": snapshot.get("packageJson") or {},
+            }
+        )
         self.global_storage_path = self.globalStoragePath = storage_path
+        self.global_storage_uri = self.globalStorageUri = Uri.file(storage_path)
         self.log_path = self.logPath = log_path
+        self.log_uri = self.logUri = Uri.file(log_path)
         self.subscriptions: list[Disposable] = []
         self.global_state = self.globalState = GlobalMemento(ext_id, bridge)
         self.secrets = SecretStorage(ext_id, bridge)
@@ -193,6 +540,11 @@ class ExtensionContext:
         return os.path.normpath(os.path.join(self.extension_path, relative_path))
 
     asAbsolutePath = as_absolute_path
+
+
+# ============================================================================
+# 1. Commands Namespace (`obox.commands`)
+# ============================================================================
 
 
 class CommandsAPI:
@@ -208,59 +560,624 @@ class CommandsAPI:
             self._bridge.command_handlers.pop(command, None)
             if command in self._bridge.registered_commands:
                 self._bridge.registered_commands.remove(command)
+            self._bridge.record_call("commands.unregisterCommand", {"command": command})
 
         return Disposable(_cleanup, kind="command", item_id=command)
 
-    def execute_command(self, command: str, *args: Any) -> None:
+    def execute_command(self, command: str, *args: Any) -> Any:
+        if command in self._bridge.command_handlers:
+            return self._bridge.command_handlers[command](*args)
         self._bridge.record_call(
             "commands.executeCommand",
             {"command": command, "args": list(args)},
         )
+        return None
+
+    def get_commands(self, filter_internal: bool = False) -> list[str]:
+        seen: list[str] = []
+        for cmd in list(self._bridge.snapshot.get("commands") or []) + list(
+            self._bridge.registered_commands
+        ):
+            if cmd not in seen:
+                if filter_internal and str(cmd).startswith("_"):
+                    continue
+                seen.append(str(cmd))
+        return seen
 
     registerCommand = register_command
     executeCommand = execute_command
+    getCommands = get_commands
+
+
+# ============================================================================
+# 2. Window Namespace (`obox.window`)
+# ============================================================================
+
+
+class StatusBarItem:
+    def __init__(
+        self,
+        bridge: _HostBridge,
+        item_id: str,
+        alignment: StatusBarAlignment = StatusBarAlignment.Left,
+        priority: int = 0,
+    ):
+        self._bridge = bridge
+        self.id = item_id
+        self.alignment = alignment
+        self.priority = priority
+        self.text = ""
+        self.tooltip: str | None = None
+        self.icon: str | None = None
+        self.command: str | None = None
+        self.command_args: list[Any] | None = None
+        self._visible = False
+
+    @property
+    def commandArgs(self) -> list[Any] | None:
+        return self.command_args
+
+    @commandArgs.setter
+    def commandArgs(self, val: list[Any] | None) -> None:
+        self.command_args = val
+
+    def show(self) -> None:
+        self._visible = True
+        self._bridge.record_call(
+            "window.upsertStatusBarItem",
+            {
+                "id": self.id,
+                "alignment": "right" if self.alignment == StatusBarAlignment.Right else "left",
+                "priority": self.priority,
+                "text": self.text,
+                "tooltip": self.tooltip,
+                "icon": self.icon,
+                "command": self.command,
+                "commandArgs": self.command_args,
+                "visible": True,
+            },
+        )
+
+    def hide(self) -> None:
+        self._visible = False
+        self._bridge.record_call("window.hideStatusBarItem", {"id": self.id})
+
+    def dispose(self) -> None:
+        self._visible = False
+        self._bridge.record_call("window.disposeStatusBarItem", {"id": self.id})
+
+
+class OutputChannel:
+    def __init__(self, bridge: _HostBridge, name: str):
+        self._bridge = bridge
+        self.name = str(name)
+        self.lines: list[str] = []
+
+    def append(self, value: str) -> None:
+        text = str(value)
+        if self.lines:
+            self.lines[-1] += text
+        else:
+            self.lines.append(text)
+        self._bridge.record_call("window.outputChannel.append", {"name": self.name, "value": text})
+
+    def append_line(self, value: str) -> None:
+        text = str(value)
+        self.lines.append(text)
+        self._bridge.record_call(
+            "window.outputChannel.appendLine", {"name": self.name, "value": text}
+        )
+
+    def clear(self) -> None:
+        self.lines.clear()
+        self._bridge.record_call("window.outputChannel.clear", {"name": self.name})
+
+    def show(self, preserve_focus: bool = False) -> None:
+        self._bridge.record_call(
+            "window.outputChannel.show",
+            {"name": self.name, "preserveFocus": bool(preserve_focus)},
+        )
+
+    def hide(self) -> None:
+        self._bridge.record_call("window.outputChannel.hide", {"name": self.name})
+
+    def dispose(self) -> None:
+        self.lines.clear()
+        self._bridge.record_call("window.outputChannel.dispose", {"name": self.name})
+
+    appendLine = append_line
+
+
+class WebviewPanel:
+    def __init__(self, bridge: _HostBridge, panel_id: str, view_type: str, title: str):
+        self._bridge = bridge
+        self.id = panel_id
+        self.view_type = self.viewType = view_type
+        self._title = title
+        self._html = ""
+        self._dispose_emitter = EventEmitter()
+        self.on_did_dispose = self.onDidDispose = self._dispose_emitter.event
+
+    @property
+    def title(self) -> str:
+        return self._title
+
+    @title.setter
+    def title(self, value: str) -> None:
+        self._title = str(value)
+        self._bridge.record_call("window.updateWindow", {"id": self.id, "title": self._title})
+
+    @property
+    def html(self) -> str:
+        return self._html
+
+    @html.setter
+    def html(self, value: str) -> None:
+        self._html = str(value)
+        self._bridge.record_call("window.webview.setHtml", {"id": self.id, "html": self._html})
+
+    def post_message(self, message: Any) -> bool:
+        self._bridge.record_call("window.postMessage", {"id": self.id, "message": message})
+        return True
+
+    def reveal(self) -> None:
+        self._bridge.record_call("window.focusWindow", {"id": self.id})
+
+    def dispose(self) -> None:
+        self._bridge.record_call("window.closeWindow", {"windowId": self.id})
+        self._dispose_emitter.fire(None)
+
+    postMessage = post_message
+
+
+class OboxWindowHandle:
+    def __init__(self, bridge: _HostBridge, window_id: str, title: str, target: str = "floating"):
+        self._bridge = bridge
+        self.id = window_id
+        self.title = title
+        self.target = target
+        self._close_emitter = EventEmitter()
+        self.on_did_close = self.onDidClose = self._close_emitter.event
+
+    def close(self) -> None:
+        self._bridge.record_call("window.closeWindow", {"windowId": self.id})
+        self._close_emitter.fire(None)
+
+    def focus(self) -> None:
+        self._bridge.record_call("window.focusWindow", {"id": self.id})
+
+    def minimize(self) -> None:
+        self._bridge.record_call("window.updateWindow", {"id": self.id, "action": "minimize"})
+
+    def maximize(self) -> None:
+        self._bridge.record_call("window.updateWindow", {"id": self.id, "action": "maximize"})
+
+    def set_title(self, title: str) -> None:
+        self.title = str(title)
+        self._bridge.record_call("window.updateWindow", {"id": self.id, "title": self.title})
+
+    def set_always_on_top(self, flag: bool) -> None:
+        self._bridge.record_call(
+            "window.updateWindow", {"id": self.id, "alwaysOnTop": bool(flag)}
+        )
+
+    def post_message(self, message: Any) -> bool:
+        self._bridge.record_call("window.postMessage", {"id": self.id, "message": message})
+        return True
+
+    setTitle = set_title
+    setAlwaysOnTop = set_always_on_top
+    postMessage = post_message
+
+
+class _ProgressReporter:
+    def __init__(self, bridge: _HostBridge, progress_id: str, title: str):
+        self._bridge = bridge
+        self._id = progress_id
+        self._title = title
+
+    def report(self, value: dict[str, Any]) -> None:
+        self._bridge.record_call(
+            "window.progress.report",
+            {
+                "id": self._id,
+                "title": self._title,
+                "message": value.get("message"),
+                "increment": value.get("increment"),
+            },
+        )
 
 
 class WindowAPI:
-    def __init__(self, bridge: _HostBridge):
+    def __init__(self, snapshot: dict[str, Any], bridge: _HostBridge):
         self._bridge = bridge
-
-    def show_information_message(self, message: str) -> None:
-        self._bridge.record_call("window.showInformationMessage", {"message": str(message)})
-
-    def show_warning_message(self, message: str) -> None:
-        self._bridge.record_call("window.showWarningMessage", {"message": str(message)})
-
-    def show_error_message(self, message: str) -> None:
-        self._bridge.record_call("window.showErrorMessage", {"message": str(message)})
-
-    def set_status_bar_message(self, item_id: str, text: str, tooltip: str | None = None) -> None:
-        self._bridge.record_call(
-            "window.upsertStatusBarItem",
-            {"id": str(item_id), "text": str(text), "tooltip": tooltip},
+        active_theme = dict(snapshot.get("activeTheme") or {})
+        kind = (
+            ColorThemeKind.Light
+            if str(active_theme.get("mode") or "").lower() == "light"
+            else ColorThemeKind.Dark
         )
+        self.active_color_theme = self.activeColorTheme = {
+            "id": str(active_theme.get("id") or "dark"),
+            "kind": kind,
+            "tokens": active_theme.get("tokens") or {},
+        }
+        win_state = dict(snapshot.get("windowState") or {})
+        self.state = {
+            "focused": bool(win_state.get("focused", True)),
+            "maximized": bool(win_state.get("maximized", False)),
+            "pinned": bool(win_state.get("pinned", False)),
+        }
+        self._open_window_emitter = EventEmitter()
+        self._close_window_emitter = EventEmitter()
+        self._theme_emitter = EventEmitter()
+        self._state_emitter = EventEmitter()
+        self.on_did_open_window = self.onDidOpenWindow = self._open_window_emitter.event
+        self.on_did_close_window = self.onDidCloseWindow = self._close_window_emitter.event
+        self.on_did_change_active_color_theme = self.onDidChangeActiveColorTheme = (
+            self._theme_emitter.event
+        )
+        self.on_did_change_window_state = self.onDidChangeWindowState = self._state_emitter.event
+
+    def show_information_message(self, message: str, *items: str) -> str | None:
+        self._bridge.record_call(
+            "window.showInformationMessage",
+            {"message": str(message), "items": [str(i) for i in items]},
+        )
+        return None
+
+    def show_warning_message(self, message: str, *items: str) -> str | None:
+        self._bridge.record_call(
+            "window.showWarningMessage",
+            {"message": str(message), "items": [str(i) for i in items]},
+        )
+        return None
+
+    def show_error_message(self, message: str, *items: str) -> str | None:
+        self._bridge.record_call(
+            "window.showErrorMessage",
+            {"message": str(message), "items": [str(i) for i in items]},
+        )
+        return None
+
+    def set_status_bar_message(
+        self, text_or_id: str, text_or_timeout: Any = None, tooltip: str | None = None
+    ) -> Disposable:
+        # Support both TS signature setStatusBarMessage(text, hideAfterTimeout?)
+        # and legacy Python signature set_status_bar_message(item_id, text, tooltip?)
+        if isinstance(text_or_timeout, str):
+            item_id = str(text_or_id)
+            self._bridge.record_call(
+                "window.upsertStatusBarItem",
+                {"id": item_id, "text": text_or_timeout, "tooltip": tooltip},
+            )
+            return Disposable(
+                lambda: self._bridge.record_call("window.disposeStatusBarItem", {"id": item_id}),
+                kind="statusBarMessage",
+                item_id=item_id,
+            )
+        item_id = self._bridge.next_id("sb-msg")
+        self._bridge.record_call(
+            "window.setStatusBarMessage",
+            {
+                "id": item_id,
+                "text": str(text_or_id),
+                "hideAfterTimeout": text_or_timeout if isinstance(text_or_timeout, (int, float)) else None,
+            },
+        )
+        return Disposable(
+            lambda: self._bridge.record_call("window.disposeStatusBarItem", {"id": item_id}),
+            kind="statusBarMessage",
+            item_id=item_id,
+        )
+
+    def show_quick_pick(
+        self, items: list[Any], options: dict[str, Any] | None = None
+    ) -> Any:
+        self._bridge.record_call(
+            "window.showQuickPick", {"items": list(items), "options": options or {}}
+        )
+        return None
+
+    def show_input_box(self, options: dict[str, Any] | None = None) -> str | None:
+        self._bridge.record_call("window.showInputBox", {"options": options or {}})
+        return None
+
+    def with_progress(
+        self,
+        options: dict[str, Any],
+        task: Callable[[_ProgressReporter, CancellationToken], Any],
+    ) -> Any:
+        progress_id = self._bridge.next_id("progress")
+        title = str((options or {}).get("title") or "")
+        self._bridge.record_call(
+            "window.progress.start",
+            {
+                "id": progress_id,
+                "title": title,
+                "location": int((options or {}).get("location") or ProgressLocation.Notification),
+                "cancellable": bool((options or {}).get("cancellable", False)),
+            },
+        )
+        reporter = _ProgressReporter(self._bridge, progress_id, title)
+        cts = CancellationTokenSource()
+        try:
+            return task(reporter, cts.token)
+        finally:
+            self._bridge.record_call("window.progress.end", {"id": progress_id})
+            cts.dispose()
+
+    def show_open_dialog(self, options: dict[str, Any] | None = None) -> list[str] | None:
+        self._bridge.record_call("window.showOpenDialog", {"options": options or {}})
+        return None
+
+    def show_save_dialog(self, options: dict[str, Any] | None = None) -> str | None:
+        self._bridge.record_call("window.showSaveDialog", {"options": options or {}})
+        return None
+
+    def create_status_bar_item(
+        self,
+        alignment: StatusBarAlignment = StatusBarAlignment.Left,
+        priority: int = 0,
+    ) -> StatusBarItem:
+        return StatusBarItem(self._bridge, self._bridge.next_id("sb-item"), alignment, priority)
+
+    def create_output_channel(self, name: str) -> OutputChannel:
+        self._bridge.record_call("window.createOutputChannel", {"name": str(name)})
+        return OutputChannel(self._bridge, str(name))
+
+    def create_webview_panel(
+        self, view_type: str, title: str, options: dict[str, Any] | None = None
+    ) -> WebviewPanel:
+        panel_id = self._bridge.next_id("webview")
+        self._bridge.record_call(
+            "window.createWebviewPanel",
+            {"id": panel_id, "viewType": str(view_type), "title": str(title), "options": options or {}},
+        )
+        return WebviewPanel(self._bridge, panel_id, str(view_type), str(title))
+
+    def open_window(self, options: dict[str, Any]) -> OboxWindowHandle:
+        opts = dict(options or {})
+        win_id = str(opts.get("id") or self._bridge.next_id("obox-win"))
+        opts["id"] = win_id
+        title = str(opts.get("title") or "obox")
+        target = str(opts.get("target") or "floating")
+        self._bridge.record_call("window.openWindow", opts)
+        handle = OboxWindowHandle(self._bridge, win_id, title, target)
+        self._bridge.open_windows.append({"id": win_id, "title": title, "target": target})
+        self._open_window_emitter.fire(handle)
+        return handle
+
+    create_window = open_window
+
+    def get_open_windows(self) -> list[OboxWindowHandle]:
+        return [
+            OboxWindowHandle(
+                self._bridge,
+                str(w.get("id") or ""),
+                str(w.get("title") or ""),
+                str(w.get("target") or "floating"),
+            )
+            for w in self._bridge.open_windows
+        ]
+
+    def close_window(self, window_id: str) -> None:
+        self._bridge.open_windows = [
+            w for w in self._bridge.open_windows if str(w.get("id")) != str(window_id)
+        ]
+        self._bridge.record_call("window.closeWindow", {"windowId": str(window_id)})
+        self._close_window_emitter.fire(str(window_id))
 
     showInformationMessage = show_information_message
     showWarningMessage = show_warning_message
     showErrorMessage = show_error_message
     setStatusBarMessage = set_status_bar_message
+    showQuickPick = show_quick_pick
+    showInputBox = show_input_box
+    withProgress = with_progress
+    showOpenDialog = show_open_dialog
+    showSaveDialog = show_save_dialog
+    createStatusBarItem = create_status_bar_item
+    createOutputChannel = create_output_channel
+    createWebviewPanel = create_webview_panel
+    openWindow = open_window
+    createWindow = create_window
+    getOpenWindows = get_open_windows
+    closeWindow = close_window
+
+
+# ============================================================================
+# 3. Workspace Namespace (`obox.workspace`)
+# ============================================================================
+
+
+class ConfigurationChangeEvent:
+    def __init__(self, changed_keys: list[str] | None = None):
+        self._changed_keys = list(changed_keys or [])
+
+    def affects_configuration(self, section: str) -> bool:
+        if not self._changed_keys:
+            return True
+        return any(k == section or k.startswith(f"{section}.") for k in self._changed_keys)
+
+    affectsConfiguration = affects_configuration
+
+
+class WorkspaceConfiguration:
+    def __init__(
+        self,
+        bridge: _HostBridge,
+        section: str | None = None,
+        on_change_emitter: EventEmitter | None = None,
+    ):
+        self._bridge = bridge
+        self._section = section.strip() if section else None
+        self._on_change_emitter = on_change_emitter
+
+    def _full_key(self, key: str) -> str:
+        return f"{self._section}.{key}" if self._section else key
+
+    def get(self, section: str, default: Any = None) -> Any:
+        full = self._full_key(section)
+        return self._bridge.settings_data.get(full, default)
+
+    def has(self, section: str) -> bool:
+        full = self._full_key(section)
+        return full in self._bridge.settings_data
+
+    def inspect(self, section: str) -> dict[str, Any]:
+        full = self._full_key(section)
+        return {
+            "key": full,
+            "defaultValue": self._bridge.default_settings_data.get(full),
+            "globalValue": self._bridge.settings_data.get(full),
+        }
+
+    def update(self, section: str, value: Any) -> None:
+        full = self._full_key(section)
+        self._bridge.settings_data[full] = value
+        self._bridge.record_call("workspace.updateConfiguration", {"key": full, "value": value})
+        if self._on_change_emitter is not None:
+            self._on_change_emitter.fire(ConfigurationChangeEvent([full]))
+
+
+class WorkspaceFileSystem:
+    def read_file(self, file_path: str | Uri) -> str:
+        target = _coerce_path(file_path)
+        with open(target, "r", encoding="utf-8") as fh:
+            return fh.read()
+
+    def write_file(self, file_path: str | Uri, content: str | bytes | bytearray) -> None:
+        target = _coerce_path(file_path)
+        parent = os.path.dirname(target)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        if isinstance(content, (bytes, bytearray)):
+            with open(target, "wb") as fh:
+                fh.write(content)
+        else:
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(str(content))
+
+    def stat(self, file_path: str | Uri) -> dict[str, Any]:
+        target = _coerce_path(file_path)
+        st = os.stat(target)
+        return {
+            "isFile": os.path.isfile(target),
+            "isDirectory": os.path.isdir(target),
+            "size": int(st.st_size),
+            "ctime": float(st.st_ctime * 1000.0),
+            "mtime": float(st.st_mtime * 1000.0),
+        }
+
+    def read_directory(self, dir_path: str | Uri) -> list[dict[str, str]]:
+        target = _coerce_path(dir_path)
+        entries: list[dict[str, str]] = []
+        for entry in sorted(os.scandir(target), key=lambda e: e.name):
+            if entry.is_symlink():
+                kind = "symlink"
+            elif entry.is_dir():
+                kind = "directory"
+            else:
+                kind = "file"
+            entries.append({"name": entry.name, "type": kind})
+        return entries
+
+    def create_directory(self, dir_path: str | Uri) -> None:
+        os.makedirs(_coerce_path(dir_path), exist_ok=True)
+
+    def delete(self, target_path: str | Uri, options: dict[str, Any] | None = None) -> None:
+        target = _coerce_path(target_path)
+        recursive = bool((options or {}).get("recursive", False))
+        if os.path.isdir(target) and not os.path.islink(target):
+            if recursive:
+                shutil.rmtree(target)
+            else:
+                os.rmdir(target)
+        elif os.path.exists(target) or os.path.islink(target):
+            os.unlink(target)
+
+    readFile = read_file
+    writeFile = write_file
+    readDirectory = read_directory
+    createDirectory = create_directory
 
 
 class WorkspaceAPI:
-    def __init__(self, bridge: _HostBridge):
+    def __init__(self, snapshot: dict[str, Any], bridge: _HostBridge):
         self._bridge = bridge
+        self.fs = WorkspaceFileSystem()
+        self.extensions_path = self.extensionsPath = str(snapshot.get("extensionsPath") or "")
+        self.user_extensions_path = self.userExtensionsPath = str(
+            snapshot.get("userExtensionsPath") or ""
+        )
+        self._config_emitter = EventEmitter()
+        self.on_did_change_configuration = self.onDidChangeConfiguration = (
+            self._config_emitter.event
+        )
 
-    def get_configuration(self, key: str | None = None, default: Any = None) -> Any:
-        if key is None:
-            return dict(self._bridge.settings_data)
-        return self._bridge.settings_data.get(key, default)
+    def get_configuration(self, section: str | None = None) -> WorkspaceConfiguration:
+        return WorkspaceConfiguration(self._bridge, section, self._config_emitter)
 
     def update_configuration(self, key: str, value: Any) -> None:
         self._bridge.settings_data[key] = value
         self._bridge.record_call("workspace.updateConfiguration", {"key": key, "value": value})
+        self._config_emitter.fire(ConfigurationChangeEvent([key]))
 
     getConfiguration = get_configuration
     updateConfiguration = update_configuration
+
+
+# ============================================================================
+# 4. Extensions Namespace (`obox.extensions`)
+# ============================================================================
+
+
+class ExtensionsAPI:
+    def __init__(self, snapshot: dict[str, Any], bridge: _HostBridge):
+        self._bridge = bridge
+        self._all: list[ExtensionInfo] = [
+            ExtensionInfo(item) for item in (snapshot.get("extensions") or []) if isinstance(item, dict)
+        ]
+        self._change_emitter = EventEmitter()
+        self.on_did_change = self.onDidChange = self._change_emitter.event
+
+    @property
+    def all(self) -> list[ExtensionInfo]:
+        return list(self._all)
+
+    def get_extension(self, extension_id: str) -> ExtensionInfo | None:
+        for ext in self._all:
+            if ext.id == extension_id:
+                return ext
+        return None
+
+    def rescan(self) -> None:
+        self._bridge.record_call("extensions.rescan", {})
+        self._change_emitter.fire(None)
+
+    getExtension = get_extension
+
+
+# ============================================================================
+# 5. Env Namespace (`obox.env`)
+# ============================================================================
+
+
+class ClipboardAPI:
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+
+    def read_text(self) -> str:
+        return self._bridge.clipboard_text
+
+    def write_text(self, value: str) -> None:
+        text = str(value)
+        self._bridge.clipboard_text = text
+        self._bridge.record_call("env.clipboard.writeText", {"value": text})
+
+    readText = read_text
+    writeText = write_text
 
 
 class EnvAPI:
@@ -268,67 +1185,950 @@ class EnvAPI:
         self._bridge = bridge
         self.app_name = self.appName = "obox"
         self.language = str(snapshot.get("locale") or "en-US")
-        self.platform = str(snapshot.get("platform") or os.name)
-        self.arch = str(snapshot.get("arch") or "")
+        self.platform = str(snapshot.get("platform") or sys.platform)
+        self.arch = str(snapshot.get("arch") or _platform.machine())
         self.is_electron = self.isElectron = True
+        self.machine_id = self.machineId = str(snapshot.get("machineId") or "")
+        self.session_id = self.sessionId = str(snapshot.get("sessionId") or "")
+        self.clipboard = ClipboardAPI(bridge)
+        self._lang_emitter = EventEmitter()
+        self.on_did_change_language = self.onDidChangeLanguage = self._lang_emitter.event
 
-    def open_external(self, uri: str) -> None:
+    def open_external(self, uri: str | Uri) -> bool:
         self._bridge.record_call("env.openExternal", {"url": str(uri)})
+        return True
 
-    def open_path(self, target_path: str) -> None:
-        self._bridge.record_call("env.openPath", {"path": str(target_path)})
+    def open_path(self, target_path: str | Uri) -> dict[str, Any]:
+        self._bridge.record_call("env.openPath", {"path": _coerce_path(target_path)})
+        return {"ok": True}
 
-    def show_item_in_folder(self, target_path: str) -> None:
-        self._bridge.record_call("env.showItemInFolder", {"path": str(target_path)})
+    def show_item_in_folder(self, target_path: str | Uri) -> bool:
+        self._bridge.record_call("env.showItemInFolder", {"path": _coerce_path(target_path)})
+        return True
+
+    def launch_mstsc(self, options: dict[str, Any]) -> dict[str, Any]:
+        self._bridge.record_call("env.launchMstsc", dict(options or {}))
+        return {"ok": True}
 
     openExternal = open_external
     openPath = open_path
     showItemInFolder = show_item_in_folder
+    launchMstsc = launch_mstsc
+
+
+# ============================================================================
+# 6. Apps Namespace (`obox.apps`)
+# ============================================================================
 
 
 class AppsAPI:
-    def __init__(self, bridge: _HostBridge):
+    def __init__(self, snapshot: dict[str, Any], bridge: _HostBridge):
         self._bridge = bridge
+        self._apps = list(snapshot.get("apps") or [])
+        self._emitter = EventEmitter()
+        self.on_did_change_apps = self.onDidChangeApps = self._emitter.event
+
+    def get_all(self) -> list[dict[str, Any]]:
+        return list(self._bridge.snapshot.get("apps") or self._apps)
 
     def open(self, app_id: str, mode: str | None = None) -> None:
         self._bridge.record_call("apps.open", {"appId": str(app_id), "mode": mode})
 
+    def pin(self, app_id: str) -> None:
+        self._bridge.record_call("apps.pin", {"appId": str(app_id)})
+        self._emitter.fire(None)
+
+    def unpin(self, app_id: str) -> None:
+        self._bridge.record_call("apps.unpin", {"appId": str(app_id)})
+        self._emitter.fire(None)
+
+    getAll = get_all
+
+
+# ============================================================================
+# 7. Themes Namespace (`obox.themes`)
+# ============================================================================
+
 
 class ThemesAPI:
-    def __init__(self, bridge: _HostBridge):
+    def __init__(self, snapshot: dict[str, Any], bridge: _HostBridge):
         self._bridge = bridge
+        self._themes = list(snapshot.get("themes") or [])
+        self._active = dict(snapshot.get("activeTheme") or {})
+        self._emitter = EventEmitter()
+        self.on_did_change_theme = self.onDidChangeTheme = self._emitter.event
+
+    def get_all(self) -> list[dict[str, Any]]:
+        return list(self._bridge.snapshot.get("themes") or self._themes)
+
+    def get_active_theme(self) -> dict[str, Any]:
+        return dict(self._bridge.snapshot.get("activeTheme") or self._active)
 
     def set_theme(self, theme_id: str) -> None:
         self._bridge.record_call("themes.setTheme", {"themeId": str(theme_id)})
+        for t in self.get_all():
+            if t.get("id") == theme_id:
+                self._active = dict(t)
+                break
+        self._emitter.fire(self._active or {"id": str(theme_id)})
 
+    getAll = get_all
+    getActiveTheme = get_active_theme
     setTheme = set_theme
+
+
+# ============================================================================
+# 8. Search Namespace (`obox.search`)
+# ============================================================================
 
 
 class SearchAPI:
     def __init__(self, bridge: _HostBridge):
         self._bridge = bridge
+        self._emitter = EventEmitter()
+        self.on_did_change_providers = self.onDidChangeProviders = self._emitter.event
 
     def register_search_provider(self, provider: dict[str, Any]) -> Disposable:
-        provider_id = str(provider.get("id") or "")
-        self._bridge.record_call("search.registerSearchProvider", dict(provider))
-        return Disposable(kind="searchProvider", item_id=provider_id)
+        item = dict(provider or {})
+        provider_id = str(item.get("id") or "")
+        self._bridge.search_providers = [
+            p for p in self._bridge.search_providers if p.get("id") != provider_id
+        ]
+        self._bridge.search_providers.append(item)
+        self._bridge.record_call("search.registerSearchProvider", item)
+        self._emitter.fire(None)
+
+        def _cleanup() -> None:
+            self._bridge.search_providers = [
+                p for p in self._bridge.search_providers if p.get("id") != provider_id
+            ]
+            self._bridge.record_call("search.unregisterSearchProvider", {"id": provider_id})
+            self._emitter.fire(None)
+
+        return Disposable(_cleanup, kind="searchProvider", item_id=provider_id)
+
+    def get_providers(self) -> list[dict[str, Any]]:
+        return list(self._bridge.search_providers)
 
     registerSearchProvider = register_search_provider
+    getProviders = get_providers
+
+
+# ============================================================================
+# 9. Python Namespace (`obox.python`)
+# ============================================================================
+
+
+def _pkg_version(name: str) -> str | None:
+    try:
+        mod = __import__(name)
+        return str(getattr(mod, "__version__", "installed"))
+    except Exception:
+        return None
+
+
+class MatplotlibAPI:
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+        self._progress_emitter = EventEmitter()
+
+    def render_to_canvas(self, options: dict[str, Any]) -> dict[str, Any]:
+        payload = {k: v for k, v in (options or {}).items() if k != "container"}
+        self._bridge.record_call("python.matplotlib.renderToCanvas", payload)
+        return {"ok": True}
+
+    def toolbar_action(self, action: str) -> dict[str, Any]:
+        self._bridge.record_call("python.matplotlib.toolbarAction", {"action": str(action)})
+        return {"mode": str(action)}
+
+    def get_toolbar_state(self) -> dict[str, Any]:
+        self._bridge.record_call("python.matplotlib.getToolbarState", {})
+        return {"mode": "none", "canBack": False, "canForward": False}
+
+    def adjust_subplots(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._bridge.record_call("python.matplotlib.adjustSubplots", dict(params or {}))
+        return {"ok": True}
+
+    def toggle_grid(self, enabled: bool) -> None:
+        self._bridge.record_call("python.matplotlib.toggleGrid", {"enabled": bool(enabled)})
+
+    def export_png_base64(self, dpi: int | None = None) -> str:
+        self._bridge.record_call("python.matplotlib.exportPngBase64", {"dpi": dpi})
+        return ""
+
+    def on_load_progress(self, listener: Callable[[Any], Any]) -> Callable[[], None]:
+        disp = self._progress_emitter.event(listener)
+        return disp.dispose
+
+    renderToCanvas = render_to_canvas
+    toolbarAction = toolbar_action
+    getToolbarState = get_toolbar_state
+    adjustSubplots = adjust_subplots
+    toggleGrid = toggle_grid
+    exportPngBase64 = export_png_base64
+    onLoadProgress = on_load_progress
+
+
+class PythonAPI:
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+        self.matplotlib = MatplotlibAPI(bridge)
+
+    def uses_matplotlib(self, code: str) -> bool:
+        low = str(code).lower()
+        return any(tok in low for tok in ("matplotlib", "pyplot", "plt.", "pylab"))
+
+    def get_runtime_info(self) -> dict[str, Any]:
+        gil_enabled = getattr(sys, "_is_gil_enabled", None)
+        free_threaded = bool(callable(gil_enabled) and not gil_enabled())
+        return {
+            "pythonDir": os.path.dirname(sys.executable),
+            "pythonExecutable": sys.executable,
+            "pydPath": None,
+            "ready": True,
+            "pythonVersion": sys.version.split()[0],
+            "freeThreaded": free_threaded,
+            "packages": {
+                "numpy": _pkg_version("numpy"),
+                "pandas": _pkg_version("pandas"),
+                "matplotlib": _pkg_version("matplotlib"),
+            },
+        }
+
+    def exec(self, code: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        started = time.perf_counter()
+        uses_mpl = self.uses_matplotlib(code)
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        ns: dict[str, Any] = dict((options or {}).get("globals") or {})
+        try:
+            with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                compiled = compile(str(code), "<obox-python>", "exec")
+                exec(compiled, ns)
+            duration_ms = round((time.perf_counter() - started) * 1000.0, 3)
+            return {
+                "ok": True,
+                "stdout": stdout_buf.getvalue(),
+                "stderr": stderr_buf.getvalue(),
+                "resultRepr": repr(ns.get("result")) if "result" in ns else None,
+                "usesMatplotlib": uses_mpl,
+                "recommendedBackend": "matplotlib-webagg" if uses_mpl else "python3.14t-pyo3",
+                "durationMs": duration_ms,
+                "runtime": f"python-{sys.version.split()[0]}",
+            }
+        except Exception as exc:
+            duration_ms = round((time.perf_counter() - started) * 1000.0, 3)
+            return {
+                "ok": False,
+                "stdout": stdout_buf.getvalue(),
+                "stderr": stderr_buf.getvalue(),
+                "resultRepr": None,
+                "usesMatplotlib": uses_mpl,
+                "recommendedBackend": "matplotlib-webagg" if uses_mpl else "python3.14t-pyo3",
+                "durationMs": duration_ms,
+                "runtime": f"python-{sys.version.split()[0]}",
+                "error": str(exc),
+            }
+
+    usesMatplotlib = uses_matplotlib
+    getRuntimeInfo = get_runtime_info
+
+
+# ============================================================================
+# 10. Debug Namespace (`obox.debug`)
+# ============================================================================
+
+
+class DebugAPI:
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+        self._log_emitter = EventEmitter()
+        self._start_emitter = EventEmitter()
+        self._end_emitter = EventEmitter()
+        self.on_did_receive_log = self.onDidReceiveLog = self._log_emitter.event
+        self.on_did_start_debug_session = self.onDidStartDebugSession = self._start_emitter.event
+        self.on_did_terminate_debug_session = self.onDidTerminateDebugSession = (
+            self._end_emitter.event
+        )
+
+    def start_debugging(
+        self, extension_id: str, config: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        cfg = dict(config or {})
+        session = {
+            "id": self._bridge.next_id("dbg"),
+            "extensionId": str(extension_id),
+            "startedAt": int(time.time() * 1000),
+            "status": "running",
+            "breakpoints": list(cfg.get("breakpoints") or []),
+            "breakOnError": bool(cfg.get("breakOnError", False)),
+        }
+        self._bridge.debug_sessions.append(session)
+        self._bridge.record_call(
+            "debug.startDebugging", {"extensionId": str(extension_id), "config": cfg}
+        )
+        self._start_emitter.fire(session)
+        return session
+
+    def stop_debugging(self, session_id: str | None = None) -> None:
+        if session_id is None:
+            stopped = list(self._bridge.debug_sessions)
+            self._bridge.debug_sessions.clear()
+        else:
+            stopped = [s for s in self._bridge.debug_sessions if s["id"] == session_id]
+            self._bridge.debug_sessions = [
+                s for s in self._bridge.debug_sessions if s["id"] != session_id
+            ]
+        self._bridge.record_call("debug.stopDebugging", {"sessionId": session_id})
+        for s in stopped:
+            s["status"] = "stopped"
+            self._end_emitter.fire(s)
+
+    def get_active_sessions(self) -> list[dict[str, Any]]:
+        return list(self._bridge.debug_sessions)
+
+    def log(
+        self,
+        extension_id: str,
+        level: str,
+        message: str,
+        data: Any = None,
+        duration_ms: float | None = None,
+    ) -> dict[str, Any]:
+        entry = {
+            "id": self._bridge.next_id("log"),
+            "timestamp": int(time.time() * 1000),
+            "extensionId": str(extension_id),
+            "level": str(level),
+            "message": str(message),
+            "data": data,
+            "durationMs": duration_ms,
+        }
+        self._bridge.debug_logs.append(entry)
+        if len(self._bridge.debug_logs) > 200:
+            self._bridge.debug_logs = self._bridge.debug_logs[-200:]
+        self._bridge.record_call("debug.log", entry)
+        self._log_emitter.fire(entry)
+        return entry
+
+    def trace(self, extension_id: str, label: str, fn: Callable[[], Any]) -> Any:
+        started = time.perf_counter()
+        try:
+            res = fn()
+            elapsed = round((time.perf_counter() - started) * 1000.0, 3)
+            self.log(extension_id, "debug", f"[trace] {label}", None, elapsed)
+            return res
+        except Exception as exc:
+            elapsed = round((time.perf_counter() - started) * 1000.0, 3)
+            self.log(extension_id, "error", f"[trace] {label} failed: {exc}", None, elapsed)
+            raise
+
+    def get_logs(self, filter_opts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        logs = list(self._bridge.debug_logs)
+        if filter_opts:
+            ext_id = filter_opts.get("extensionId")
+            level = filter_opts.get("level")
+            limit = filter_opts.get("limit")
+            if ext_id:
+                logs = [l for l in logs if l.get("extensionId") == ext_id]
+            if level:
+                logs = [l for l in logs if l.get("level") == level]
+            if isinstance(limit, int) and limit > 0:
+                logs = logs[-limit:]
+        return logs
+
+    def clear_logs(self, extension_id: str | None = None) -> None:
+        if extension_id:
+            self._bridge.debug_logs = [
+                l for l in self._bridge.debug_logs if l.get("extensionId") != extension_id
+            ]
+        else:
+            self._bridge.debug_logs.clear()
+        self._bridge.record_call("debug.clearLogs", {"extensionId": extension_id})
+
+    def inspect_extension(self, extension_id: str) -> dict[str, Any] | None:
+        for ext in self._bridge.snapshot.get("extensions") or []:
+            if isinstance(ext, dict) and ext.get("id") == extension_id:
+                return dict(ext)
+        return None
+
+    def list_extension_snapshots(self) -> list[dict[str, Any]]:
+        return [
+            dict(ext) for ext in (self._bridge.snapshot.get("extensions") or []) if isinstance(ext, dict)
+        ]
+
+    def reload_extension(self, extension_id: str) -> bool:
+        self._bridge.record_call("debug.reloadExtension", {"extensionId": str(extension_id)})
+        return True
+
+    def evaluate_command(self, command_id: str, *args: Any) -> dict[str, Any]:
+        started = time.perf_counter()
+        if command_id in self._bridge.command_handlers:
+            try:
+                res = self._bridge.command_handlers[command_id](*args)
+                return {
+                    "ok": True,
+                    "commandId": command_id,
+                    "result": res,
+                    "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                }
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "commandId": command_id,
+                    "error": str(exc),
+                    "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                }
+        self._bridge.record_call(
+            "debug.evaluateCommand", {"commandId": command_id, "args": list(args)}
+        )
+        return {
+            "ok": True,
+            "commandId": command_id,
+            "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+        }
+
+    def open_dev_tools(self, mode: str | None = None) -> bool:
+        self._bridge.record_call("debug.openDevTools", {"mode": mode})
+        return True
+
+    def toggle_dev_tools(self) -> bool:
+        self._bridge.record_call("debug.toggleDevTools", {})
+        return True
+
+    def get_runtime_metrics(self) -> dict[str, Any]:
+        return {
+            "pid": os.getpid(),
+            "platform": sys.platform,
+            "arch": _platform.machine(),
+            "uptimeSec": 0.0,
+            "nodeVersion": "",
+            "electronVersion": None,
+            "isPackaged": True,
+            "heapUsedMb": 0.0,
+            "heapTotalMb": 0.0,
+            "rssMb": 0.0,
+            "activeExtensions": len(self._bridge.snapshot.get("extensions") or []),
+            "activeDebugSessions": len(self._bridge.debug_sessions),
+            "bufferedLogs": len(self._bridge.debug_logs),
+        }
+
+    def open_debug_panel(self, extension_id: str | None = None) -> None:
+        self._bridge.record_call("debug.openDebugPanel", {"extensionId": extension_id})
+
+    def close_debug_panel(self) -> None:
+        self._bridge.record_call("debug.closeDebugPanel", {})
+
+    startDebugging = start_debugging
+    stopDebugging = stop_debugging
+    getActiveSessions = get_active_sessions
+    getLogs = get_logs
+    clearLogs = clear_logs
+    inspectExtension = inspect_extension
+    listExtensionSnapshots = list_extension_snapshots
+    reloadExtension = reload_extension
+    evaluateCommand = evaluate_command
+    openDevTools = open_dev_tools
+    toggleDevTools = toggle_dev_tools
+    getRuntimeMetrics = get_runtime_metrics
+    openDebugPanel = open_debug_panel
+    closeDebugPanel = close_debug_panel
+
+
+# ============================================================================
+# 11. Native Namespace (`obox.native`: tasks, render, compute)
+# ============================================================================
+
+
+def _encode_png_pure_python(rgba: bytes | bytearray | list[int], width: int, height: int) -> bytes:
+    buf = bytes(rgba)
+    stride = width * 4
+    expected = stride * height
+    if width <= 0 or height <= 0 or len(buf) < expected:
+        raise ValueError(f"Invalid RGBA buffer for {width}x{height}")
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        raw.extend(buf[y * stride : (y + 1) * stride])
+    compressed = zlib.compress(bytes(raw), level=1)
+
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", compressed)
+        + _chunk(b"IEND", b"")
+    )
+
+
+class NativeTasksAPI:
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+
+    def submit(self, kind: str, payload: Any = None) -> dict[str, Any]:
+        task_id = self._bridge.next_id("py-task")
+        now_ms = time.time() * 1000.0
+        snap = {
+            "id": task_id,
+            "kind": str(kind),
+            "status": "queued",
+            "progress": 0.0,
+            "message": "Submitted to obox host",
+            "createdAtMs": now_ms,
+        }
+        self._bridge.local_tasks[task_id] = snap
+        self._bridge.record_call("native.tasks.submit", {"kind": str(kind), "payload": payload})
+        return dict(snap)
+
+    def get(self, task_id: str) -> dict[str, Any] | None:
+        item = self._bridge.local_tasks.get(task_id)
+        return dict(item) if item else None
+
+    def list(self) -> list[dict[str, Any]]:
+        return [dict(v) for v in self._bridge.local_tasks.values()]
+
+    def cancel(self, task_id: str) -> bool:
+        item = self._bridge.local_tasks.get(task_id)
+        if item is not None:
+            item["status"] = "cancelled"
+        self._bridge.record_call("native.tasks.cancel", {"taskId": str(task_id)})
+        return item is not None
+
+    def clear_finished(self) -> int:
+        before = len(self._bridge.local_tasks)
+        self._bridge.local_tasks = {
+            k: v
+            for k, v in self._bridge.local_tasks.items()
+            if v.get("status") in ("queued", "running")
+        }
+        self._bridge.record_call("native.tasks.clearFinished", {})
+        return before - len(self._bridge.local_tasks)
+
+    def wait_for(self, task_id: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        _ = options
+        return self.get(task_id) or {"id": task_id, "status": "completed", "progress": 100.0}
+
+    clearFinished = clear_finished
+    waitFor = wait_for
+
+
+class NativeRenderAPI:
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+
+    def waveform(self, options: dict[str, Any]) -> dict[str, Any]:
+        started = time.perf_counter()
+        w = max(16, int(options.get("width", 320)))
+        h = max(16, int(options.get("height", 120)))
+        bg = list(options.get("bgRgba") or options.get("bg_rgba") or [15, 18, 24, 255])
+        rgba = bytearray(bytes(bg[:4]) * (w * h))
+        return {
+            "width": w,
+            "height": h,
+            "rgba": bytes(rgba),
+            "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+            "renderer": "python-software",
+        }
+
+    def heatmap(self, options: dict[str, Any]) -> dict[str, Any]:
+        started = time.perf_counter()
+        w = max(16, int(options.get("width", 128)))
+        h = max(16, int(options.get("height", 128)))
+        rgba = bytearray(b"\x10\x14\x1c\xff" * (w * h))
+        return {
+            "width": w,
+            "height": h,
+            "rgba": bytes(rgba),
+            "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+            "renderer": "python-software",
+        }
+
+    def process_rgba(
+        self,
+        rgba: bytes | bytearray | list[int],
+        width: int,
+        height: int,
+        options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        opts = options or {}
+        buf = bytearray(rgba)
+        grayscale = bool(opts.get("grayscale", False))
+        invert = bool(opts.get("invert", False))
+        if grayscale or invert:
+            for i in range(0, min(len(buf), width * height * 4), 4):
+                r, g, b = buf[i], buf[i + 1], buf[i + 2]
+                if grayscale:
+                    luma = int(0.2126 * r + 0.7152 * g + 0.0722 * b)
+                    r = g = b = luma
+                if invert:
+                    r, g, b = 255 - r, 255 - g, 255 - b
+                buf[i], buf[i + 1], buf[i + 2] = r, g, b
+        return {
+            "width": width,
+            "height": height,
+            "rgba": bytes(buf),
+            "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+            "renderer": "python-software",
+        }
+
+    def encode_png(
+        self, rgba: bytes | bytearray | list[int], width: int, height: int
+    ) -> bytes:
+        return _encode_png_pure_python(rgba, int(width), int(height))
+
+    def draw_frame_to_canvas(self, canvas: Any, frame: dict[str, Any]) -> bool:
+        self._bridge.record_call(
+            "native.render.drawFrameToCanvas", {"canvasId": str(canvas), "frame": frame}
+        )
+        return True
+
+    processRgba = process_rgba
+    encodePng = encode_png
+    drawFrameToCanvas = draw_frame_to_canvas
+
+
+class NativeComputeAPI:
+    def get_backend_info(self) -> dict[str, Any]:
+        return {
+            "backend": "python-native",
+            "wasmAvailable": False,
+            "nativeAvailable": True,
+            "pythonVersion": sys.version.split()[0],
+        }
+
+    def fuzzy_search(
+        self, query: str, items: list[dict[str, Any]], limit: int = 50
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        q = str(query or "").strip().lower()
+        scored: list[tuple[float, str]] = []
+        for item in items or []:
+            item_id = str(item.get("id") or "")
+            label = str(item.get("label") or item.get("title") or "")
+            keywords = str(item.get("keywords") or "")
+            hay = f"{label} {keywords}".lower()
+            if not q:
+                scored.append((1.0, item_id))
+            elif hay == q:
+                scored.append((1000.0, item_id))
+            elif q in hay:
+                scored.append((500.0 - min(400.0, float(hay.index(q))), item_id))
+            else:
+                pos = 0
+                score = 0.0
+                consecutive = 0.0
+                ok = True
+                for ch in q:
+                    found = hay.find(ch, pos)
+                    if found == -1:
+                        ok = False
+                        break
+                    consecutive = consecutive + 1.0 if found == pos else 1.0
+                    score += 10.0 + consecutive * 4.0
+                    pos = found + 1
+                if ok:
+                    scored.append((score, item_id))
+        scored.sort(key=lambda t: t[0], reverse=True)
+        matches = [{"id": item_id, "score": score} for score, item_id in scored[:limit]]
+        return {
+            "matches": matches,
+            "backend": "python-native",
+            "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+        }
+
+    def lttb_downsample(
+        self, xs: list[float], ys: list[float], threshold: int
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        n = min(len(xs), len(ys))
+        if threshold >= n or threshold < 3:
+            return {
+                "xs": list(xs[:n]),
+                "ys": list(ys[:n]),
+                "backend": "python-native",
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+            }
+        out_x = [xs[0]]
+        out_y = [ys[0]]
+        bucket_size = (n - 2) / (threshold - 2)
+        a = 0
+        for i in range(threshold - 2):
+            avg_start = int((i + 1) * bucket_size) + 1
+            avg_end = min(n, int((i + 2) * bucket_size) + 1)
+            avg_len = max(1, avg_end - avg_start)
+            avg_x = sum(xs[avg_start:avg_end]) / avg_len
+            avg_y = sum(ys[avg_start:avg_end]) / avg_len
+
+            range_offs = int(i * bucket_size) + 1
+            range_to = max(range_offs + 1, min(n - 1, int((i + 1) * bucket_size) + 1))
+            ax, ay = xs[a], ys[a]
+            max_area = -1.0
+            next_a = range_offs
+            for j in range(range_offs, range_to):
+                area = abs((ax - avg_x) * (ys[j] - ay) - (ax - xs[j]) * (avg_y - ay)) * 0.5
+                if area > max_area:
+                    max_area = area
+                    next_a = j
+            out_x.append(xs[next_a])
+            out_y.append(ys[next_a])
+            a = next_a
+        out_x.append(xs[n - 1])
+        out_y.append(ys[n - 1])
+        return {
+            "xs": out_x,
+            "ys": out_y,
+            "backend": "python-native",
+            "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+        }
+
+    def format_json(self, raw: str, indent: int = 2) -> dict[str, Any]:
+        started = time.perf_counter()
+        try:
+            parsed = json.loads(raw)
+            formatted = json.dumps(parsed, indent=indent, ensure_ascii=False)
+            return {
+                "ok": True,
+                "formatted": formatted,
+                "backend": "python-native",
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": str(exc),
+                "backend": "python-native",
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+            }
+
+    def filter_text_lines(
+        self, text: str, pattern: str, options: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        opts = options or {}
+        case_sensitive = bool(opts.get("caseSensitive", False))
+        max_matches = int(opts.get("maxMatches", 1000))
+        needle = pattern if case_sensitive else pattern.lower()
+        matches: list[dict[str, Any]] = []
+        for idx, line in enumerate(str(text).splitlines(), start=1):
+            hay = line if case_sensitive else line.lower()
+            if not needle or needle in hay:
+                matches.append({"lineNumber": idx, "text": line})
+                if len(matches) >= max_matches:
+                    break
+        return {
+            "matches": matches,
+            "backend": "python-native",
+            "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+        }
+
+    getBackendInfo = get_backend_info
+    fuzzySearch = fuzzy_search
+    lttbDownsample = lttb_downsample
+    formatJson = format_json
+    filterTextLines = filter_text_lines
+
+
+class NativeAPI:
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+        self.tasks = NativeTasksAPI(bridge)
+        self.render = NativeRenderAPI(bridge)
+        self.compute = NativeComputeAPI()
+
+    def get_info(self) -> dict[str, Any]:
+        return {
+            "available": True,
+            "version": "1.0.0",
+            "os": sys.platform,
+            "arch": _platform.machine(),
+            "crates": ["python-sdk-host", "sqlite3"],
+        }
+
+    getInfo = get_info
+
+
+# ============================================================================
+# 12. Local SQLite3 Database Namespace (`obox.db`)
+# ============================================================================
+
+
+class OboxDatabaseHandle:
+    def __init__(
+        self,
+        bridge: _HostBridge,
+        extension_id: str,
+        db_name: str,
+        db_path: str,
+    ):
+        self._bridge = bridge
+        self.extension_id = self.extensionId = extension_id
+        self.db_name = self.dbName = db_name
+        self.db_path = self.dbPath = db_path
+        self.engine = "python-sqlite3"
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = self._bridge.db_connections.get(self.db_path)
+        if conn is None:
+            parent = os.path.dirname(self.db_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            conn = sqlite3.connect(self.db_path)
+            conn.row_factory = sqlite3.Row
+            conn.executescript(
+                "PRAGMA journal_mode = WAL;"
+                "PRAGMA foreign_keys = ON;"
+                "PRAGMA busy_timeout = 5000;"
+                "PRAGMA cache_size = -1024;"
+                "PRAGMA mmap_size = 0;"
+                "PRAGMA temp_store = FILE;"
+                "PRAGMA journal_size_limit = 4194304;"
+            )
+            self._bridge.db_connections[self.db_path] = conn
+        return conn
+
+    def exec(self, sql: str) -> dict[str, Any]:
+        conn = self._conn()
+        conn.executescript(sql)
+        conn.commit()
+        conn.execute("PRAGMA shrink_memory;")
+        return {"ok": True}
+
+    def run(self, sql: str, params: list[Any] | tuple[Any, ...] | None = None) -> dict[str, Any]:
+        conn = self._conn()
+        cur = conn.execute(sql, list(params or []))
+        conn.commit()
+        changes = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
+        last_id = cur.lastrowid or 0
+        cur.close()
+        conn.execute("PRAGMA shrink_memory;")
+        return {"ok": True, "changes": changes, "lastInsertRowid": last_id}
+
+    def query(
+        self, sql: str, params: list[Any] | tuple[Any, ...] | None = None
+    ) -> list[dict[str, Any]]:
+        conn = self._conn()
+        cur = conn.execute(sql, list(params or []))
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close()
+        conn.execute("PRAGMA shrink_memory;")
+        return rows
+
+    def get(
+        self, sql: str, params: list[Any] | tuple[Any, ...] | None = None
+    ) -> dict[str, Any] | None:
+        rows = self.query(sql, params)
+        return rows[0] if rows else None
+
+    def close(self) -> dict[str, Any]:
+        conn = self._bridge.db_connections.pop(self.db_path, None)
+        if conn is not None:
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                conn.execute("PRAGMA shrink_memory;")
+            except Exception:
+                pass
+            conn.close()
+            return {"ok": True}
+        return {"ok": False}
+
+
+class DbAPI:
+    def __init__(self, snapshot: dict[str, Any], bridge: _HostBridge):
+        self._bridge = bridge
+        self._default_dir = str(
+            snapshot.get("extensionPath") or snapshot.get("globalStoragePath") or ""
+        )
+
+    def _resolve_db_path(self, extension_id: str, db_name: str | None) -> str:
+        base_dir = self._default_dir
+        if not base_dir:
+            user_ext = str(self._bridge.snapshot.get("userExtensionsPath") or "")
+            if user_ext:
+                base_dir = os.path.join(user_ext, extension_id)
+        if not base_dir:
+            raise RuntimeError("Extension directory is not configured for local SQLite storage")
+        return os.path.join(base_dir, _sanitize_db_name(db_name))
+
+    def open(self, extension_id: str, db_name: str = "data.db") -> OboxDatabaseHandle:
+        safe_name = _sanitize_db_name(db_name)
+        db_path = self._resolve_db_path(extension_id, safe_name)
+        handle = OboxDatabaseHandle(self._bridge, extension_id, safe_name, db_path)
+        handle._conn()
+        return handle
+
+    def exec(self, extension_id: str, sql: str, db_name: str = "data.db") -> dict[str, Any]:
+        return self.open(extension_id, db_name).exec(sql)
+
+    def run(
+        self,
+        extension_id: str,
+        sql: str,
+        params: list[Any] | tuple[Any, ...] | None = None,
+        db_name: str = "data.db",
+    ) -> dict[str, Any]:
+        return self.open(extension_id, db_name).run(sql, params)
+
+    def query(
+        self,
+        extension_id: str,
+        sql: str,
+        params: list[Any] | tuple[Any, ...] | None = None,
+        db_name: str = "data.db",
+    ) -> list[dict[str, Any]]:
+        return self.open(extension_id, db_name).query(sql, params)
+
+    def get(
+        self,
+        extension_id: str,
+        sql: str,
+        params: list[Any] | tuple[Any, ...] | None = None,
+        db_name: str = "data.db",
+    ) -> dict[str, Any] | None:
+        return self.open(extension_id, db_name).get(sql, params)
+
+    def close(self, extension_id: str, db_name: str = "data.db") -> dict[str, Any]:
+        safe_name = _sanitize_db_name(db_name)
+        db_path = self._resolve_db_path(extension_id, safe_name)
+        return OboxDatabaseHandle(self._bridge, extension_id, safe_name, db_path).close()
+
+
+# ============================================================================
+# Top-level OboxAPI (100% parity with all 13 @obox/api namespaces & enums)
+# ============================================================================
 
 
 class OboxAPI:
-    """Top-level OboxAPI matching TypeScript/JavaScript namespaces."""
+    """Top-level OboxAPI matching TypeScript/JavaScript `@obox/api` 1:1."""
 
     def __init__(self, snapshot: dict[str, Any], bridge: _HostBridge):
         self.version = "1.0.0"
         self.commands = CommandsAPI(bridge)
-        self.window = WindowAPI(bridge)
-        self.workspace = WorkspaceAPI(bridge)
+        self.window = WindowAPI(snapshot, bridge)
+        self.workspace = WorkspaceAPI(snapshot, bridge)
+        self.extensions = ExtensionsAPI(snapshot, bridge)
         self.env = EnvAPI(snapshot, bridge)
         self.l10n = OboxL10n(
             str(snapshot.get("locale") or "en-US"),
             dict(snapshot.get("l10nBundle") or {}),
         )
-        self.apps = AppsAPI(bridge)
-        self.themes = ThemesAPI(bridge)
+        self.apps = AppsAPI(snapshot, bridge)
+        self.themes = ThemesAPI(snapshot, bridge)
         self.search = SearchAPI(bridge)
+        self.python = PythonAPI(bridge)
+        self.debug = DebugAPI(bridge)
+        self.native = NativeAPI(bridge)
+        self.db = DbAPI(snapshot, bridge)
+
+        # Expose enums directly on OboxAPI just like @obox/api
+        self.StatusBarAlignment = StatusBarAlignment
+        self.ColorThemeKind = ColorThemeKind
+        self.ProgressLocation = ProgressLocation
+        self.ExtensionMode = ExtensionMode
+        self.ViewColumn = ViewColumn
+        self.ConfigurationTarget = ConfigurationTarget
+        self.LogLevel = LogLevel

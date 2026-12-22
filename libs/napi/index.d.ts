@@ -247,4 +247,7 @@ export interface OboxNativeAddon {
   ): Promise<string>;
   pyRuntimeInfoPydAsync?(embedDir: string, pydPath: string): Promise<string>;
   pyWebaggPydAsync?(embedDir: string, pydPath: string, cmdJson: string): Promise<string>;
+
+  // OS Working-Set & SQLite Memory Reclamation
+  trimProcessMemory?(pids?: number[]): number;
 }

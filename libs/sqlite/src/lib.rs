@@ -33,7 +33,13 @@ fn open_connection_internal(db_path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(db_path)
         .map_err(|e| format!("Failed to open SQLite database '{}': {e}", db_path.display()))?;
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+        "PRAGMA journal_mode = WAL;\
+         PRAGMA foreign_keys = ON;\
+         PRAGMA busy_timeout = 5000;\
+         PRAGMA cache_size = -1024;\
+         PRAGMA mmap_size = 0;\
+         PRAGMA temp_store = FILE;\
+         PRAGMA journal_size_limit = 4194304;",
     )
     .map_err(|e| format!("Failed to configure SQLite PRAGMAs: {e}"))?;
     Ok(conn)
@@ -118,6 +124,7 @@ pub fn sqlite_exec(db_path: &Path, sql: &str) -> Result<bool, String> {
     with_connection(db_path, |conn| {
         conn.execute_batch(sql)
             .map_err(|e| format!("SQLite exec error: {e}"))?;
+        let _ = conn.execute_batch("PRAGMA shrink_memory;");
         Ok(true)
     })
 }
@@ -133,6 +140,7 @@ pub fn sqlite_run(
             .execute(sql, params_from_iter(params.iter()))
             .map_err(|e| format!("SQLite run error: {e}"))?;
         let last_insert_rowid = conn.last_insert_rowid();
+        let _ = conn.execute_batch("PRAGMA shrink_memory;");
         Ok(SqliteRunResult {
             changes: changes as u64,
             last_insert_rowid,
@@ -147,33 +155,50 @@ pub fn sqlite_query(
 ) -> Result<String, String> {
     let params = parse_params(params_json)?;
     with_connection(db_path, |conn| {
-        let mut stmt = conn
-            .prepare(sql)
-            .map_err(|e| format!("SQLite prepare error: {e}"))?;
-        let col_names: Vec<String> = stmt
-            .column_names()
-            .iter()
-            .map(|name| (*name).to_string())
-            .collect();
-        let mut rows = stmt
-            .query(params_from_iter(params.iter()))
-            .map_err(|e| format!("SQLite query error: {e}"))?;
-        let mut results: Vec<JsonValue> = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .map_err(|e| format!("SQLite row read error: {e}"))?
-        {
-            let mut obj = Map::with_capacity(col_names.len());
-            for (idx, col_name) in col_names.iter().enumerate() {
-                let raw_val = row
-                    .get_ref(idx)
-                    .map_err(|e| format!("SQLite column '{col_name}' error: {e}"))?;
-                obj.insert(col_name.clone(), value_ref_to_json(raw_val));
+        let serialized = {
+            let mut stmt = conn
+                .prepare(sql)
+                .map_err(|e| format!("SQLite prepare error: {e}"))?;
+            let col_names: Vec<String> = stmt
+                .column_names()
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect();
+            let mut rows = stmt
+                .query(params_from_iter(params.iter()))
+                .map_err(|e| format!("SQLite query error: {e}"))?;
+            let mut results: Vec<JsonValue> = Vec::new();
+            while let Some(row) = rows
+                .next()
+                .map_err(|e| format!("SQLite row read error: {e}"))?
+            {
+                let mut obj = Map::with_capacity(col_names.len());
+                for (idx, col_name) in col_names.iter().enumerate() {
+                    let raw_val = row
+                        .get_ref(idx)
+                        .map_err(|e| format!("SQLite column '{col_name}' error: {e}"))?;
+                    obj.insert(col_name.clone(), value_ref_to_json(raw_val));
+                }
+                results.push(JsonValue::Object(obj));
             }
-            results.push(JsonValue::Object(obj));
-        }
-        serde_json::to_string(&results).map_err(|e| format!("SQLite JSON serialize error: {e}"))
+            serde_json::to_string(&results)
+                .map_err(|e| format!("SQLite JSON serialize error: {e}"))?
+        };
+        let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        Ok(serialized)
     })
+}
+
+pub fn sqlite_shrink_memory() -> u32 {
+    let Ok(mut guard) = pool().lock() else {
+        return 0;
+    };
+    let mut count = 0u32;
+    for conn in guard.values_mut() {
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;");
+        count += 1;
+    }
+    count
 }
 
 pub fn sqlite_close(db_path: &Path) -> Result<bool, String> {
@@ -181,7 +206,12 @@ pub fn sqlite_close(db_path: &Path) -> Result<bool, String> {
     let mut guard = pool()
         .lock()
         .map_err(|_| "SQLite connection pool lock poisoned".to_string())?;
-    Ok(guard.remove(&key).is_some())
+    if let Some(conn) = guard.remove(&key) {
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;");
+        drop(conn);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 pub fn sqlite_close_all() -> u32 {
@@ -189,6 +219,8 @@ pub fn sqlite_close_all() -> u32 {
         return 0;
     };
     let count = guard.len() as u32;
-    guard.clear();
+    for (_, conn) in guard.drain() {
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;");
+    }
     count
 }

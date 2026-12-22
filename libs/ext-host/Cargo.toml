@@ -7,5 +7,9 @@ description = "Cross-platform dynamic native Rust extension loader (index.dll / 
 
 [dependencies]
 obox-ext-sdk = { path = "../ext-sdk" }
+obox-fs = { path = "../fs-ops" }
+obox-render = { path = "../render" }
+obox-sqlite = { path = "../sqlite" }
+obox-tasks = { path = "../tasks" }
 serde.workspace = true
 serde_json.workspace = true

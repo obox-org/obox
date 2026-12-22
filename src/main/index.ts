@@ -19,6 +19,7 @@ import {
   scanExtensionsDirectoryOnDiskAsync,
 } from './extensions/scanner';
 import { registerAllIpcHandlers, type ExtensionScanBundle } from './ipc/registerIpc';
+import { getOboxNativeAddon } from './native/oboxNative';
 import { disposePythonRuntime } from './python/pyRuntime';
 import { createTrayManager } from './tray/trayManager';
 import type { ElectronBrowserWindow, ElectronModule, WindowPreferences } from './types';
@@ -85,23 +86,142 @@ function sanitizeSessionSegment(value: string): string {
 }
 
 /**
- * Enforces strict V8 heap caps and disables Chromium memory-hungry background features
- * (spare renderer pre-spawn, BackForwardCache, HTTP cache, spellcheck dictionaries)
- * before Electron initializes Chromium.
+ * Enforces strict V8 heap caps, disables the GPU process by default (saving 250-500 MB RAM
+ * since obox UI & extensions do not use WebGL/3D), disables OOPIF site-isolation processes
+ * for micro-app iframes, and turns off memory-hungry Chromium background subsystems before
+ * Chromium initializes.
  */
 function applyLowMemorySwitches(app: ElectronModule['app'], isFloatingProcess: boolean): void {
+  if (process.env['OBOX_HARDWARE_ACCELERATION'] !== '1') {
+    try {
+      app.disableHardwareAcceleration?.();
+    } catch {
+      // Ignore if called in a test harness without GPU init
+    }
+  }
   const cmd = app.commandLine;
   if (!cmd || typeof cmd.appendSwitch !== 'function') return;
-  const maxOldSpaceMb = isFloatingProcess ? 96 : 160;
-  cmd.appendSwitch('js-flags', `--max-old-space-size=${maxOldSpaceMb}`);
-  cmd.appendSwitch('disk-cache-size', '8388608');
-  cmd.appendSwitch('media-cache-size', '4194304');
+  const maxOldSpaceMb = isFloatingProcess ? 48 : 64;
+  const maxSemiSpaceMb = isFloatingProcess ? 2 : 4;
+  cmd.appendSwitch(
+    'js-flags',
+    `--max-old-space-size=${maxOldSpaceMb} --max-semi-space-size=${maxSemiSpaceMb} --optimize-for-size`,
+  );
+  cmd.appendSwitch('v8-cache-options', 'none');
+  cmd.appendSwitch('disable-site-isolation-trials');
+  cmd.appendSwitch('process-per-site');
+  cmd.appendSwitch('renderer-process-limit', isFloatingProcess ? '1' : '2');
+  cmd.appendSwitch('disk-cache-size', '1');
+  cmd.appendSwitch('media-cache-size', '1');
   cmd.appendSwitch('disable-http-cache');
-  cmd.appendSwitch('renderer-process-limit', isFloatingProcess ? '2' : '4');
+  cmd.appendSwitch('disable-gpu-shader-disk-cache');
+  cmd.appendSwitch('disable-webgl');
+  cmd.appendSwitch('disable-webgl2');
+  cmd.appendSwitch('disable-3d-apis');
+  cmd.appendSwitch('disable-extensions');
+  cmd.appendSwitch('disable-background-networking');
+  cmd.appendSwitch('disable-component-update');
+  cmd.appendSwitch('disable-default-apps');
+  cmd.appendSwitch('disable-sync');
+  cmd.appendSwitch('disable-domain-reliability');
+  cmd.appendSwitch('disable-speech-api');
+  cmd.appendSwitch('disable-print-preview');
+  cmd.appendSwitch('no-pings');
+  cmd.appendSwitch('disable-breakpad');
+  cmd.appendSwitch('disable-crash-reporter');
+  cmd.appendSwitch('mute-audio');
   cmd.appendSwitch(
     'disable-features',
-    'SpareRendererForSitePerProcess,BackForwardCache,Translate,OptimizationHints,MediaRouter',
+    [
+      'SitePerProcess',
+      'IsolateOrigins',
+      'OriginKeyedProcessesByDefault',
+      'StrictOriginIsolation',
+      'SpareRendererForSitePerProcess',
+      'BackForwardCache',
+      'Translate',
+      'OptimizationHints',
+      'MediaRouter',
+      'AutofillServerCommunication',
+      'PaintHolding',
+    ].join(','),
   );
+}
+
+interface MemoryReclaimController {
+  reclaimNow: () => void;
+  schedule: (delayMs?: number) => void;
+  startPeriodicSweep: () => void;
+  dispose: () => void;
+}
+
+function createMemoryReclaimController(electron: ElectronModule): MemoryReclaimController {
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+  let periodicTimer: ReturnType<typeof setInterval> | null = null;
+  let disposed = false;
+
+  const reclaimNow = () => {
+    if (disposed) return;
+    try {
+      const defaultSession = electron.session?.defaultSession;
+      if (defaultSession?.clearCache) {
+        void defaultSession.clearCache().catch(() => {});
+      }
+      if (defaultSession?.clearCodeCaches) {
+        void defaultSession.clearCodeCaches({}).catch(() => {});
+      }
+    } catch {
+      // Ignore session cache errors during shutdown
+    }
+    try {
+      const addon = getOboxNativeAddon();
+      if (addon?.trimProcessMemory) {
+        const metrics = electron.app.getAppMetrics?.() ?? [];
+        const pids = metrics
+          .map((m) => m.pid)
+          .filter((pid): pid is number => typeof pid === 'number' && pid > 0);
+        addon.trimProcessMemory(pids);
+      }
+    } catch {
+      // Ignore native working-set trim failure
+    }
+  };
+
+  const schedule = (delayMs = 1500) => {
+    if (disposed) return;
+    if (pendingTimer) clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      reclaimNow();
+    }, delayMs);
+    if (typeof (pendingTimer as { unref?: () => void }).unref === 'function') {
+      (pendingTimer as { unref: () => void }).unref();
+    }
+  };
+
+  const startPeriodicSweep = () => {
+    if (disposed || periodicTimer) return;
+    periodicTimer = setInterval(() => {
+      reclaimNow();
+    }, 60_000);
+    if (typeof (periodicTimer as { unref?: () => void }).unref === 'function') {
+      (periodicTimer as { unref: () => void }).unref();
+    }
+  };
+
+  const dispose = () => {
+    disposed = true;
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
+    if (periodicTimer) {
+      clearInterval(periodicTimer);
+      periodicTimer = null;
+    }
+  };
+
+  return { reclaimNow, schedule, startPeriodicSweep, dispose };
 }
 
 function createMainBrowserWindow(params: {
@@ -216,16 +336,41 @@ interface DirectoryWatcherHandle {
   close: () => void;
 }
 
+function computeExtensionsDirSignature(dir: string): string {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    const parts: string[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const manifestPath = path.join(dir, entry.name, 'manifest.json');
+      try {
+        const st = fs.statSync(manifestPath);
+        parts.push(`${entry.name}:${Math.trunc(st.mtimeMs)}:${st.size}`);
+      } catch {
+        parts.push(`${entry.name}:none`);
+      }
+    }
+    parts.sort();
+    return parts.join('|');
+  } catch {
+    return '';
+  }
+}
+
 function createDirectoryWatcher(dir: string, onChange: () => void): DirectoryWatcherHandle | null {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   try {
+    let lastSignature = computeExtensionsDirSignature(dir);
     let timer: ReturnType<typeof setTimeout> | null = null;
     const watcher = fs.watch(dir, { recursive: false }, () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
+        const nextSignature = computeExtensionsDirSignature(dir);
+        if (nextSignature === lastSignature) return;
+        lastSignature = nextSignature;
         onChange();
-      }, 250);
+      }, 350);
     });
     return {
       close: () => {
@@ -310,6 +455,7 @@ async function bootstrapFloatingWindowProcess(
   const rendererHtmlPath = path.join(currentDir, '../renderer/index.html');
   const icons = resolveAppIcons(electron);
 
+  const memoryReclaim = createMemoryReclaimController(electron);
   let floatingWin: ElectronBrowserWindow | null = null;
   const childManager = createChildWindowManager({
     app,
@@ -317,6 +463,7 @@ async function bootstrapFloatingWindowProcess(
     preloadPath,
     rendererHtmlPath,
     getMainWindow: () => floatingWin,
+    onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
   });
 
   const collectAllExtensions = () =>
@@ -340,6 +487,7 @@ async function bootstrapFloatingWindowProcess(
   };
 
   const cleanupAndQuit = () => {
+    memoryReclaim.dispose();
     childManager.destroyAll();
     sqliteManager.dispose();
     nativeExtManager.dispose();
@@ -418,10 +566,14 @@ async function bootstrapFloatingWindowProcess(
   floatingWin.on('unmaximize', () =>
     floatingWin?.webContents.send('window:maximize-changed', false),
   );
+  floatingWin.on('minimize', () => memoryReclaim.schedule(1000));
+  floatingWin.on('hide', () => memoryReclaim.schedule(1000));
   floatingWin.on('closed', () => {
     floatingWin = null;
     cleanupAndQuit();
   });
+  memoryReclaim.schedule(8000);
+  memoryReclaim.startPeriodicSweep();
 
   if (floatingOpts.url && isSafeExternalUrl(floatingOpts.url)) {
     await floatingWin.loadURL(floatingOpts.url);
@@ -541,6 +693,8 @@ export async function bootstrapOboxMain(): Promise<void> {
   const collectAllExtensions = () =>
     scanAllExtensionDirs(systemExtensionsDir, activeUserExtensionsDir);
 
+  const memoryReclaim = createMemoryReclaimController(electron);
+
   const launcherManager = createLauncherWindowManager({
     app,
     BrowserWindow,
@@ -548,6 +702,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     preloadPath,
     rendererHtmlPath,
     appIcon: icons.appIconImage ?? icons.appIconPath,
+    onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
   });
 
   const childManager = createChildWindowManager({
@@ -556,6 +711,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     preloadPath,
     rendererHtmlPath,
     getMainWindow: () => mainWindow,
+    onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
   });
 
   const broadcastToAllWindows = (channel: string, payload?: unknown) => {
@@ -589,6 +745,7 @@ export async function bootstrapOboxMain(): Promise<void> {
   const cleanupResources = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    memoryReclaim.dispose();
     childManager.destroyAll();
     sqliteManager.dispose();
     nativeExtManager.dispose();
@@ -653,6 +810,8 @@ export async function bootstrapOboxMain(): Promise<void> {
       isQuitting: () => isQuitting,
       onCloseRequested: handleMainWindowClose,
     });
+    mainWindow.on('minimize', () => memoryReclaim.schedule(1000));
+    mainWindow.on('hide', () => memoryReclaim.schedule(1000));
     watchExtensionsDir(activeUserExtensionsDir);
   };
 
@@ -738,6 +897,8 @@ export async function bootstrapOboxMain(): Promise<void> {
     console.error('[obox:tray] Failed to initialize system tray:', err);
   }
   openMainWindow();
+  memoryReclaim.schedule(8000);
+  memoryReclaim.startPeriodicSweep();
 
   app.on('second-instance', () => {
     if (!isQuitting) {

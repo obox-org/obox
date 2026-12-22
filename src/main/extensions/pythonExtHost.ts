@@ -91,6 +91,10 @@ def handle_request(req):
                     deact()
                 except Exception:
                     pass
+            try:
+                prev["bridge"].close_all_dbs()
+            except Exception:
+                pass
 
         ext_dir = str(req.get("extensionDir") or "")
         entry_rel = req.get("entryRel")
@@ -219,6 +223,10 @@ def handle_request(req):
         deact = getattr(rec["module"], "deactivate", None)
         if callable(deact):
             deact()
+        try:
+            bridge.close_all_dbs()
+        except Exception:
+            pass
         return {
             "ok": True,
             "entryPath": rec["entryPath"],

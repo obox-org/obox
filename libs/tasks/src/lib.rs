@@ -1,12 +1,49 @@
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAX_CONCURRENT_WORKERS: usize = 2;
+const MAX_FINISHED_TASKS: usize = 20;
+
+struct WorkerSemaphore {
+    active: Mutex<usize>,
+    cv: Condvar,
+}
+
+impl WorkerSemaphore {
+    fn acquire(&self) {
+        if let Ok(mut active) = self.active.lock() {
+            while *active >= MAX_CONCURRENT_WORKERS {
+                match self.cv.wait(active) {
+                    Ok(g) => active = g,
+                    Err(_) => return,
+                }
+            }
+            *active += 1;
+        }
+    }
+
+    fn release(&self) {
+        if let Ok(mut active) = self.active.lock() {
+            *active = active.saturating_sub(1);
+            self.cv.notify_one();
+        }
+    }
+}
+
+static WORKER_SEM: OnceLock<WorkerSemaphore> = OnceLock::new();
+
+fn worker_sem() -> &'static WorkerSemaphore {
+    WORKER_SEM.get_or_init(|| WorkerSemaphore {
+        active: Mutex::new(0),
+        cv: Condvar::new(),
+    })
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskSnapshot {
@@ -130,7 +167,7 @@ fn job_batch_hash_dir(payload: &Value, task_id: &str, cancel: &AtomicBool) -> Re
     let done = AtomicU64::new(0);
 
     let hashes: Vec<Value> = files
-        .par_iter()
+        .iter()
         .filter_map(|p| {
             if cancel.load(Ordering::Relaxed) {
                 return None;
@@ -237,7 +274,24 @@ fn run_task_on_pool(task_id: String, kind: String, payload: Value, cancel_flag: 
     }
 }
 
-/// Submits a background job onto Rayon's native Rust threadpool and immediately returns a TaskSnapshot.
+fn prune_finished_tasks_locked(guard: &mut HashMap<String, ManagedTask>) {
+    let mut finished: Vec<(String, f64)> = guard
+        .iter()
+        .filter(|(_, v)| !matches!(v.snapshot.status.as_str(), "queued" | "running"))
+        .map(|(k, v)| (k.clone(), v.snapshot.created_at_ms))
+        .collect();
+    if finished.len() <= MAX_FINISHED_TASKS {
+        return;
+    }
+    finished.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let excess = finished.len() - MAX_FINISHED_TASKS;
+    for (old_id, _) in finished.into_iter().take(excess) {
+        guard.remove(&old_id);
+    }
+}
+
+/// Submits a background job onto a bounded on-demand OS worker thread (max 2 concurrent)
+/// so zero idle threads or stacks stay resident in memory.
 pub fn submit_task(kind: String, payload_json: Option<String>) -> Result<TaskSnapshot, String> {
     let payload: Value = match payload_json {
         Some(raw) if !raw.trim().is_empty() => {
@@ -255,7 +309,7 @@ pub fn submit_task(kind: String, payload_json: Option<String>) -> Result<TaskSna
         kind: kind.clone(),
         status: "queued".to_string(),
         progress: 0.0,
-        message: Some("Queued on Rust worker pool".to_string()),
+        message: Some("Queued on Rust worker".to_string()),
         created_at_ms: now_ms(),
         started_at_ms: None,
         finished_at_ms: None,
@@ -268,6 +322,7 @@ pub fn submit_task(kind: String, payload_json: Option<String>) -> Result<TaskSna
             .tasks
             .lock()
             .map_err(|_| "Task registry lock poisoned".to_string())?;
+        prune_finished_tasks_locked(&mut guard);
         guard.insert(
             task_id.clone(),
             ManagedTask {
@@ -277,7 +332,17 @@ pub fn submit_task(kind: String, payload_json: Option<String>) -> Result<TaskSna
         );
     }
 
-    rayon::spawn(move || run_task_on_pool(task_id, kind, payload, cancel_flag));
+    let _ = std::thread::Builder::new()
+        .name(format!("obox-task-{seq}"))
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            worker_sem().acquire();
+            run_task_on_pool(task_id, kind, payload, cancel_flag);
+            worker_sem().release();
+            if let Ok(mut guard) = registry().tasks.lock() {
+                prune_finished_tasks_locked(&mut guard);
+            }
+        });
     Ok(initial)
 }
 
