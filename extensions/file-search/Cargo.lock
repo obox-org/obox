@@ -59,6 +59,7 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 name = "file-search"
 version = "1.0.2"
 dependencies = [
+ "memchr",
  "obox-ext-sdk",
  "rusqlite",
  "serde",

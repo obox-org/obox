@@ -457,19 +457,39 @@ pub(super) fn search(
     limit: usize,
     seq: u64,
 ) -> Result<(Vec<SearchEntryDto>, usize)> {
-    let db = open(e, false)?;
+    let mut db = open(e, false)?;
+    let tx = db.transaction()?;
+    let can_fuzzy = !query.tokens.is_empty()
+        && query
+            .tokens
+            .iter()
+            .all(|t| !t.match_path && t.text.len() >= 2);
+    // For filtered searches try a block-pruned exact pass first. Only pay for
+    // fuzzy matching if the exact pass cannot fill the list. Both passes see
+    // the same SQLite snapshot, even across a concurrent index commit.
+    if can_fuzzy && !query.exts.is_empty() {
+        let result = scan_matches(&tx, e, query, limit, seq, false)?;
+        if result.1 >= limit || e.search_seq.load(Ordering::Relaxed) != seq {
+            return Ok(result);
+        }
+    }
+    scan_matches(&tx, e, query, limit, seq, can_fuzzy)
+}
+
+fn scan_matches(
+    db: &Connection,
+    e: &FileSearchEngine,
+    query: &ParsedQuery,
+    limit: usize,
+    seq: u64,
+    can_fuzzy: bool,
+) -> Result<(Vec<SearchEntryDto>, usize)> {
     let mut stmt =
         db.prepare("SELECT dirs.path,blocks.data FROM blocks JOIN dirs ON dirs.id=blocks.dir")?;
     let mut rows = stmt.query([])?;
     let mut exact = std::collections::BinaryHeap::<Hit>::new();
     let mut fuzzy = std::collections::BinaryHeap::<Hit>::new();
     let (mut matches, mut approx, mut order) = (0, 0, 0);
-    let can_fuzzy = !query.tokens.is_empty()
-        && query
-            .tokens
-            .iter()
-            .all(|t| !t.match_path && t.text.len() >= 2);
-    let need_path = query.tokens.iter().any(|t| t.match_path);
     let mut dir_hits = Vec::with_capacity(query.tokens.len());
     while let Some(row) = rows.next()? {
         if e.search_seq.load(Ordering::Relaxed) != seq {
@@ -483,33 +503,45 @@ pub(super) fn search(
             depth = depth.saturating_add(1)
         }
         dir_hits.clear();
-        dir_hits.extend(
-            query
-                .tokens
-                .iter()
-                .map(|t| find_bytes(path.as_bytes(), t.text.as_bytes())),
-        );
-        let prefix = path.len();
+        dir_hits.extend(query.tokens.iter().map(|t| DirectoryMatch::new(&path, t)));
+
+        // Once only exact matches can affect the answer, reject whole blocks
+        // using a required substring. False positives are fine: the scorer still
+        // checks every surviving record. A Unix backslash can normalize to '/'.
+        if !can_fuzzy || matches >= limit {
+            let mut skip = false;
+            for (token, position) in query.tokens.iter().zip(&dir_hits) {
+                let required = match *position {
+                    DirectoryMatch::Found(_) => continue,
+                    DirectoryMatch::NameOnly => token.text.as_bytes(),
+                    DirectoryMatch::Crosses { split, .. } => &token.text.as_bytes()[split..],
+                    DirectoryMatch::Missing => &[],
+                };
+                if (required.is_empty() || memchr::memmem::find(bytes, required).is_none())
+                    && !(cfg!(unix) && token.match_path && memchr::memchr(b'\\', bytes).is_some())
+                {
+                    skip = true;
+                    break;
+                }
+            }
+            if skip {
+                continue;
+            }
+        }
         while !bytes.is_empty() {
             let item = next(&mut bytes)?;
             order += 1;
-            if need_path {
-                path.truncate(prefix);
-                path.push_str(item.lower);
-                #[cfg(unix)]
-                if item.lower.contains('\\') {
-                    path.truncate(prefix);
-                    path.push_str(&item.lower.replace('\\', "/"));
-                }
-            }
             let entry = IndexedEntry {
                 dir_hits: &dir_hits,
                 name: item.name,
                 lower: item.lower,
-                path: &path,
+                prefix: &path,
                 depth,
                 is_dir: item.is_dir,
             };
+            if !passes_filters(&entry, query) {
+                continue;
+            }
             let (pool, score) = if let Some(score) = score_entry_fast(&entry, query) {
                 matches += 1;
                 (&mut exact, score)
@@ -602,7 +634,13 @@ mod tests {
         assert_eq!(e.search("ext:txt abc报告", 10).entries[0].size, 3.);
         assert_eq!(e.search("file: path:docs/abc", 10).total_matches, 1);
         assert_eq!(e.search("dir:docs", 10).total_matches, 1);
+        assert_eq!(e.search("path:abc", 10).total_matches, 1);
+        assert_eq!(e.search("path:docs/", 10).total_matches, 1);
+        assert_eq!(e.search("path:other/abc", 10).total_matches, 0);
+        assert_eq!(e.search("*.TXT", 10).total_matches, 1);
         assert_eq!(e.search("file:ac报", 10).total_matches, 1);
+        assert_eq!(e.search("file:ac报 ext:txt", 10).total_matches, 1);
+        assert_eq!(e.search("ext:txt abc", 1).total_matches, 1);
         assert_eq!(f.build(MODE_INCREMENTAL).count, 2);
         assert_eq!(e.reused_dirs.load(Ordering::Relaxed), 2);
         fs::write(docs.join("abc.bin"), b"a").unwrap();

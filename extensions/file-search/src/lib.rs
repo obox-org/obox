@@ -148,11 +148,42 @@ fn normalize_path_lower_and_depth(path: &str) -> (String, u16) {
     }
 }
 
+// Precompute the part of a path token that is common to every record in a
+// directory. A path match is either wholly in the directory, wholly in the
+// name, or crosses the last separator at one possible byte offset.
+enum DirectoryMatch {
+    Found(usize),
+    NameOnly,
+    Crosses { offset: usize, split: usize },
+    Missing,
+}
+impl DirectoryMatch {
+    fn new(prefix: &str, token: &QueryToken) -> Self {
+        let text = &token.text;
+        if let Some(pos) = find_bytes(prefix.as_bytes(), text.as_bytes()) {
+            return Self::Found(pos);
+        }
+        if token.match_path {
+            if let Some(last) = text.rfind('/') {
+                let split = last + 1;
+                if prefix.ends_with(&text[..split]) {
+                    return Self::Crosses {
+                        offset: prefix.len() - split,
+                        split,
+                    };
+                }
+                return Self::Missing;
+            }
+        }
+        Self::NameOnly
+    }
+}
+
 struct IndexedEntry<'a> {
     name: &'a str,
     lower: &'a str,
-    path: &'a str,
-    dir_hits: &'a [Option<usize>],
+    prefix: &'a str,
+    dir_hits: &'a [DirectoryMatch],
     depth: u16,
     is_dir: bool,
 }
@@ -161,10 +192,11 @@ impl IndexedEntry<'_> {
         if self.is_dir {
             return "";
         }
-        Path::new(self.lower)
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
+        // A leading dot by itself does not introduce an extension.
+        match self.lower.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => ext,
+            _ => "",
+        }
     }
 }
 
@@ -873,8 +905,9 @@ fn passes_filters(entry: &IndexedEntry, query: &ParsedQuery) -> bool {
     if query.only_files && entry.is_dir {
         return false;
     }
-    if !query.exts.is_empty() && (entry.is_dir || !query.exts.iter().any(|e| e == entry.ext())) {
-        return false;
+    if !query.exts.is_empty() {
+        let ext = entry.ext();
+        return !entry.is_dir && query.exts.iter().any(|e| e == ext);
     }
     true
 }
@@ -882,21 +915,31 @@ fn passes_filters(entry: &IndexedEntry, query: &ParsedQuery) -> bool {
 /// Phase 1 fast scorer: exact, prefix, and byte-substring matching with ZERO heap allocations.
 #[inline]
 fn score_entry_fast(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f64> {
-    if !passes_filters(entry, query) {
-        return None;
-    }
     if query.tokens.is_empty() {
         return Some(if entry.is_dir { 55.0 } else { 50.0 });
     }
 
     let name_bytes = entry.lower.as_bytes();
-    let path_bytes = entry.path.as_bytes();
+
     let mut total_score = 0.0;
 
     for (index, token) in query.tokens.iter().enumerate() {
         let needle = token.text.as_bytes();
         let token_score = if token.match_path {
-            let pos = find_bytes(path_bytes, needle)?;
+            let pos = match entry.dir_hits[index] {
+                DirectoryMatch::Found(pos) => pos,
+                _ if cfg!(unix) && entry.lower.contains('\\') => {
+                    let full = format!("{}{}", entry.prefix, entry.lower.replace('\\', "/"));
+                    find_bytes(full.as_bytes(), needle)?
+                }
+                DirectoryMatch::NameOnly => entry.prefix.len() + find_bytes(name_bytes, needle)?,
+                DirectoryMatch::Crosses { offset, split }
+                    if name_bytes.starts_with(&needle[split..]) =>
+                {
+                    offset
+                }
+                _ => return None,
+            };
             115.0 - (pos as f64).min(40.0) * 0.3
         } else if name_bytes == needle {
             240.0
@@ -911,7 +954,9 @@ fn score_entry_fast(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f64> {
             // every file under `C:/Users/...` on single-letter queries like `u` or `c`).
             // A plain token cannot cross a directory separator. The filename
             // already missed, so reuse the parent match for the entire block.
-            let pos = entry.dir_hits[index]?;
+            let DirectoryMatch::Found(pos) = entry.dir_hits[index] else {
+                return None;
+            };
             62.0 - (pos as f64).min(40.0) * 0.25
         } else {
             return None;
@@ -927,9 +972,6 @@ fn score_entry_fast(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f64> {
 /// Phase 2 fallback scorer: filename-only subsequence fuzzy matching (never runs on full paths).
 #[inline]
 fn score_entry_name_fuzzy(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f64> {
-    if !passes_filters(entry, query) {
-        return None;
-    }
     let mut total_score = 0.0;
     for token in &query.tokens {
         let fuzzy = fuzzy_subsequence_score(entry.lower, &token.text)?;
