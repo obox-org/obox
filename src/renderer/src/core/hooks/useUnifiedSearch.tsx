@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   File,
   FileArchive,
   FileAudio,
@@ -58,6 +59,27 @@ const DOC_EXTS = new Set(['md', 'txt', 'pdf', 'doc', 'docx', 'rtf', 'log']);
 const SHEET_EXTS = new Set(['csv', 'xls', 'xlsx', 'tsv']);
 
 export function getFileEntryIcon(entry: SearchProviderEntry): ReactNode {
+  if (
+    typeof entry.iconDataUrl === 'string' &&
+    entry.iconDataUrl.startsWith('data:image/')
+  ) {
+    return (
+      <img
+        src={entry.iconDataUrl}
+        alt=""
+        decoding="async"
+        loading="lazy"
+        className="w-6 h-6 rounded object-contain shrink-0 select-none"
+      />
+    );
+  }
+  if (entry.kind === 'app') {
+    return (
+      <span className="w-6 h-6 rounded bg-[var(--wb-accent-soft)] flex items-center justify-center shrink-0">
+        <AppWindow className="w-4 h-4 text-[var(--wb-accent)]" />
+      </span>
+    );
+  }
   if (entry.isDir) {
     return <Folder className="w-4 h-4 text-amber-400" />;
   }
@@ -94,6 +116,7 @@ export interface UnifiedSearchState {
   isSearchingFiles: boolean;
   hasSearchProvider: boolean;
   activeProvider: SearchProviderContribution | null;
+  statusProvider: SearchProviderContribution | null;
   providers: SearchProviderContribution[];
   indexStatus: SearchIndexStatus;
   incrementalIndex: () => Promise<void>;
@@ -138,6 +161,11 @@ function normalizeSearchResponse(
         score: Number(entry.score ?? 0),
         detail: entry.detail ? String(entry.detail) : undefined,
         id: entry.id ? String(entry.id) : undefined,
+        kind: entry.kind ? String(entry.kind) : undefined,
+        iconDataUrl:
+          typeof entry.iconDataUrl === 'string' && entry.iconDataUrl.startsWith('data:image/')
+            ? entry.iconDataUrl
+            : undefined,
         providerId,
       }))
     : [];
@@ -197,6 +225,8 @@ function normalizeIndexStatus(raw: unknown): SearchIndexStatus {
  * - Input starting with `>` ALWAYS searches & executes obox commands, views, themes, locales, and extensions.
  * - Plain input (no leading `>`) delegates to installed extensions that register Search Providers
  *   via `contributes.searchProviders` / `obox.search.registerSearchProvider`.
+ * - Each provider streams its results independently so instant providers (e.g. App Search) never
+ *   wait behind slower full-disk providers.
  */
 export function useUnifiedSearch(query: string, active: boolean, limit = 50): UnifiedSearchState {
   const { electronBridge, oboxApi, registeredSearchProviders, notify, t } = useWorkbench();
@@ -208,6 +238,10 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
   const fileQuery = isCommandMode ? '' : query.trim();
 
   const activeProvider = registeredSearchProviders[0] ?? null;
+  const statusProvider = useMemo(
+    () => registeredSearchProviders.find((p) => Boolean(p.statusCommand)) ?? activeProvider,
+    [activeProvider, registeredSearchProviders],
+  );
   const hasSearchProvider = registeredSearchProviders.length > 0;
 
   const [rankedCommands, setRankedCommands] = useState<PaletteAction[] | null>(null);
@@ -218,8 +252,8 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
   const [indexStatus, setIndexStatus] = useState<SearchIndexStatus>(DEFAULT_INDEX_STATUS);
   const [lifecycleVersion, setLifecycleVersion] = useState(0);
   const searchSeqRef = useRef(0);
-  const inFlightRef = useRef(false);
-  const pendingDispatchRef = useRef<(() => void) | null>(null);
+  const inFlightByProviderRef = useRef<Map<string, boolean>>(new Map());
+  const pendingByProviderRef = useRef<Map<string, () => void>>(new Map());
 
   // Re-run status polling & active search as soon as a newly installed extension finishes activating
   useEffect(() => {
@@ -262,13 +296,13 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
       : syncCommands
     : [];
 
-  // Refresh active search provider's index status when UI is active (and poll while indexing or warming up)
+  // Refresh index status from the provider exposing statusCommand (e.g. file-search)
   useEffect(() => {
-    if (!active || !activeProvider?.statusCommand) {
-      if (!activeProvider) setIndexStatus(DEFAULT_INDEX_STATUS);
+    if (!active || !statusProvider?.statusCommand) {
+      if (!statusProvider) setIndexStatus(DEFAULT_INDEX_STATUS);
       return;
     }
-    const statusCommand = activeProvider.statusCommand;
+    const statusCommand = statusProvider.statusCommand;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let warmupRetries = 0;
@@ -297,13 +331,13 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [active, activeProvider, lifecycleVersion, oboxApi]);
+  }, [active, statusProvider, lifecycleVersion, oboxApi]);
 
-  // Debounced, single-in-flight coalesced search dispatched across registered extension search providers
+  // Fast, per-provider coalesced streaming search across all registered search providers
   useEffect(() => {
     if (!active || isCommandMode || !hasSearchProvider) {
       searchSeqRef.current += 1;
-      pendingDispatchRef.current = null;
+      pendingByProviderRef.current.clear();
       setFileResults([]);
       setTotalFileMatches(0);
       setIsSearchingFiles(false);
@@ -311,7 +345,7 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     }
     if (!fileQuery) {
       searchSeqRef.current += 1;
-      pendingDispatchRef.current = null;
+      pendingByProviderRef.current.clear();
       setFileResults([]);
       setTotalFileMatches(0);
       setSearchDurationMs(0);
@@ -322,77 +356,87 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     const seq = ++searchSeqRef.current;
     setIsSearchingFiles(true);
 
-    const runQuery = () => {
+    const perProviderLimit =
+      registeredSearchProviders.length > 1
+        ? Math.max(15, Math.ceil(limit / registeredSearchProviders.length))
+        : limit;
+
+    const partialMap = new Map<string, SearchProviderResponse>();
+    let remaining = registeredSearchProviders.length;
+
+    const commitPartial = () => {
       if (seq !== searchSeqRef.current) return;
-      if (inFlightRef.current) {
-        pendingDispatchRef.current = runQuery;
-        return;
+      const responses = Array.from(partialMap.values());
+      const merged = responses
+        .flatMap((r) => r.entries)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+      const totalMatches = responses.reduce((sum, r) => sum + r.totalMatches, 0);
+      const durationMs = responses.reduce((max, r) => Math.max(max, r.durationMs), 0);
+      setFileResults(merged);
+      setTotalFileMatches(totalMatches);
+      setSearchDurationMs(durationMs);
+
+      const statusResp = statusProvider ? partialMap.get(statusProvider.id) : undefined;
+      if (statusResp && (statusResp.indexedCount > 0 || statusResp.indexing)) {
+        setIndexStatus((prev) => ({
+          ...prev,
+          indexedCount: statusResp.indexedCount || prev.indexedCount,
+          indexing: statusResp.indexing,
+          ready: prev.ready || statusResp.indexedCount > 0,
+        }));
       }
-      inFlightRef.current = true;
-      pendingDispatchRef.current = null;
-
-      const perProviderLimit =
-        registeredSearchProviders.length > 1
-          ? Math.max(15, Math.ceil(limit / registeredSearchProviders.length))
-          : limit;
-
-      void Promise.all(
-        registeredSearchProviders.map(async (provider) => {
-          try {
-            const raw = await oboxApi.commands.executeCommand<SearchProviderResponse>(
-              provider.searchCommand,
-              fileQuery,
-              perProviderLimit,
-            );
-            return normalizeSearchResponse(raw, fileQuery, provider.id);
-          } catch {
-            return normalizeSearchResponse(null, fileQuery, provider.id);
-          }
-        }),
-      )
-        .then((responses) => {
-          if (seq !== searchSeqRef.current) return;
-          const merged = responses
-            .flatMap((r) => r.entries)
-            .sort((a, b) => b.score - a.score)
-            .slice(0, limit);
-          const totalMatches = responses.reduce((sum, r) => sum + r.totalMatches, 0);
-          const durationMs = responses.reduce((max, r) => Math.max(max, r.durationMs), 0);
-          const primary = responses[0];
-          setFileResults(merged);
-          setTotalFileMatches(totalMatches);
-          setSearchDurationMs(durationMs);
-          if (primary) {
-            setIndexStatus((prev) => ({
-              ...prev,
-              indexedCount: primary.indexedCount || prev.indexedCount,
-              indexing: primary.indexing,
-              ready: prev.ready || primary.indexedCount > 0,
-            }));
-          }
-        })
-        .catch(() => {
-          if (seq !== searchSeqRef.current) return;
-          setFileResults([]);
-          setTotalFileMatches(0);
-        })
-        .finally(() => {
-          inFlightRef.current = false;
-          const next = pendingDispatchRef.current;
-          if (next) {
-            pendingDispatchRef.current = null;
-            next();
-          } else if (seq === searchSeqRef.current) {
-            setIsSearchingFiles(false);
-          }
-        });
     };
 
-    const timer = setTimeout(runQuery, 80);
+    const runProvider = (provider: SearchProviderContribution) => {
+      const dispatch = () => {
+        if (seq !== searchSeqRef.current) return;
+        if (inFlightByProviderRef.current.get(provider.id)) {
+          pendingByProviderRef.current.set(provider.id, dispatch);
+          return;
+        }
+        inFlightByProviderRef.current.set(provider.id, true);
+        pendingByProviderRef.current.delete(provider.id);
+
+        void oboxApi.commands
+          .executeCommand<SearchProviderResponse>(
+            provider.searchCommand,
+            fileQuery,
+            perProviderLimit,
+          )
+          .then((raw) => normalizeSearchResponse(raw, fileQuery, provider.id))
+          .catch(() => normalizeSearchResponse(null, fileQuery, provider.id))
+          .then((resp) => {
+            if (seq !== searchSeqRef.current) return;
+            partialMap.set(provider.id, resp);
+            commitPartial();
+          })
+          .finally(() => {
+            inFlightByProviderRef.current.set(provider.id, false);
+            const next = pendingByProviderRef.current.get(provider.id);
+            if (next) {
+              pendingByProviderRef.current.delete(provider.id);
+              next();
+            }
+            remaining -= 1;
+            if (remaining <= 0 && seq === searchSeqRef.current) {
+              setIsSearchingFiles(false);
+            }
+          });
+      };
+      dispatch();
+    };
+
+    const timer = setTimeout(() => {
+      if (seq !== searchSeqRef.current) return;
+      for (const provider of registeredSearchProviders) {
+        runProvider(provider);
+      }
+    }, 25);
 
     return () => {
       clearTimeout(timer);
-      pendingDispatchRef.current = null;
+      pendingByProviderRef.current.clear();
       if (searchSeqRef.current === seq) {
         searchSeqRef.current += 1;
       }
@@ -406,10 +450,11 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     limit,
     oboxApi,
     registeredSearchProviders,
+    statusProvider,
   ]);
 
   const incrementalIndex = useCallback(async () => {
-    const cmd = activeProvider?.incrementalCommand ?? activeProvider?.rebuildCommand;
+    const cmd = statusProvider?.incrementalCommand ?? statusProvider?.rebuildCommand;
     if (!cmd) return;
     try {
       const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(cmd, {
@@ -420,13 +465,13 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     } catch {
       // Ignore incremental build error
     }
-  }, [activeProvider, notify, oboxApi, t]);
+  }, [statusProvider, notify, oboxApi, t]);
 
   const rebuildIndex = useCallback(async () => {
-    if (!activeProvider?.rebuildCommand) return;
+    if (!statusProvider?.rebuildCommand) return;
     try {
       const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(
-        activeProvider.rebuildCommand,
+        statusProvider.rebuildCommand,
         { mode: 'full' },
       );
       setIndexStatus(normalizeIndexStatus(raw));
@@ -434,7 +479,7 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     } catch {
       // Ignore rebuild error
     }
-  }, [activeProvider, notify, oboxApi, t]);
+  }, [statusProvider, notify, oboxApi, t]);
 
   const openFileEntry = useCallback(
     async (entry: SearchProviderEntry) => {
@@ -492,6 +537,7 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     isSearchingFiles,
     hasSearchProvider,
     activeProvider,
+    statusProvider,
     providers: registeredSearchProviders,
     indexStatus,
     incrementalIndex,

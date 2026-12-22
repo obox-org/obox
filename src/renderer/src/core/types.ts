@@ -146,6 +146,8 @@ export interface SearchProviderEntry {
   score: number;
   detail?: string;
   providerId?: string;
+  kind?: 'file' | 'folder' | 'app' | string;
+  iconDataUrl?: string;
 }
 
 export interface SearchProviderResponse {

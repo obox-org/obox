@@ -53,6 +53,8 @@ export function QuickLauncherBar({
     isSearchingFiles,
     hasSearchProvider,
     activeProvider,
+    statusProvider,
+    providers,
     indexStatus,
     incrementalIndex,
     openFileEntry,
@@ -201,9 +203,11 @@ export function QuickLauncherBar({
 
   const modeBadgeLabel = isCommandMode
     ? t('search.modeCommands')
-    : activeProvider
-      ? rt(activeProvider.title)
-      : t('search.modeFiles');
+    : providers.length > 1
+      ? t('search.modeAll')
+      : activeProvider
+        ? rt(activeProvider.title)
+        : t('search.modeFiles');
 
   return (
     <div
@@ -425,22 +429,34 @@ export function QuickLauncherBar({
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <span className="shrink-0">{getFileEntryIcon(entry)}</span>
+                        <span className="shrink-0 flex items-center justify-center w-6 h-6">
+                          {getFileEntryIcon(entry)}
+                        </span>
                         <div className="min-w-0 flex-1">
                           <div className="text-xs font-medium text-[var(--wb-text)] truncate">
                             {entry.name}
                           </div>
                           <div
-                            className="text-[11px] text-[var(--wb-text-muted)] truncate font-mono"
+                            className={`text-[11px] truncate font-mono ${
+                              entry.kind === 'app'
+                                ? 'text-neutral-400'
+                                : 'text-[var(--wb-text-muted)]'
+                            }`}
                             title={entry.path}
                           >
-                            {entry.parentDir || entry.detail || entry.path}
+                            {entry.kind === 'app'
+                              ? entry.path
+                              : entry.parentDir || entry.detail || entry.path}
                           </div>
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className="text-[11px] text-[var(--wb-text-muted)] font-mono tabular-nums">
-                          {entry.isDir ? t('search.folderBadge') : formatFileSize(entry.size)}
+                          {entry.kind === 'app'
+                            ? t('search.appBadge')
+                            : entry.isDir
+                              ? t('search.folderBadge')
+                              : formatFileSize(entry.size)}
                         </span>
                         <button
                           type="button"
@@ -469,7 +485,7 @@ export function QuickLauncherBar({
                 {isCommandMode ? t('palette.hint') : t('search.fileHint')}
               </span>
               <div className="flex items-center gap-2 shrink-0">
-                {!isCommandMode && hasSearchProvider && activeProvider?.statusCommand && (
+                {!isCommandMode && hasSearchProvider && statusProvider?.statusCommand && (
                   <>
                     <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                       {indexStatus.indexing && <Loader2 className="w-3 h-3 animate-spin" />}
@@ -490,7 +506,7 @@ export function QuickLauncherBar({
                             count: indexStatus.indexedCount.toLocaleString(),
                           })}
                     </span>
-                    {(activeProvider.incrementalCommand || activeProvider.rebuildCommand) && (
+                    {(statusProvider.incrementalCommand || statusProvider.rebuildCommand) && (
                       <button
                         type="button"
                         onClick={() => void incrementalIndex()}

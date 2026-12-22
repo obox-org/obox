@@ -741,17 +741,21 @@ export function useExtensionLifecycle(deps: {
           replayNativeHostCalls(extId, outcome.hostCalls ?? [], ctx, oboxApi, replayHandles);
 
           let lastSentContextJson = contextJson;
+          let lastSettingsRef = settingsRef.current;
+          let lastContextSyncAt = performance.now();
           for (const cmdId of outcome.registeredCommands ?? []) {
             const disp = oboxApi.commands.registerCommand(cmdId, async (...args: unknown[]) => {
-              const freshCtxJson = buildNativeContextSnapshot(
-                rec,
-                ctx,
-                oboxApi,
-                settingsRef.current,
-              );
-              const changedCtx = freshCtxJson !== lastSentContextJson ? freshCtxJson : undefined;
-              if (changedCtx !== undefined) {
-                lastSentContextJson = freshCtxJson;
+              let changedCtx: string | undefined;
+              const now = performance.now();
+              const currentSettings = settingsRef.current;
+              if (currentSettings !== lastSettingsRef || now - lastContextSyncAt >= 1500) {
+                lastSettingsRef = currentSettings;
+                lastContextSyncAt = now;
+                const freshCtxJson = buildNativeContextSnapshot(rec, ctx, oboxApi, currentSettings);
+                if (freshCtxJson !== lastSentContextJson) {
+                  lastSentContextJson = freshCtxJson;
+                  changedCtx = freshCtxJson;
+                }
               }
               const cmdRes = await electronBridge.invokeNativeExtensionCommand({
                 extensionId: extId,
