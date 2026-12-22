@@ -155,7 +155,7 @@ export function useWindowState(deps: {
         setEmbeddedAppId(appId);
         return;
       }
-      // Independent floating window in Electron: spawn a real top-level OS window in its own independent process
+      // Keep a separate top-level window while sharing the desktop native extension host.
       if (mode === 'window' && electronBridge.isElectron) {
         void electronBridge.openChildWindow({
           id: `float-${entry.app.id}`,
@@ -166,7 +166,7 @@ export function useWindowState(deps: {
           minHeight: 300,
           resizable: true,
           appId: entry.app.id,
-          standaloneProcess: true,
+          standaloneProcess: false,
           themeId: settings['workbench.colorTheme'],
           locale: settings['workbench.locale'],
           fontSize: settings['workbench.fontSize'],

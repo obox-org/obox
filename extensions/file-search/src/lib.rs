@@ -159,41 +159,63 @@ fn parent_dir_slice(path: &str) -> &str {
     &trimmed[..pos]
 }
 
-#[derive(Clone)]
-struct IndexedEntry {
-    name: String,
-    name_lower: String,
-    path: String,
-    path_lower: String,
-    ext: String,
+// Snapshot and incremental builds share immutable records. Only the vector of
+// Arc handles is copied when publishing a partial index during the initial scan.
+type IndexedEntry = Arc<EntryData>;
+
+struct EntryData {
+    path: Box<str>,
+    normalized: Option<Box<str>>,
+    ext: Box<str>,
+    #[cfg(unix)]
+    escaped_name: Option<Box<str>>,
     size: u64,
     modified_ms: u64,
     depth: u16,
     is_dir: bool,
 }
 
-impl IndexedEntry {
+impl EntryData {
     fn from_raw(
-        name: String,
         path: String,
         is_dir: bool,
         ext: String,
         size: u64,
         modified_ms: u64,
-    ) -> Self {
-        let name_lower = to_lowercase_fast(&name);
-        let (path_lower, depth) = normalize_path_lower_and_depth(&path);
-        Self {
-            name,
-            name_lower,
-            path,
-            path_lower,
-            ext,
+    ) -> IndexedEntry {
+        let (lower, depth) = normalize_path_lower_and_depth(&path);
+        let normalized = (lower != path).then(|| lower.into_boxed_str());
+        #[cfg(unix)]
+        let escaped_name = path.rsplit('/').next().filter(|n| n.contains('\\'))
+            .map(|n| to_lowercase_fast(n).into_boxed_str());
+        Arc::new(Self {
+            #[cfg(unix)]
+            escaped_name,
+            path: path.into_boxed_str(),
+            normalized,
+            ext: ext.into_boxed_str(),
             size,
             modified_ms,
             depth,
             is_dir,
+        })
+    }
+
+    fn name(&self) -> &str {
+        // Use platform path semantics: a backslash is a valid Unix filename byte.
+        Path::new(self.path.as_ref()).file_name().and_then(|s| s.to_str()).unwrap_or("")
+    }
+
+    fn path_lower(&self) -> &str {
+        self.normalized.as_deref().unwrap_or(&self.path)
+    }
+
+    fn name_lower(&self) -> &str {
+        #[cfg(unix)]
+        if let Some(name) = &self.escaped_name {
+            return name;
         }
+        self.path_lower().rsplit('/').next().unwrap_or("")
     }
 }
 
@@ -378,7 +400,7 @@ fn save_index_to_disk(cache_path: &Path, snapshot: &PersistedMeta<'_>) -> Result
 
         write_u32(&mut w, snapshot.entries.len() as u32).map_err(|e| e.to_string())?;
         for entry in snapshot.entries {
-            write_str(&mut w, &entry.name).map_err(|e| e.to_string())?;
+            write_str(&mut w, entry.name()).map_err(|e| e.to_string())?;
             write_str(&mut w, &entry.path).map_err(|e| e.to_string())?;
             write_u8(&mut w, if entry.is_dir { 1 } else { 0 }).map_err(|e| e.to_string())?;
             write_str(&mut w, &entry.ext).map_err(|e| e.to_string())?;
@@ -395,15 +417,6 @@ fn save_index_to_disk(cache_path: &Path, snapshot: &PersistedMeta<'_>) -> Result
             .map_err(|e| format!("replace index cache failed: {e}"))?;
     }
     Ok(())
-}
-
-struct RawDiskEntry {
-    name: String,
-    path: String,
-    is_dir: bool,
-    ext: String,
-    size: u64,
-    modified_ms: u64,
 }
 
 fn load_index_from_disk(cache_path: &Path, cancel_flag: &AtomicBool) -> Option<PersistedIndex> {
@@ -452,13 +465,15 @@ fn load_index_from_disk(cache_path: &Path, cancel_flag: &AtomicBool) -> Option<P
         return None;
     }
 
-    let mut raw_entries = Vec::with_capacity(entries_len);
+    // Decode directly into the final vector. Avoid retaining raw entries, worker
+    // chunks and a second merged vector at startup. Keep the v1/v2 disk layout.
+    let mut entries = Vec::with_capacity(entries_len);
     let mut skip_buf = Vec::new();
     for i in 0..entries_len {
         if i & 0x3FFF == 0 && cancel_flag.load(Ordering::Relaxed) {
             return None;
         }
-        let name = read_str(&mut r).ok()?;
+        skip_str(&mut r, &mut skip_buf).ok()?; // name is the last path component
         let path = read_str(&mut r).ok()?;
         if is_v1 {
             skip_str(&mut r, &mut skip_buf).ok()?;
@@ -467,75 +482,12 @@ fn load_index_from_disk(cache_path: &Path, cancel_flag: &AtomicBool) -> Option<P
         let ext = read_str(&mut r).ok()?;
         let size = read_u64(&mut r).ok()?;
         let modified_ms = read_u64(&mut r).ok()?;
-        raw_entries.push(RawDiskEntry {
-            name,
-            path,
-            is_dir,
-            ext,
-            size,
-            modified_ms,
-        });
+        entries.push(EntryData::from_raw(path, is_dir, ext, size, modified_ms));
     }
 
     if cancel_flag.load(Ordering::Relaxed) {
         return None;
     }
-
-    // Parallelize ASCII/UTF-8 lowercasing & path normalization across worker threads
-    // without initializing any immortal global thread pool.
-    let worker_count = thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 6))
-        .unwrap_or(4);
-    let entries = if raw_entries.len() < 16_384 || worker_count <= 1 {
-        raw_entries
-            .into_iter()
-            .map(|e| IndexedEntry::from_raw(e.name, e.path, e.is_dir, e.ext, e.size, e.modified_ms))
-            .collect()
-    } else {
-        let total = raw_entries.len();
-        let chunk_size = total.div_ceil(worker_count);
-        let mut chunks: Vec<Vec<RawDiskEntry>> = Vec::with_capacity(worker_count);
-        let mut iter = raw_entries.into_iter();
-        loop {
-            let chunk: Vec<RawDiskEntry> = iter.by_ref().take(chunk_size).collect();
-            if chunk.is_empty() {
-                break;
-            }
-            chunks.push(chunk);
-        }
-
-        let mut built_chunks: Vec<Vec<IndexedEntry>> = Vec::with_capacity(chunks.len());
-        thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(chunks.len());
-            for chunk in chunks {
-                handles.push(scope.spawn(move || {
-                    let mut out = Vec::with_capacity(chunk.len());
-                    for e in chunk {
-                        out.push(IndexedEntry::from_raw(
-                            e.name,
-                            e.path,
-                            e.is_dir,
-                            e.ext,
-                            e.size,
-                            e.modified_ms,
-                        ));
-                    }
-                    out
-                }));
-            }
-            for h in handles {
-                if let Ok(part) = h.join() {
-                    built_chunks.push(part);
-                }
-            }
-        });
-
-        let mut merged = Vec::with_capacity(total);
-        for mut part in built_chunks {
-            merged.append(&mut part);
-        }
-        merged
-    };
 
     Some(PersistedIndex {
         last_full_build_ms,
@@ -1267,7 +1219,7 @@ impl FileSearchEngine {
                         || (delta >= 65_536 && elapsed >= Duration::from_millis(1200))
                         || (delta >= 16_384 && elapsed >= Duration::from_millis(2500));
                     if should_publish {
-                        let snap = Arc::new(entries.clone());
+                        let snap = Arc::new(entries.clone()); // shared records, no string copies
                         if let Ok(mut live) = self.entries.write() {
                             *live = snap;
                         }
@@ -1407,11 +1359,11 @@ impl FileSearchEngine {
             .map(|(score, idx)| {
                 let item = &snapshot[idx];
                 SearchEntryDto {
-                    name: item.name.clone(),
-                    path: item.path.clone(),
+                    name: item.name().to_owned(),
+                    path: item.path.to_string(),
                     parent_dir: parent_dir_slice(&item.path).to_string(),
                     is_dir: item.is_dir,
-                    ext: item.ext.clone(),
+                    ext: item.ext.to_string(),
                     size: item.size as f64,
                     modified_ms: item.modified_ms as f64,
                     score,
@@ -1556,10 +1508,6 @@ fn scan_directory_entries(
         }
 
         let is_dir = file_type.is_dir();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.is_empty() {
-            continue;
-        }
         let path_str = path.to_string_lossy().into_owned();
         let ext = if is_dir {
             String::new()
@@ -1583,8 +1531,7 @@ fn scan_directory_entries(
             Err(_) => (0, 0),
         };
 
-        children.push(IndexedEntry::from_raw(
-            name,
+        children.push(EntryData::from_raw(
             path_str,
             is_dir,
             ext,
@@ -1786,7 +1733,7 @@ fn incremental_worker_loop(
                 for &idx in cached_indices {
                     let item = &prev_entries[idx];
                     if item.is_dir && depth < MAX_SCAN_DEPTH {
-                        let child_path = PathBuf::from(&item.path);
+                        let child_path = PathBuf::from(item.path.as_ref());
                         if !should_skip_virtual_mount(&child_path) {
                             local_subdirs.push((child_path, depth + 1));
                         }
@@ -1804,14 +1751,14 @@ fn incremental_worker_loop(
                     .iter()
                     .map(|&i| {
                         let e = &prev_entries[i];
-                        (e.path.as_str(), (e.is_dir, e.size, e.modified_ms))
+                        (e.path.as_ref(), (e.is_dir, e.size, e.modified_ms))
                     })
                     .collect();
                 let mut seen_old = 0usize;
                 let mut added = 0usize;
                 let mut updated = 0usize;
                 for item in &fresh {
-                    match old_map.get(item.path.as_str()) {
+                    match old_map.get(item.path.as_ref()) {
                         None => added += 1,
                         Some(&(old_dir, old_size, old_mtime)) => {
                             seen_old += 1;
@@ -2083,7 +2030,7 @@ fn passes_filters(entry: &IndexedEntry, query: &ParsedQuery) -> bool {
     if query.only_files && entry.is_dir {
         return false;
     }
-    if !query.exts.is_empty() && (entry.is_dir || !query.exts.iter().any(|e| e == &entry.ext)) {
+    if !query.exts.is_empty() && (entry.is_dir || !query.exts.iter().any(|e| e == entry.ext.as_ref())) {
         return false;
     }
     true
@@ -2099,8 +2046,8 @@ fn score_entry_fast(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f64> {
         return Some(if entry.is_dir { 55.0 } else { 50.0 });
     }
 
-    let name_bytes = entry.name_lower.as_bytes();
-    let path_bytes = entry.path_lower.as_bytes();
+    let name_bytes = entry.name_lower().as_bytes();
+    let path_bytes = entry.path_lower().as_bytes();
     let mut total_score = 0.0;
 
     for token in &query.tokens {
@@ -2130,7 +2077,7 @@ fn score_entry_fast(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f64> {
         total_score += token_score;
     }
 
-    let length_bonus = 24.0 / (entry.name.len() as f64 + 8.0);
+    let length_bonus = 24.0 / (entry.name().len() as f64 + 8.0);
     let depth_penalty = (entry.depth as f64) * 0.35;
     Some(total_score + length_bonus - depth_penalty)
 }
@@ -2143,10 +2090,10 @@ fn score_entry_name_fuzzy(entry: &IndexedEntry, query: &ParsedQuery) -> Option<f
     }
     let mut total_score = 0.0;
     for token in &query.tokens {
-        let fuzzy = fuzzy_subsequence_score(&entry.name_lower, &token.text)?;
+        let fuzzy = fuzzy_subsequence_score(entry.name_lower(), &token.text)?;
         total_score += 75.0 + fuzzy;
     }
-    let length_bonus = 24.0 / (entry.name.len() as f64 + 8.0);
+    let length_bonus = 24.0 / (entry.name().len() as f64 + 8.0);
     let depth_penalty = (entry.depth as f64) * 0.35;
     Some(total_score + length_bonus - depth_penalty)
 }
@@ -2452,4 +2399,41 @@ pub unsafe extern "C" fn obox_ext_invoke_command(
 #[no_mangle]
 pub unsafe extern "C" fn obox_ext_free_string(ptr: *mut std::os::raw::c_char) {
     unsafe { obox_ext_sdk::free_c_string(ptr) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshots_share_records_and_preserve_search() {
+        let entry = EntryData::from_raw("Docs/报告.TXT".into(), false, "txt".into(), 42, 7);
+        let snapshot = Arc::clone(&entry);
+        assert!(Arc::ptr_eq(&snapshot, &entry));
+        assert_eq!(entry.name(), "报告.TXT");
+        assert_eq!(entry.name_lower(), "报告.txt");
+        assert!(score_entry_fast(&snapshot, &parse_query("报告")).is_some());
+        assert_eq!(entry.path_lower(), "docs/报告.txt");
+        let folded = EntryData::from_raw("docs/x".into(), true, String::new(), 0, 0);
+        assert!(folded.normalized.is_none());
+    }
+
+    #[test]
+    fn cache_round_trip() {
+        let cache = std::env::temp_dir().join(format!("obox-test-{}.bin", std::process::id()));
+        let entries = vec![EntryData::from_raw("docs/ABC.txt".into(), false, "txt".into(), 123, 45)];
+        let meta = PersistedMeta {
+            last_full_build_ms: 1, last_build_ms: 2, last_build_mode: MODE_FULL,
+            last_duration_ms: 3.0, last_added: 1, last_updated: 0, last_removed: 0,
+            roots: &[], dir_mtimes: &HashMap::new(), entries: &entries,
+        };
+        save_index_to_disk(&cache, &meta).unwrap();
+        let loaded = load_index_from_disk(&cache, &AtomicBool::new(false)).unwrap();
+        fs::remove_file(cache).unwrap();
+        assert_eq!(loaded.entries.len(), 1);
+        let entry = &loaded.entries[0];
+        assert_eq!(entry.name(), "ABC.txt");
+        assert_eq!(entry.name_lower(), "abc.txt");
+        assert_eq!(entry.size, 123);
+    }
 }

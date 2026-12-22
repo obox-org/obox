@@ -34,7 +34,9 @@ export interface DeactivateNativeExtensionPayload {
 
 interface ActiveNativeEntry {
   extDir: string;
-  refCount: number;
+  runtime: NativeExtensionRuntime;
+  extensionId: string;
+  owners: Set<number>;
   outcome: NativeExtActionOutcome;
 }
 
@@ -95,6 +97,7 @@ export function createNativeExtensionManager(deps: {
 
   const activate = async (
     payload: ActivateNativeExtensionPayload,
+    owner: number,
   ): Promise<NativeExtActionOutcome> => {
     const extDir = resolveExtensionDirOnDisk(
       payload.extensionDir,
@@ -115,7 +118,7 @@ export function createNativeExtensionManager(deps: {
     if (existing && existing.extDir === extDir && existing.outcome.ok) {
       // Reuse already-loaded DLL/Python extension across Main, Quick Launcher, and Child windows
       // so in-memory state (e.g. full-disk file index) stays warm and shared.
-      existing.refCount += 1;
+      existing.owners.add(owner);
       return existing.outcome;
     }
 
@@ -125,7 +128,7 @@ export function createNativeExtensionManager(deps: {
       const outcome = await pending;
       const loaded = activeEntries.get(key);
       if (outcome.ok && loaded) {
-        loaded.refCount += 1;
+        loaded.owners.add(owner);
       }
       return outcome;
     }
@@ -182,7 +185,10 @@ export function createNativeExtensionManager(deps: {
       }
 
       if (outcome.ok) {
-        activeEntries.set(key, { extDir, refCount: 1, outcome });
+        activeEntries.set(key, {
+          extDir, runtime: payload.runtime, extensionId: payload.extensionId,
+          owners: new Set([owner]), outcome,
+        });
       }
       return outcome;
     })();
@@ -253,12 +259,12 @@ export function createNativeExtensionManager(deps: {
 
   const deactivate = async (
     payload: DeactivateNativeExtensionPayload,
+    owner?: number,
   ): Promise<NativeExtActionOutcome> => {
     const key = cacheKey(payload.runtime, payload.extensionId);
     const existing = activeEntries.get(key);
-    if (existing && !payload.force) {
-      existing.refCount = Math.max(0, existing.refCount - 1);
-      if (existing.refCount > 0) {
+    if (!payload.force) {
+      if (!existing || owner === undefined || !existing.owners.delete(owner) || existing.owners.size) {
         return { ok: true, registeredCommands: [], hostCalls: [] };
       }
     }
@@ -304,5 +310,16 @@ export function createNativeExtensionManager(deps: {
     pythonHost.dispose();
   };
 
-  return { activate, invokeCommand, deactivate, dispose };
+  // Closing a renderer does not guarantee React cleanup or a final IPC call.
+  const releaseOwner = (owner: number) => {
+    for (const entry of activeEntries.values()) {
+      if (entry.owners.has(owner)) {
+        void deactivate(entry, owner).catch((error) =>
+          console.error('[obox] Failed to release native extension', error),
+        );
+      }
+    }
+  };
+
+  return { activate, invokeCommand, deactivate, releaseOwner, dispose };
 }

@@ -93,9 +93,9 @@ export function createChildWindowManager(deps: {
       const windowId =
         opts.id || `obox-win-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-      // Non-modal independent floating windows ALWAYS launch as standalone top-level OS windows
-      // in their own independent Electron process (never confined inside the obox main window).
-      const launchIndependentProcess = !opts.modal && opts.standaloneProcess !== false;
+      // App windows share the native host. Keep URL/HTML windows isolated by default.
+      const launchIndependentProcess =
+        !opts.modal && (opts.standaloneProcess ?? Boolean(opts.url || opts.html));
 
       if (launchIndependentProcess) {
         const existingProc = floatingProcesses.get(windowId);
@@ -143,6 +143,8 @@ export function createChildWindowManager(deps: {
 
       const existing = childWindows.get(windowId);
       if (existing && !existing.isDestroyed()) {
+        if (existing.isMinimized?.()) existing.restore?.();
+        if (!existing.isVisible()) existing.show();
         existing.focus();
         return { ok: true, id: windowId, reused: true };
       }
@@ -174,6 +176,8 @@ export function createChildWindowManager(deps: {
       });
 
       childWindows.set(windowId, child);
+      child.on('maximize', () => child.webContents.send('window:maximize-changed', true));
+      child.on('unmaximize', () => child.webContents.send('window:maximize-changed', false));
       child.on('closed', () => {
         childWindows.delete(windowId);
         deps.getMainWindow()?.webContents.send('window:child-closed', windowId);

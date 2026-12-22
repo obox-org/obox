@@ -197,6 +197,13 @@ jobs:
             sha256sum "$f"
           done
 
+      - name: Test the file search index
+        if: matrix.platform == 'linux' && matrix.arch == 'x64'
+        run: cargo test --manifest-path extensions/file-search/Cargo.toml
+
+      - name: Package optional file search extension
+        run: python3 scripts/build_ext.py file-search --target ${{ matrix.platform }}-${{ matrix.arch }} --rust-target ${{ matrix.rust_target }} --out-dir release
+
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -207,6 +214,7 @@ jobs:
             release/*.AppImage
             release/*.deb
             release/*.blockmap
+            release/*.oix
           if-no-files-found: error
           retention-days: 14
 

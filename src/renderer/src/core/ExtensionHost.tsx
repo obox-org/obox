@@ -277,8 +277,22 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const oboxRuntime = runtimeRef.current;
   const oboxApi = oboxRuntime.api;
 
+  // Only the workbench and launcher need all command providers. A floating app
+  // needs its own activation and the installed themes, even in standalone mode.
+  const windowExtensions = useMemo(() => {
+    const hash = typeof window === 'undefined' ? '' : window.location.hash;
+    const appId = hash.startsWith('#window?')
+      ? new URLSearchParams(hash.slice('#window?'.length)).get('appId')
+      : null;
+    if (!appId) return extState.enabledExtensions;
+    return extState.enabledExtensions.filter(({ manifest }) =>
+      manifest.contributes?.apps?.some((app) => app.id === appId) ||
+      Boolean(manifest.contributes?.themes?.length),
+    );
+  }, [extState.enabledExtensions]);
+
   const lifecycle = useExtensionLifecycle({
-    enabledExtensions: extState.enabledExtensions,
+    enabledExtensions: windowExtensions,
     electronBridge,
     settings: settingsState.settings,
     oboxRuntime,

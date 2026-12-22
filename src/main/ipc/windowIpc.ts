@@ -3,13 +3,18 @@ import { asRecord, type RegisterIpcDeps } from './types';
 
 function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
   const { ipcMain } = deps;
+  const sendingChild = (event: unknown) => {
+    const { sender } = asRecord<{ sender: unknown }>(event);
+    return deps.childManager.getWindows().find((win) => win.webContents === sender);
+  };
+  const targetWindow = (event: unknown) => sendingChild(event) ?? deps.getMainWindow();
 
-  ipcMain.handle('window:minimize', () => {
-    deps.getMainWindow()?.minimize();
+  ipcMain.handle('window:minimize', (event) => {
+    targetWindow(event)?.minimize();
   });
 
-  ipcMain.handle('window:toggle-maximize', () => {
-    const win = deps.getMainWindow();
+  ipcMain.handle('window:toggle-maximize', (event) => {
+    const win = targetWindow(event);
     if (!win) return false;
     if (win.isMaximized()) {
       win.unmaximize();
@@ -19,7 +24,11 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
     return true;
   });
 
-  ipcMain.handle('window:close', async () => deps.onHandleMainWindowClose());
+  ipcMain.handle('window:close', async (event) => {
+    const child = sendingChild(event);
+    if (child) return child.close();
+    return deps.onHandleMainWindowClose();
+  });
   ipcMain.handle('window:show-main', () => deps.onShowMainWindow());
   ipcMain.handle('window:show-launcher', async () => deps.onEnterLauncherMode());
   ipcMain.handle('window:hide-launcher', () => deps.onHideLauncher());
@@ -53,16 +62,16 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
     return true;
   });
 
-  ipcMain.handle('window:toggle-pin', () => {
-    const win = deps.getMainWindow();
+  ipcMain.handle('window:toggle-pin', (event) => {
+    const win = targetWindow(event);
     if (!win) return false;
     const next = !win.isAlwaysOnTop();
     win.setAlwaysOnTop(next);
     return next;
   });
 
-  ipcMain.handle('window:get-state', () => {
-    const win = deps.getMainWindow();
+  ipcMain.handle('window:get-state', (event) => {
+    const win = targetWindow(event);
     return {
       isMaximized: win?.isMaximized() ?? false,
       isPinned: win?.isAlwaysOnTop() ?? false,

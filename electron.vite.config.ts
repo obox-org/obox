@@ -18,6 +18,7 @@ export default {
       sourcemap: false,
       minify: 'esbuild',
       rollupOptions: {
+        external: ['fflate'],
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
         },
@@ -29,6 +30,7 @@ export default {
       sourcemap: false,
       minify: 'esbuild',
       rollupOptions: {
+        external: ['electron'],
         input: {
           index: resolve(__dirname, 'src/preload/index.ts'),
         },
@@ -57,6 +59,7 @@ export default {
       cssMinify: true,
       reportCompressedSize: false,
       rollupOptions: {
+        input: resolve(__dirname, 'src/renderer/index.html'),
         output: {
           manualChunks(id: string) {
             if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {

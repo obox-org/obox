@@ -88,7 +88,19 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
     return result;
   });
 
-  ipcMain.handle('native-ext:activate', async (_event, rawPayload) => {
+  type Sender = {
+    id: number;
+    once: (event: 'destroyed', listener: () => void) => void;
+    isDestroyed: () => boolean;
+  };
+  const tracked = new WeakSet<Sender>();
+  ipcMain.handle('native-ext:activate', async (event, rawPayload) => {
+    const { sender } = event as { sender: Sender };
+    const owner = sender.id;
+    if (!tracked.has(sender)) {
+      tracked.add(sender);
+      sender.once('destroyed', () => deps.nativeExtManager.releaseOwner(owner));
+    }
     const payload = asRecord<{
       extensionId?: string;
       folderName?: string;
@@ -99,7 +111,7 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
       contextJson?: string;
     }>(rawPayload);
     const runtime = payload.runtime === 'python' ? 'python' : 'rust';
-    return deps.nativeExtManager.activate({
+    const outcome = await deps.nativeExtManager.activate({
       extensionId: String(payload.extensionId ?? ''),
       folderName: payload.folderName ? String(payload.folderName) : undefined,
       extensionDir: payload.extensionDir ? String(payload.extensionDir) : undefined,
@@ -107,7 +119,9 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
       entry: payload.entry ? String(payload.entry) : undefined,
       entryRel: payload.entryRel ? String(payload.entryRel) : undefined,
       contextJson: String(payload.contextJson ?? '{}'),
-    });
+    }, owner);
+    if (sender.isDestroyed()) deps.nativeExtManager.releaseOwner(owner);
+    return outcome;
   });
 
   ipcMain.handle('native-ext:invoke-command', async (_event, rawPayload) => {
@@ -128,12 +142,12 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
     });
   });
 
-  ipcMain.handle('native-ext:deactivate', async (_event, rawPayload) => {
+  ipcMain.handle('native-ext:deactivate', async (event, rawPayload) => {
     const payload = asRecord<{ extensionId?: string; runtime?: 'rust' | 'python' }>(rawPayload);
     const runtime = payload.runtime === 'python' ? 'python' : 'rust';
     return deps.nativeExtManager.deactivate({
       extensionId: String(payload.extensionId ?? ''),
       runtime,
-    });
+    }, (event as { sender: Sender }).sender.id);
   });
 }

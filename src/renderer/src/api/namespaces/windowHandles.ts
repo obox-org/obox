@@ -39,7 +39,7 @@ export async function openNativeChildWindowHandle(params: {
     appId: options.appId,
     url: options.url,
     html: options.html,
-    standaloneProcess: !options.modal,
+    standaloneProcess: !options.modal && Boolean(options.url || options.html),
     themeId: host.getActiveTheme().id,
     locale: host.getLocale(),
     fontSize: host.getSettings()['workbench.fontSize'],
