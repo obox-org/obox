@@ -18,6 +18,7 @@ import {
 } from '../core/hooks/useUnifiedSearch';
 import type { SearchProviderEntry } from '../core/types';
 import { OboxBrandIcon } from './OboxBrandIcon';
+import { VirtualList } from './VirtualList';
 
 /**
  * Background-free Quick Launcher search box retained after closing the main window to tray.
@@ -74,13 +75,16 @@ export function QuickLauncherBar({
 
   useEffect(() => {
     inputRef.current?.focus();
+    let rafId: number | null = null;
     const unsub = electronBridge.onLauncherShown(() => {
       setQuery('');
       setExpanded(false);
       setSelectedIndex(0);
       lastMeasuredHeightRef.current = 0;
       void rescanLocalExtensions(true);
-      requestAnimationFrame(() => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
         syncStandaloneWindowHeight();
         inputRef.current?.focus();
       });
@@ -92,6 +96,7 @@ export function QuickLauncherBar({
     };
     window.addEventListener('focus', onFocus);
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       unsub();
       window.removeEventListener('focus', onFocus);
     };
@@ -309,48 +314,54 @@ export function QuickLauncherBar({
         {/* Dropdown Results */}
         {showResults && (
           <>
-            <div className="border-t border-[var(--wb-border)] max-h-80 overflow-auto py-1.5">
+            <div className="border-t border-[var(--wb-border)] max-h-80 overflow-hidden py-1.5">
               {isCommandMode ? (
                 commandResults.length === 0 ? (
                   <div className="px-4 py-6 text-center text-xs text-[var(--wb-text-muted)]">
                     {t('palette.empty')}
                   </div>
                 ) : (
-                  commandResults.map((item, idx) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onMouseEnter={() => setSelectedIndex(idx)}
-                      onClick={() => executeCommand(item)}
-                      className={`w-full px-3.5 py-2 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                        idx === selectedIndex
-                          ? 'bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
-                          : 'text-[var(--wb-text-secondary)] hover:bg-[var(--wb-surface-hover)]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="shrink-0">{item.icon}</span>
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-[var(--wb-text)] truncate">
-                            {item.label}
-                          </div>
-                          {item.detail && (
-                            <div className="text-[11px] text-[var(--wb-text-muted)] truncate">
-                              {item.detail}
+                  <VirtualList
+                    items={commandResults}
+                    itemHeight={46}
+                    maxHeight={308}
+                    selectedIndex={selectedIndex}
+                    getKey={(item) => item.id}
+                    renderItem={(item, idx) => (
+                      <button
+                        type="button"
+                        onMouseEnter={() => setSelectedIndex(idx)}
+                        onClick={() => executeCommand(item)}
+                        className={`w-full h-full px-3.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                          idx === selectedIndex
+                            ? 'bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
+                            : 'text-[var(--wb-text-secondary)] hover:bg-[var(--wb-surface-hover)]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="shrink-0">{item.icon}</span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-[var(--wb-text)] truncate">
+                              {item.label}
                             </div>
+                            {item.detail && (
+                              <div className="text-[11px] text-[var(--wb-text-muted)] truncate">
+                                {item.detail}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] text-[var(--wb-text-muted)]">
+                            {item.group}
+                          </span>
+                          {idx === selectedIndex && (
+                            <CornerDownLeft className="w-3 h-3 text-[var(--wb-accent)]" />
                           )}
                         </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[11px] text-[var(--wb-text-muted)]">
-                          {item.group}
-                        </span>
-                        {idx === selectedIndex && (
-                          <CornerDownLeft className="w-3 h-3 text-[var(--wb-accent)]" />
-                        )}
-                      </div>
-                    </button>
-                  ))
+                      </button>
+                    )}
+                  />
                 )
               ) : !hasSearchProvider ? (
                 <div className="px-4 py-4 flex flex-col items-center justify-center gap-2 text-center">
@@ -387,58 +398,64 @@ export function QuickLauncherBar({
                   <span>{isSearchingFiles ? t('search.searching') : t('search.emptyFiles')}</span>
                 </div>
               ) : (
-                fileResults.map((entry, idx) => (
-                  <div
-                    key={entry.id || entry.path}
-                    onMouseEnter={() => setSelectedIndex(idx)}
-                    onClick={() => executeFile(entry, false)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') executeFile(entry, e.ctrlKey || e.metaKey);
-                    }}
-                    className={`w-full px-3.5 py-2 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                      idx === selectedIndex
-                        ? 'bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
-                        : 'text-[var(--wb-text-secondary)] hover:bg-[var(--wb-surface-hover)]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <span className="shrink-0">{getFileEntryIcon(entry)}</span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium text-[var(--wb-text)] truncate">
-                          {entry.name}
-                        </div>
-                        <div
-                          className="text-[11px] text-[var(--wb-text-muted)] truncate font-mono"
-                          title={entry.path}
-                        >
-                          {entry.parentDir || entry.detail || entry.path}
+                <VirtualList
+                  items={fileResults}
+                  itemHeight={46}
+                  maxHeight={308}
+                  selectedIndex={selectedIndex}
+                  getKey={(entry) => entry.id || entry.path}
+                  renderItem={(entry, idx) => (
+                    <div
+                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onClick={() => executeFile(entry, false)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') executeFile(entry, e.ctrlKey || e.metaKey);
+                      }}
+                      className={`w-full h-full px-3.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                        idx === selectedIndex
+                          ? 'bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
+                          : 'text-[var(--wb-text-secondary)] hover:bg-[var(--wb-surface-hover)]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span className="shrink-0">{getFileEntryIcon(entry)}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-[var(--wb-text)] truncate">
+                            {entry.name}
+                          </div>
+                          <div
+                            className="text-[11px] text-[var(--wb-text-muted)] truncate font-mono"
+                            title={entry.path}
+                          >
+                            {entry.parentDir || entry.detail || entry.path}
+                          </div>
                         </div>
                       </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[11px] text-[var(--wb-text-muted)] font-mono tabular-nums">
+                          {entry.isDir ? t('search.folderBadge') : formatFileSize(entry.size)}
+                        </span>
+                        <button
+                          type="button"
+                          title={t('search.revealInFolder')}
+                          aria-label={t('search.revealInFolder')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            executeFile(entry, true);
+                          }}
+                          className="p-1 rounded text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface)] transition-colors cursor-pointer"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                        </button>
+                        {idx === selectedIndex && (
+                          <CornerDownLeft className="w-3 h-3 text-[var(--wb-accent)]" />
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11px] text-[var(--wb-text-muted)] font-mono tabular-nums">
-                        {entry.isDir ? t('search.folderBadge') : formatFileSize(entry.size)}
-                      </span>
-                      <button
-                        type="button"
-                        title={t('search.revealInFolder')}
-                        aria-label={t('search.revealInFolder')}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          executeFile(entry, true);
-                        }}
-                        className="p-1 rounded text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface)] transition-colors cursor-pointer"
-                      >
-                        <FolderOpen className="w-3.5 h-3.5" />
-                      </button>
-                      {idx === selectedIndex && (
-                        <CornerDownLeft className="w-3 h-3 text-[var(--wb-accent)]" />
-                      )}
-                    </div>
-                  </div>
-                ))
+                  )}
+                />
               )}
             </div>
 

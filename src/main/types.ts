@@ -31,6 +31,10 @@ export interface ElectronBrowserWindow {
     on?: (event: string, listener: (...args: unknown[]) => void) => void;
     reload?: () => void;
     isCrashed?: () => boolean;
+    clearHistory?: () => void;
+    session?: {
+      clearCache?: () => Promise<void>;
+    };
     openDevTools?: (options?: { mode?: 'right' | 'bottom' | 'undocked' | 'detach' }) => void;
     closeDevTools?: () => void;
     isDevToolsOpened?: () => boolean;
@@ -61,6 +65,9 @@ export interface ElectronModule {
     whenReady: () => Promise<void>;
     getPath: (name: string) => string;
     setPath?: (name: string, value: string) => void;
+    commandLine?: {
+      appendSwitch: (switchName: string, value?: string) => void;
+    };
     on: (event: string, listener: (...args: unknown[]) => void) => void;
     quit: () => void;
     exit?: (exitCode?: number) => void;

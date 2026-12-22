@@ -12,7 +12,28 @@ import type {
   OboxDebugAPI,
 } from '../types';
 
-const MAX_LOG_BUFFER = 500;
+const MAX_LOG_BUFFER = 200;
+const MAX_LOG_DATA_CHARS = 2048;
+
+function compactDebugData(data: unknown): unknown {
+  if (data === undefined || data === null) return data;
+  if (typeof data === 'string') {
+    return data.length > MAX_LOG_DATA_CHARS
+      ? `${data.slice(0, MAX_LOG_DATA_CHARS)}… [truncated ${data.length - MAX_LOG_DATA_CHARS} chars]`
+      : data;
+  }
+  if (typeof data === 'number' || typeof data === 'boolean') return data;
+  try {
+    const serialized = JSON.stringify(data);
+    if (!serialized) return undefined;
+    if (serialized.length <= MAX_LOG_DATA_CHARS) {
+      return JSON.parse(serialized);
+    }
+    return `${serialized.slice(0, MAX_LOG_DATA_CHARS)}… [truncated ${serialized.length - MAX_LOG_DATA_CHARS} chars]`;
+  } catch {
+    return String(data).slice(0, MAX_LOG_DATA_CHARS);
+  }
+}
 
 function elapsedMs(started: number): number {
   return Number((performance.now() - started).toFixed(2));
@@ -78,8 +99,8 @@ function createDebugLogStore(emitter: EventEmitter<DebugLogEntry>) {
       timestamp: Date.now(),
       extensionId,
       level,
-      message,
-      data,
+      message: message.length > 512 ? `${message.slice(0, 512)}…` : message,
+      data: compactDebugData(data),
       durationMs,
     };
     logs.push(entry);

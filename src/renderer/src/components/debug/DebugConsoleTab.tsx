@@ -1,5 +1,6 @@
 import { Terminal, Trash2 } from 'lucide-react';
 import type { DebugCommandEvalResult, DebugLogEntry, DebugLogLevel } from '../../api/types';
+import { VirtualList } from '../VirtualList';
 
 const LEVEL_STYLES: Record<DebugLogLevel, string> = {
   trace: 'text-[var(--wb-text-muted)]',
@@ -45,13 +46,13 @@ interface DebugConsoleTabProps {
 
 function DebugLogRow({ entry }: { entry: DebugLogEntry }) {
   return (
-    <div className="flex items-start gap-2 leading-relaxed border-b border-[var(--wb-border)]/40 pb-1">
+    <div className="h-full px-3 flex items-center gap-2 border-b border-[var(--wb-border)]/40 overflow-hidden">
       <span className="text-[var(--wb-text-muted)] shrink-0">{formatTime(entry.timestamp)}</span>
       <span className={`uppercase font-semibold w-11 shrink-0 ${LEVEL_STYLES[entry.level]}`}>
         {entry.level}
       </span>
       <span className="text-[var(--wb-text-secondary)] shrink-0">[{entry.extensionId}]</span>
-      <span className="text-[var(--wb-text)] break-all flex-1">
+      <span className="text-[var(--wb-text)] truncate flex-1" title={entry.message}>
         {entry.message}
         {entry.data !== undefined && (
           <span className="ml-1.5 text-[var(--wb-text-muted)]">{formatLogData(entry.data)}</span>
@@ -112,15 +113,21 @@ export function DebugConsoleTab({
         </button>
       </div>
 
-      <div className="flex-1 overflow-auto p-3 font-mono text-[11px] space-y-1 bg-[var(--wb-bg)]">
+      <div className="flex-1 min-h-0 flex flex-col font-mono text-[11px] bg-[var(--wb-bg)]">
         {filteredLogs.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-[var(--wb-text-muted)]">
+          <div className="h-full flex items-center justify-center p-3 text-[var(--wb-text-muted)]">
             {isZh
               ? '暂无调试日志 — 可在扩展中调用 obox.debug.log(...) 或 obox.debug.trace(...)'
               : 'No debug logs yet — call obox.debug.log(...) or obox.debug.trace(...) in extensions'}
           </div>
         ) : (
-          filteredLogs.map((entry) => <DebugLogRow key={entry.id} entry={entry} />)
+          <VirtualList
+            items={filteredLogs}
+            itemHeight={26}
+            className="flex-1 min-h-0"
+            getKey={(entry) => entry.id}
+            renderItem={(entry) => <DebugLogRow entry={entry} />}
+          />
         )}
       </div>
 

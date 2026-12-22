@@ -63,30 +63,42 @@ function registerPythonAndDebugHandlers(deps: RegisterIpcDeps): void {
     return invokeMatplotlibWebAgg(command, deps.app);
   });
 
-  ipcMain.handle('debug:open-devtools', (_event, rawMode) => {
-    const win = deps.getMainWindow();
-    if (!win || win.isDestroyed()) return false;
+  const resolveDebugTargetWindow = (event: unknown) => {
+    const sender = (event as { sender?: unknown } | null)?.sender;
+    if (sender) {
+      const child = deps.childManager.getWindows().find((w) => w.webContents === sender);
+      if (child && !child.isDestroyed()) return child;
+    }
+    const main = deps.getMainWindow();
+    return main && !main.isDestroyed() ? main : null;
+  };
+
+  ipcMain.handle('debug:open-devtools', (event, rawMode) => {
+    const win = resolveDebugTargetWindow(event);
+    if (!win) return false;
     const mode =
       rawMode === 'bottom' || rawMode === 'undocked' || rawMode === 'detach' ? rawMode : 'right';
     win.webContents.openDevTools?.({ mode });
     return true;
   });
 
-  ipcMain.handle('debug:close-devtools', () => {
-    const win = deps.getMainWindow();
-    if (!win || win.isDestroyed()) return false;
+  ipcMain.handle('debug:close-devtools', (event) => {
+    const win = resolveDebugTargetWindow(event);
+    if (!win) return false;
     win.webContents.closeDevTools?.();
     return true;
   });
 
-  ipcMain.handle('debug:toggle-devtools', () => {
-    const win = deps.getMainWindow();
-    if (!win || win.isDestroyed()) return false;
+  ipcMain.handle('debug:toggle-devtools', (event) => {
+    const win = resolveDebugTargetWindow(event);
+    if (!win) return false;
     if (win.webContents.isDevToolsOpened?.()) {
       win.webContents.closeDevTools?.();
       return false;
     }
-    win.webContents.openDevTools?.({ mode: 'right' });
+    const bounds = win.getBounds?.();
+    const mode = bounds && bounds.width < 920 ? 'detach' : 'right';
+    win.webContents.openDevTools?.({ mode });
     return true;
   });
 

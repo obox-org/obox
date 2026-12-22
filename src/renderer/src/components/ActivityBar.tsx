@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useWorkbench } from '../core/ExtensionHost';
 import { WorkbenchIcon } from '../core/iconRegistry';
 import type { ActivityBarContribution } from '../core/types';
@@ -18,6 +18,15 @@ function ActivityBarIconButton({
 }) {
   const [showTooltip, setShowTooltip] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleEnter = () => {
     if (timerRef.current) clearTimeout(timerRef.current);

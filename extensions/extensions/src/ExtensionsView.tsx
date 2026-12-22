@@ -9,7 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import { useWorkbench, WorkbenchIcon } from '@obox/api';
+import { useWorkbench, VirtualList, WorkbenchIcon } from '@obox/api';
 
 type ExtensionFilter = 'all' | 'system' | 'user';
 
@@ -255,15 +255,18 @@ export default function ExtensionsView() {
             </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-auto divide-y divide-[var(--wb-border)]">
-            {filteredExtensions.map((rec) => {
+          <VirtualList
+            items={filteredExtensions}
+            itemHeight={76}
+            className="flex-1 min-h-0"
+            getKey={(rec) => rec.manifest.id}
+            renderItem={(rec) => {
               const active = selectedRecord?.manifest.id === rec.manifest.id;
               return (
                 <button
-                  key={rec.manifest.id}
                   type="button"
                   onClick={() => setSelectedId(rec.manifest.id)}
-                  className={`w-full px-4 py-3 text-left flex items-start gap-3 transition-colors cursor-pointer ${
+                  className={`w-full h-full px-4 py-2.5 text-left flex items-start gap-3 border-b border-[var(--wb-border)] transition-colors cursor-pointer ${
                     active ? 'bg-[var(--wb-accent-soft)]' : 'hover:bg-[var(--wb-surface-hover)]'
                   }`}
                 >
@@ -282,7 +285,7 @@ export default function ExtensionsView() {
                     <p className="text-[11px] text-[var(--wb-text-secondary)] line-clamp-1 mt-0.5">
                       {rt(rec.manifest.description)}
                     </p>
-                    <div className="text-[11px] text-[var(--wb-text-muted)] mt-1 flex items-center gap-1.5 font-mono flex-wrap">
+                    <div className="text-[11px] text-[var(--wb-text-muted)] mt-1 flex items-center gap-1.5 font-mono truncate">
                       <span className="truncate">
                         {rec.manifest.system ? t('ext.systemLabel') : t('ext.userLabel')}
                       </span>
@@ -320,8 +323,8 @@ export default function ExtensionsView() {
                   </div>
                 </button>
               );
-            })}
-          </div>
+            }}
+          />
         )}
       </aside>
 

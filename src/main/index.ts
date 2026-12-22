@@ -84,6 +84,26 @@ function sanitizeSessionSegment(value: string): string {
   return cleaned || `win-${Date.now()}`;
 }
 
+/**
+ * Enforces strict V8 heap caps and disables Chromium memory-hungry background features
+ * (spare renderer pre-spawn, BackForwardCache, HTTP cache, spellcheck dictionaries)
+ * before Electron initializes Chromium.
+ */
+function applyLowMemorySwitches(app: ElectronModule['app'], isFloatingProcess: boolean): void {
+  const cmd = app.commandLine;
+  if (!cmd || typeof cmd.appendSwitch !== 'function') return;
+  const maxOldSpaceMb = isFloatingProcess ? 96 : 160;
+  cmd.appendSwitch('js-flags', `--max-old-space-size=${maxOldSpaceMb}`);
+  cmd.appendSwitch('disk-cache-size', '8388608');
+  cmd.appendSwitch('media-cache-size', '4194304');
+  cmd.appendSwitch('disable-http-cache');
+  cmd.appendSwitch('renderer-process-limit', isFloatingProcess ? '2' : '4');
+  cmd.appendSwitch(
+    'disable-features',
+    'SpareRendererForSitePerProcess,BackForwardCache,Translate,OptimizationHints,MediaRouter',
+  );
+}
+
 function createMainBrowserWindow(params: {
   app: ElectronModule['app'];
   BrowserWindow: ElectronModule['BrowserWindow'];
@@ -112,6 +132,9 @@ function createMainBrowserWindow(params: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false,
+      backgroundThrottling: true,
+      enableWebSQL: false,
     },
   });
 
@@ -136,9 +159,20 @@ function createMainBrowserWindow(params: {
   if (typeof win.once === 'function') {
     win.once('ready-to-show', revealWindow);
   }
+  const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+  const scheduleTracked = (fn: () => void, delayMs: number) => {
+    const id = setTimeout(() => {
+      pendingTimers.delete(id);
+      fn();
+    }, delayMs);
+    pendingTimers.add(id);
+  };
   // Safety fallback so window is always shown even if ready-to-show is delayed
-  const revealFallbackTimer = setTimeout(revealWindow, 1200);
-  win.on('closed', () => clearTimeout(revealFallbackTimer));
+  scheduleTracked(revealWindow, 1200);
+  win.on('closed', () => {
+    for (const id of pendingTimers) clearTimeout(id);
+    pendingTimers.clear();
+  });
 
   // Auto-recover from transient load errors or renderer crashes (prevents permanent black screen on restart)
   let loadRetryCount = 0;
@@ -152,7 +186,7 @@ function createMainBrowserWindow(params: {
     if (Number(errorCode) === -3 || params.isQuitting() || win.isDestroyed()) return;
     if (loadRetryCount < 3) {
       loadRetryCount += 1;
-      setTimeout(loadRenderer, 400 * loadRetryCount);
+      scheduleTracked(loadRenderer, 400 * loadRetryCount);
     }
   });
   win.webContents.on?.('render-process-gone', (_event, rawDetails) => {
@@ -161,7 +195,7 @@ function createMainBrowserWindow(params: {
     if (params.isQuitting() || win.isDestroyed()) return;
     if (details?.reason !== 'clean-exit' && crashRetryCount < 3) {
       crashRetryCount += 1;
-      setTimeout(loadRenderer, 300 * crashRetryCount);
+      scheduleTracked(loadRenderer, 300 * crashRetryCount);
     }
   });
 
@@ -178,14 +212,30 @@ function createMainBrowserWindow(params: {
   return win;
 }
 
-function createDirectoryWatcher(dir: string, onChange: () => void): fs.FSWatcher | null {
+interface DirectoryWatcherHandle {
+  close: () => void;
+}
+
+function createDirectoryWatcher(dir: string, onChange: () => void): DirectoryWatcherHandle | null {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   try {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    return fs.watch(dir, { recursive: false }, () => {
+    const watcher = fs.watch(dir, { recursive: false }, () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(onChange, 250);
+      timer = setTimeout(() => {
+        timer = null;
+        onChange();
+      }, 250);
     });
+    return {
+      close: () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        watcher.close();
+      },
+    };
   } catch {
     return null;
   }
@@ -220,6 +270,8 @@ async function bootstrapFloatingWindowProcess(
   floatingOpts: StandaloneFloatingWindowPayload,
 ): Promise<void> {
   const { app, BrowserWindow, dialog, ipcMain, shell, clipboard } = electron;
+
+  applyLowMemorySwitches(app, true);
 
   // Give each independent floating process its own Chromium userData subdir to avoid profile locks
   if (typeof app.setPath === 'function') {
@@ -288,6 +340,7 @@ async function bootstrapFloatingWindowProcess(
   };
 
   const cleanupAndQuit = () => {
+    childManager.destroyAll();
     sqliteManager.dispose();
     nativeExtManager.dispose();
     disposePythonRuntime();
@@ -355,6 +408,9 @@ async function bootstrapFloatingWindowProcess(
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false,
+      backgroundThrottling: true,
+      enableWebSQL: false,
     },
   });
 
@@ -449,6 +505,8 @@ export async function bootstrapOboxMain(): Promise<void> {
     return;
   }
 
+  applyLowMemorySwitches(app, false);
+
   if (typeof app.requestSingleInstanceLock === 'function' && !app.requestSingleInstanceLock()) {
     app.quit();
     return;
@@ -460,7 +518,7 @@ export async function bootstrapOboxMain(): Promise<void> {
 
   let mainWindow: ElectronBrowserWindow | null = null;
   let isQuitting = false;
-  let activeWatcher: fs.FSWatcher | null = null;
+  let activeWatcher: DirectoryWatcherHandle | null = null;
 
   await app.whenReady();
 
@@ -531,6 +589,7 @@ export async function bootstrapOboxMain(): Promise<void> {
   const cleanupResources = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    childManager.destroyAll();
     sqliteManager.dispose();
     nativeExtManager.dispose();
     disposePythonRuntime();

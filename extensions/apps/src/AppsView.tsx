@@ -8,11 +8,12 @@ import {
   PinOff,
   Search,
 } from 'lucide-react';
-import { Suspense, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ExtensionContextProvider,
   SandboxMicroApp,
   useWorkbench,
+  VirtualList,
   WorkbenchIcon,
   type RegisteredAppItem,
 } from '@obox/api';
@@ -159,6 +160,31 @@ export default function AppsView() {
     () => filteredApps.filter((item) => pinnedAppIds.includes(item.app.id)),
     [filteredApps, pinnedAppIds],
   );
+
+  const gridHostRef = useRef<HTMLDivElement | null>(null);
+  const [gridColumns, setGridColumns] = useState(3);
+
+  useEffect(() => {
+    const el = gridHostRef.current;
+    if (!el) return;
+    const updateCols = () => {
+      const w = el.clientWidth;
+      setGridColumns(w >= 1024 ? 3 : w >= 640 ? 2 : 1);
+    };
+    updateCols();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateCols);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [embeddedEntry]);
+
+  const virtualRows = useMemo(() => {
+    const rows: RegisteredAppItem[][] = [];
+    for (let i = 0; i < filteredApps.length; i += gridColumns) {
+      rows.push(filteredApps.slice(i, i + gridColumns));
+    }
+    return rows;
+  }, [filteredApps, gridColumns]);
 
   if (embeddedEntry) {
     const { app, extensionId } = embeddedEntry;
@@ -334,7 +360,7 @@ export default function AppsView() {
           </section>
         )}
 
-        <section className="flex flex-col gap-3">
+        <section ref={gridHostRef} className="flex flex-col gap-3">
           <h2 className="text-xs font-semibold text-[var(--wb-text-secondary)]">
             {t('apps.allSection')}
           </h2>
@@ -351,6 +377,30 @@ export default function AppsView() {
                 {t('apps.goExtensions')}
               </button>
             </div>
+          ) : filteredApps.length > 24 ? (
+            <VirtualList
+              items={virtualRows}
+              itemHeight={172}
+              maxHeight={620}
+              overscan={2}
+              getKey={(row, idx) => row[0]?.app.id ?? `row-${idx}`}
+              renderItem={(row) => (
+                <div
+                  className="grid gap-4 pb-4 h-full"
+                  style={{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }}
+                >
+                  {row.map((item) => (
+                    <AppCard
+                      key={item.app.id}
+                      item={item}
+                      pinned={pinnedAppIds.includes(item.app.id)}
+                      onTogglePin={() => togglePinApp(item.app.id)}
+                      onOpen={(mode) => openApp(item.app.id, mode)}
+                    />
+                  ))}
+                </div>
+              )}
+            />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredApps.map((item) => (

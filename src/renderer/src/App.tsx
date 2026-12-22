@@ -1,4 +1,4 @@
-import { Copy, Minus, Pin, PinOff, Square, X } from 'lucide-react';
+import { Copy, Minus, Pin, PinOff, Square, Wrench, X } from 'lucide-react';
 import { Component, Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ExtensionContextProvider } from './api/context/ExtensionReactContext';
 import { ActivityBar } from './components/ActivityBar';
@@ -65,6 +65,15 @@ function ChildAppWindowShell({ appId }: { appId: string }) {
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0 electron-no-drag">
+          <button
+            type="button"
+            onClick={() => void electronBridge.toggleDevTools()}
+            title={t('titlebar.devtools')}
+            aria-label={t('titlebar.devtools')}
+            className="p-1.5 rounded text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
+          >
+            <Wrench className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => void handleTogglePin()}
@@ -159,17 +168,25 @@ function OboxWorkbenchShell() {
   const [launcherBarVisible, setLauncherBarVisible] = useState(true);
   const [launcherFocusKey, setLauncherFocusKey] = useState(0);
 
+  const [locationHash, setLocationHash] = useState(() =>
+    typeof window === 'undefined' ? '' : window.location.hash,
+  );
+
+  useEffect(() => {
+    const onHashChange = () => setLocationHash(window.location.hash);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   const routeMode = useMemo(() => {
-    if (typeof window === 'undefined') return { type: 'main' as const };
-    const hash = window.location.hash;
-    if (hash === '#launcher') return { type: 'launcher' as const };
-    if (hash.startsWith('#window?')) {
-      const params = new URLSearchParams(hash.slice('#window?'.length));
+    if (locationHash === '#launcher') return { type: 'launcher' as const };
+    if (locationHash.startsWith('#window?')) {
+      const params = new URLSearchParams(locationHash.slice('#window?'.length));
       const appId = params.get('appId');
       if (appId) return { type: 'child' as const, appId };
     }
     return { type: 'main' as const };
-  }, []);
+  }, [locationHash]);
 
   // Listen to commands dispatched from Electron's standalone `#launcher` window
   useEffect(() => {

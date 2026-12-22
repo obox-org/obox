@@ -277,19 +277,27 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const oboxRuntime = runtimeRef.current;
   const oboxApi = oboxRuntime.api;
 
+  const [windowHash, setWindowHash] = useState<string>(() =>
+    typeof window === 'undefined' ? '' : window.location.hash,
+  );
+  useEffect(() => {
+    const onHashChange = () => setWindowHash(window.location.hash);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   // Only the workbench and launcher need all command providers. A floating app
   // needs its own activation and the installed themes, even in standalone mode.
   const windowExtensions = useMemo(() => {
-    const hash = typeof window === 'undefined' ? '' : window.location.hash;
-    const appId = hash.startsWith('#window?')
-      ? new URLSearchParams(hash.slice('#window?'.length)).get('appId')
+    const appId = windowHash.startsWith('#window?')
+      ? new URLSearchParams(windowHash.slice('#window?'.length)).get('appId')
       : null;
     if (!appId) return extState.enabledExtensions;
     return extState.enabledExtensions.filter(({ manifest }) =>
       manifest.contributes?.apps?.some((app) => app.id === appId) ||
       Boolean(manifest.contributes?.themes?.length),
     );
-  }, [extState.enabledExtensions]);
+  }, [extState.enabledExtensions, windowHash]);
 
   const lifecycle = useExtensionLifecycle({
     enabledExtensions: windowExtensions,

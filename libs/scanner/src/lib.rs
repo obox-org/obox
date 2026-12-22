@@ -1,4 +1,3 @@
-use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -215,7 +214,7 @@ fn scan_single_folder(
     })
 }
 
-/// Scans an extension directory in parallel using Rayon.
+/// Scans an extension directory sequentially without spawning an idle thread pool.
 /// Creates the directory if it does not yet exist.
 pub fn scan_extensions_dir(target_dir: &Path, default_origin: &str) -> Vec<ScannedExtensionEntry> {
     if !target_dir.exists() {
@@ -242,7 +241,7 @@ pub fn scan_extensions_dir(target_dir: &Path, default_origin: &str) -> Vec<Scann
     };
 
     let mut results: Vec<ScannedExtensionEntry> = subdirs
-        .into_par_iter()
+        .into_iter()
         .filter_map(|(name, path)| scan_single_folder(name, path, default_origin))
         .collect();
 

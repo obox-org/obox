@@ -166,6 +166,13 @@ export {
   type RegisteredAppItem,
 } from '../core/ExtensionHost';
 export { SandboxMicroApp } from '../components/SandboxMicroApp';
+export { VirtualList, type VirtualListProps } from '../components/VirtualList';
+export {
+  LazyImage,
+  useOffscreenCanvasRelease,
+  useOffscreenVisibility,
+  type LazyImageProps,
+} from '../components/LazyMedia';
 export { WorkbenchIcon } from '../core/iconRegistry';
 export { SUPPORTED_LOCALES } from '../core/i18n';
 export type {

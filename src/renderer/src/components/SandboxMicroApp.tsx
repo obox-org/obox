@@ -61,7 +61,21 @@ export function SandboxMicroApp({
 
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [obox]);
+  }, [app.extensionId, app.id, obox]);
+
+  // Release sandboxed iframe DOM, canvases, decoded images, and JS heap promptly on unmount/switch
+  useEffect(() => {
+    const iframeEl = iframeRef.current;
+    return () => {
+      if (!iframeEl) return;
+      try {
+        iframeEl.srcdoc = '';
+        iframeEl.src = 'about:blank';
+      } catch {
+        // Ignore cross-origin or detached iframe cleanup error
+      }
+    };
+  }, [app.id, enhancedHtml, app.remoteUrl]);
 
   const title = typeof app.name === 'string' ? app.name : app.id;
 

@@ -17,21 +17,54 @@ const SANDBOX_OBOX_SHIM = `<script>
   if (window.obox) return;
   var pending = new Map();
   var seq = 0;
+  var MAX_PENDING = 64;
+  var RPC_TIMEOUT_MS = 30000;
+  function settle(id, fn, val) {
+    var entry = pending.get(id);
+    if (!entry) return;
+    pending.delete(id);
+    clearTimeout(entry.timer);
+    fn(val);
+  }
   function call(method, args) {
     return new Promise(function(resolve, reject) {
+      if (pending.size >= MAX_PENDING) {
+        var oldestKey = pending.keys().next().value;
+        if (oldestKey !== undefined) {
+          var oldest = pending.get(oldestKey);
+          pending.delete(oldestKey);
+          if (oldest) {
+            clearTimeout(oldest.timer);
+            oldest.reject(new Error('obox RPC queue overflow'));
+          }
+        }
+      }
       var id = 'rpc_' + (++seq) + '_' + Date.now();
-      pending.set(id, { resolve: resolve, reject: reject });
+      var timer = setTimeout(function() {
+        var entry = pending.get(id);
+        if (!entry) return;
+        pending.delete(id);
+        entry.reject(new Error('obox RPC timeout: ' + method));
+      }, RPC_TIMEOUT_MS);
+      pending.set(id, { resolve: resolve, reject: reject, timer: timer });
       window.parent.postMessage({ type: 'obox:rpc', requestId: id, method: method, args: args || [] }, '*');
     });
   }
-  window.addEventListener('message', function(e) {
+  function onMessage(e) {
     if (!e.data || e.data.type !== 'obox:rpc:result') return;
     var p = pending.get(e.data.requestId);
     if (!p) return;
-    pending.delete(e.data.requestId);
-    if (e.data.error) p.reject(new Error(e.data.error));
-    else p.resolve(e.data.result);
-  });
+    if (e.data.error) settle(e.data.requestId, p.reject, new Error(e.data.error));
+    else settle(e.data.requestId, p.resolve, e.data.result);
+  }
+  function cleanup() {
+    window.removeEventListener('message', onMessage);
+    pending.forEach(function(entry) { clearTimeout(entry.timer); });
+    pending.clear();
+  }
+  window.addEventListener('message', onMessage);
+  window.addEventListener('pagehide', cleanup);
+  window.addEventListener('unload', cleanup);
   window.obox = {
     commands: {
       executeCommand: function(cmd) { return call('commands.executeCommand', Array.prototype.slice.call(arguments)); }

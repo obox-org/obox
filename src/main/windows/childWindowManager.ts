@@ -78,6 +78,13 @@ function sendControlMessage(proc: ChildProcess, msg: Record<string, unknown>): b
   }
 }
 
+const POOL_IDLE_DESTROY_MS = 45_000;
+
+interface RecyclableChildBinding {
+  windowId: string | null;
+  recyclable: boolean;
+}
+
 export function createChildWindowManager(deps: {
   app: ElectronModule['app'];
   BrowserWindow: ElectronModule['BrowserWindow'];
@@ -87,6 +94,116 @@ export function createChildWindowManager(deps: {
 }) {
   const childWindows = new Map<string, ElectronBrowserWindow>();
   const floatingProcesses = new Map<string, ChildProcess>();
+  const windowBindings = new WeakMap<ElectronBrowserWindow, RecyclableChildBinding>();
+
+  let pooledWindow: ElectronBrowserWindow | null = null;
+  let poolIdleTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposingAll = false;
+
+  const cancelPoolIdleTimer = () => {
+    if (poolIdleTimer) {
+      clearTimeout(poolIdleTimer);
+      poolIdleTimer = null;
+    }
+  };
+
+  const destroyPooledWindow = () => {
+    cancelPoolIdleTimer();
+    const win = pooledWindow;
+    pooledWindow = null;
+    if (win && !win.isDestroyed()) {
+      const binding = windowBindings.get(win);
+      if (binding) {
+        binding.windowId = null;
+        binding.recyclable = false;
+      }
+      win.destroy();
+    }
+  };
+
+  const recycleToPool = (win: ElectronBrowserWindow): boolean => {
+    if (disposingAll || win.isDestroyed() || pooledWindow) {
+      return false;
+    }
+    const binding = windowBindings.get(win);
+    if (!binding || !binding.recyclable) {
+      return false;
+    }
+    const oldId = binding.windowId;
+    binding.windowId = null;
+    if (oldId && childWindows.get(oldId) === win) {
+      childWindows.delete(oldId);
+      deps.getMainWindow()?.webContents.send('window:child-closed', oldId);
+    }
+
+    try {
+      if (win.webContents.isDevToolsOpened?.()) {
+        win.webContents.closeDevTools?.();
+      }
+      if (win.isAlwaysOnTop()) {
+        win.setAlwaysOnTop(false);
+      }
+      if (win.isMaximized()) {
+        win.unmaximize();
+      }
+      win.hide();
+      // Navigate to about:blank so previous micro-app DOM, iframes, media, and JS heap free immediately
+      void win.loadURL('about:blank').catch(() => {});
+      win.webContents.clearHistory?.();
+    } catch {
+      return false;
+    }
+
+    pooledWindow = win;
+    cancelPoolIdleTimer();
+    poolIdleTimer = setTimeout(() => {
+      poolIdleTimer = null;
+      if (pooledWindow === win && !win.isDestroyed()) {
+        destroyPooledWindow();
+      }
+    }, POOL_IDLE_DESTROY_MS);
+    return true;
+  };
+
+  const takePooledWindow = (
+    windowId: string,
+    opts: ChildWindowOpenOptions,
+  ): ElectronBrowserWindow | null => {
+    if (opts.modal || opts.frame || opts.url || opts.html) {
+      return null;
+    }
+    const win = pooledWindow;
+    if (!win || win.isDestroyed()) {
+      pooledWindow = null;
+      cancelPoolIdleTimer();
+      return null;
+    }
+    pooledWindow = null;
+    cancelPoolIdleTimer();
+
+    const binding = windowBindings.get(win);
+    if (binding) {
+      binding.windowId = windowId;
+      binding.recyclable = true;
+    }
+
+    const width = opts.width ?? 860;
+    const height = opts.height ?? 600;
+    const minWidth = opts.minWidth ?? 360;
+    const minHeight = opts.minHeight ?? 240;
+
+    win.setTitle(opts.title || 'obox');
+    win.setResizable?.(opts.resizable ?? true);
+    win.setMinimumSize?.(minWidth, minHeight);
+    if (typeof opts.x === 'number' && typeof opts.y === 'number') {
+      win.setBounds?.({ x: opts.x, y: opts.y, width, height }, false);
+    } else {
+      win.setSize(width, height, false);
+    }
+    win.setAlwaysOnTop(Boolean(opts.alwaysOnTop));
+    childWindows.set(windowId, win);
+    return win;
+  };
 
   return {
     async open(opts: ChildWindowOpenOptions) {
@@ -149,39 +266,72 @@ export function createChildWindowManager(deps: {
         return { ok: true, id: windowId, reused: true };
       }
 
-      const mainWindow = deps.getMainWindow();
-      const child = new deps.BrowserWindow({
-        title: opts.title || 'obox',
-        width: opts.width ?? 860,
-        height: opts.height ?? 600,
-        minWidth: opts.minWidth ?? 360,
-        minHeight: opts.minHeight ?? 240,
-        ...(typeof opts.x === 'number' ? { x: opts.x } : {}),
-        ...(typeof opts.y === 'number' ? { y: opts.y } : {}),
-        resizable: opts.resizable ?? true,
-        alwaysOnTop: Boolean(opts.alwaysOnTop),
-        modal: Boolean(opts.modal),
-        parent: opts.modal && mainWindow ? mainWindow : undefined,
-        frame: opts.frame ?? false,
-        ...(process.platform === 'darwin' && !(opts.frame ?? false)
-          ? { titleBarStyle: 'hidden' }
-          : {}),
-        backgroundColor: '#121417',
-        webPreferences: {
-          preload: deps.preloadPath,
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: true,
-        },
-      });
+      const canRecycle = !opts.modal && !opts.frame && !opts.url && !opts.html;
+      let child = canRecycle ? takePooledWindow(windowId, opts) : null;
+      const fromPool = Boolean(child);
 
-      childWindows.set(windowId, child);
-      child.on('maximize', () => child.webContents.send('window:maximize-changed', true));
-      child.on('unmaximize', () => child.webContents.send('window:maximize-changed', false));
-      child.on('closed', () => {
-        childWindows.delete(windowId);
-        deps.getMainWindow()?.webContents.send('window:child-closed', windowId);
-      });
+      if (!child) {
+        const mainWindow = deps.getMainWindow();
+        child = new deps.BrowserWindow({
+          title: opts.title || 'obox',
+          width: opts.width ?? 860,
+          height: opts.height ?? 600,
+          minWidth: opts.minWidth ?? 360,
+          minHeight: opts.minHeight ?? 240,
+          ...(typeof opts.x === 'number' ? { x: opts.x } : {}),
+          ...(typeof opts.y === 'number' ? { y: opts.y } : {}),
+          resizable: opts.resizable ?? true,
+          alwaysOnTop: Boolean(opts.alwaysOnTop),
+          modal: Boolean(opts.modal),
+          parent: opts.modal && mainWindow ? mainWindow : undefined,
+          frame: opts.frame ?? false,
+          ...(process.platform === 'darwin' && !(opts.frame ?? false)
+            ? { titleBarStyle: 'hidden' }
+            : {}),
+          backgroundColor: '#121417',
+          webPreferences: {
+            preload: deps.preloadPath,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            spellcheck: false,
+            backgroundThrottling: true,
+            enableWebSQL: false,
+          },
+        });
+
+        const binding: RecyclableChildBinding = {
+          windowId,
+          recyclable: canRecycle,
+        };
+        windowBindings.set(child, binding);
+        childWindows.set(windowId, child);
+
+        const winRef = child;
+        winRef.on('maximize', () => {
+          if (binding.windowId) winRef.webContents.send('window:maximize-changed', true);
+        });
+        winRef.on('unmaximize', () => {
+          if (binding.windowId) winRef.webContents.send('window:maximize-changed', false);
+        });
+        winRef.on('close', (rawEvent: unknown) => {
+          if (binding.recyclable && recycleToPool(winRef)) {
+            (rawEvent as { preventDefault?: () => void })?.preventDefault?.();
+          }
+        });
+        winRef.on('closed', () => {
+          if (pooledWindow === winRef) {
+            pooledWindow = null;
+            cancelPoolIdleTimer();
+          }
+          const closedId = binding.windowId;
+          binding.windowId = null;
+          if (closedId && childWindows.get(closedId) === winRef) {
+            childWindows.delete(closedId);
+            deps.getMainWindow()?.webContents.send('window:child-closed', closedId);
+          }
+        });
+      }
 
       if (opts.url && isSafeExternalUrl(opts.url)) {
         await child.loadURL(opts.url);
@@ -202,7 +352,12 @@ export function createChildWindowManager(deps: {
         }
       }
 
-      return { ok: true, id: windowId, reused: false };
+      if (fromPool && !child.isDestroyed()) {
+        child.show();
+        child.focus();
+      }
+
+      return { ok: true, id: windowId, reused: fromPool };
     },
 
     close(id: string): boolean {
@@ -233,6 +388,8 @@ export function createChildWindowManager(deps: {
       }
       const win = childWindows.get(id);
       if (win && !win.isDestroyed()) {
+        if (win.isMinimized?.()) win.restore?.();
+        if (!win.isVisible()) win.show();
         win.focus();
         return true;
       }
@@ -288,6 +445,22 @@ export function createChildWindowManager(deps: {
         if (!win.isDestroyed()) alive.push(win);
       }
       return alive;
+    },
+
+    destroyAll(): void {
+      disposingAll = true;
+      destroyPooledWindow();
+      for (const win of Array.from(childWindows.values())) {
+        const binding = windowBindings.get(win);
+        if (binding) {
+          binding.recyclable = false;
+          binding.windowId = null;
+        }
+        if (!win.isDestroyed()) {
+          win.destroy();
+        }
+      }
+      childWindows.clear();
     },
   };
 }

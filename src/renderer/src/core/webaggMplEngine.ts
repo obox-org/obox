@@ -162,6 +162,11 @@ function drawPngToCanvas(
 ): Promise<void> {
   return new Promise((resolve) => {
     const img = new Image();
+    const cleanup = () => {
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+    };
     img.onload = () => {
       const ctx = surface.canvas.getContext('2d');
       if (ctx) {
@@ -181,9 +186,13 @@ function drawPngToCanvas(
         }
         ctx.drawImage(img, 0, 0);
       }
+      cleanup();
       resolve();
     };
-    img.onerror = () => resolve();
+    img.onerror = () => {
+      cleanup();
+      resolve();
+    };
     img.src = `data:image/png;base64,${base64Png}`;
   });
 }
@@ -302,6 +311,66 @@ function mountWebAggSurface(
   let inFlight = false;
   let pendingMotionEvent: Record<string, unknown> | null = null;
   const eventQueue: Record<string, unknown>[] = [];
+  let inViewport = true;
+  let bufferReleased = false;
+  let offscreenReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+  let io: IntersectionObserver | null = null;
+
+  const clearOffscreenTimer = () => {
+    if (offscreenReleaseTimer) {
+      clearTimeout(offscreenReleaseTimer);
+      offscreenReleaseTimer = null;
+    }
+  };
+
+  const releaseBackingStore = () => {
+    if (disposed || bufferReleased) return;
+    bufferReleased = true;
+    canvas.width = 1;
+    canvas.height = 1;
+    rubberband.width = 1;
+    rubberband.height = 1;
+  };
+
+  const syncVisibilityState = () => {
+    if (disposed) return;
+    const visible = inViewport && (typeof document === 'undefined' || !document.hidden);
+    if (visible) {
+      clearOffscreenTimer();
+      if (bufferReleased) {
+        bufferReleased = false;
+        void getElectronBridge()
+          .pyWebAggCommand({ op: 'get_state' })
+          .then((res) => {
+            if (!disposed && res.ok) {
+              return applyWebAggResponse(surface, res);
+            }
+            return undefined;
+          })
+          .catch(() => {});
+      }
+    } else if (!offscreenReleaseTimer && !bufferReleased) {
+      offscreenReleaseTimer = setTimeout(() => {
+        offscreenReleaseTimer = null;
+        releaseBackingStore();
+      }, 5000);
+    }
+  };
+
+  const onVisibilityChange = () => syncVisibilityState();
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  if (typeof IntersectionObserver !== 'undefined') {
+    io = new IntersectionObserver(
+      (entries) => {
+        inViewport = entries.some((entry) => entry.isIntersecting);
+        syncVisibilityState();
+      },
+      { rootMargin: '120px' },
+    );
+    io.observe(wrapper);
+  }
 
   const surface: ActiveWebAggSurface = {
     wrapper,
@@ -315,6 +384,14 @@ function mountWebAggSurface(
     onToolbarStateChange: callbacks.onToolbarStateChange,
     dispose: () => {
       disposed = true;
+      clearOffscreenTimer();
+      if (io) {
+        io.disconnect();
+        io = null;
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       rubberband.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
@@ -322,6 +399,13 @@ function mountWebAggSurface(
       rubberband.removeEventListener('contextmenu', onContextMenu);
       wrapper.removeEventListener('keydown', onKeyDown);
       wrapper.removeEventListener('keyup', onKeyUp);
+      eventQueue.length = 0;
+      pendingMotionEvent = null;
+      canvas.width = 0;
+      canvas.height = 0;
+      rubberband.width = 0;
+      rubberband.height = 0;
+      wrapper.remove();
     },
   };
 

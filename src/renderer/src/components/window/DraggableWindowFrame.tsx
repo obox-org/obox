@@ -1,5 +1,11 @@
 import { Copy, Maximize2, Minus, X } from 'lucide-react';
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
 import { WorkbenchIcon } from '../../core/iconRegistry';
 
 interface DraggableWindowFrameProps {
@@ -50,24 +56,43 @@ export function DraggableWindowFrame({
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null,
   );
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
 
   useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => {
-      if (!dragRef.current) return;
-      const nextX = Math.max(48, dragRef.current.origX + (e.clientX - dragRef.current.startX));
-      const nextY = Math.max(40, dragRef.current.origY + (e.clientY - dragRef.current.startY));
-      onMove(nextX, nextY);
-    };
-    const onMouseUp = () => {
-      dragRef.current = null;
-    };
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
     return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
     };
-  }, [onMove]);
+  }, []);
+
+  const startDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (maximized) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    dragCleanupRef.current?.();
+    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: x, origY: y };
+
+    const onMouseMove = (ev: MouseEvent) => {
+      if (!dragRef.current) return;
+      const nextX = Math.max(48, dragRef.current.origX + (ev.clientX - dragRef.current.startX));
+      const nextY = Math.max(40, dragRef.current.origY + (ev.clientY - dragRef.current.startY));
+      onMoveRef.current(nextX, nextY);
+    };
+    const cleanup = () => {
+      dragRef.current = null;
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', cleanup);
+      window.removeEventListener('blur', cleanup);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
+      }
+    };
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', cleanup);
+    window.addEventListener('blur', cleanup);
+  };
 
   const effectiveZIndex = alwaysOnTop ? 60 : zIndex;
   const frameStyle: CSSProperties = maximized
@@ -89,11 +114,7 @@ export function DraggableWindowFrame({
       }`}
     >
       <div
-        onMouseDown={(e) => {
-          if (maximized) return;
-          if ((e.target as HTMLElement).closest('button')) return;
-          dragRef.current = { startX: e.clientX, startY: e.clientY, origX: x, origY: y };
-        }}
+        onMouseDown={startDrag}
         onDoubleClick={onToggleMaximize}
         className="h-10 shrink-0 px-3 flex items-center justify-between gap-3 bg-[var(--wb-titlebar)] border-b border-[var(--wb-border)] select-none cursor-move"
       >

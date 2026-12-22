@@ -42,7 +42,17 @@ export function StatusBar() {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
+    const schedule = (delayMs: number) => {
+      if (cancelled || document.hidden) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void poll();
+      }, delayMs);
+    };
+
     const poll = async () => {
+      if (cancelled || document.hidden) return;
       let nextDelay = 8000;
       try {
         const raw = await oboxApi.commands.executeCommand<SearchIndexStatus>(statusCmd);
@@ -65,14 +75,25 @@ export function StatusBar() {
       } catch {
         nextDelay = 6000;
       }
-      if (!cancelled) {
-        timer = setTimeout(() => void poll(), nextDelay);
+      schedule(nextDelay);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      } else {
+        schedule(400);
       }
     };
 
-    timer = setTimeout(() => void poll(), 1200);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    schedule(1200);
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (timer) clearTimeout(timer);
     };
   }, [oboxApi, registeredSearchProviders]);

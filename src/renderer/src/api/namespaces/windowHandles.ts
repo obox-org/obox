@@ -130,6 +130,9 @@ export function openWorkbenchWindowHandle(params: {
   return handle;
 }
 
+const MAX_OUTPUT_CHANNEL_LINES = 500;
+const MAX_OUTPUT_LINE_CHARS = 4096;
+
 export function createManagedOutputChannel(
   name: string,
   host: OboxHostBridge,
@@ -139,17 +142,30 @@ export function createManagedOutputChannel(
   if (existing) return existing;
 
   const lines: string[] = [];
+  const trimLines = () => {
+    if (lines.length > MAX_OUTPUT_CHANNEL_LINES) {
+      lines.splice(0, lines.length - MAX_OUTPUT_CHANNEL_LINES);
+    }
+  };
   const channel: OutputChannel = {
     name,
     get lines() {
       return lines;
     },
     append(value: string) {
-      if (lines.length === 0) lines.push(value);
-      else lines[lines.length - 1] += value;
+      if (lines.length === 0) {
+        lines.push(value.slice(0, MAX_OUTPUT_LINE_CHARS));
+      } else {
+        const next = lines[lines.length - 1] + value;
+        lines[lines.length - 1] =
+          next.length > MAX_OUTPUT_LINE_CHARS ? next.slice(-MAX_OUTPUT_LINE_CHARS) : next;
+      }
     },
     appendLine(value: string) {
-      lines.push(value);
+      lines.push(
+        value.length > MAX_OUTPUT_LINE_CHARS ? `${value.slice(0, MAX_OUTPUT_LINE_CHARS)}…` : value,
+      );
+      trimLines();
     },
     clear() {
       lines.length = 0;
@@ -159,6 +175,7 @@ export function createManagedOutputChannel(
     },
     hide() {},
     dispose() {
+      lines.length = 0;
       channels.delete(name);
     },
   };

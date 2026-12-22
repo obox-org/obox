@@ -1,4 +1,4 @@
-import { Copy, Minus, Pin, PinOff, Search, Square, X } from 'lucide-react';
+import { Copy, Minus, Pin, PinOff, Search, Square, Wrench, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useWorkbench } from '../core/ExtensionHost';
 import { OboxBrandIcon } from './OboxBrandIcon';
@@ -45,6 +45,14 @@ export function TitleBar({
     }
     return viewLabel;
   })();
+
+  const handleToggleDevTools = async () => {
+    if (electronBridge.isElectron) {
+      await electronBridge.toggleDevTools();
+    } else {
+      notify(t('titlebar.webDevtoolsNotice'), 'info');
+    }
+  };
 
   const handleTogglePin = async () => {
     const next = await electronBridge.togglePin();
@@ -115,6 +123,15 @@ export function TitleBar({
 
       {/* Right: Custom Frameless Window Controls */}
       <div className="flex items-center h-full shrink-0 electron-no-drag">
+        <button
+          type="button"
+          onClick={handleToggleDevTools}
+          title={t('titlebar.devtools')}
+          aria-label={t('titlebar.devtools')}
+          className="w-10 h-full inline-flex items-center justify-center text-[var(--wb-text-secondary)] hover:bg-[var(--wb-surface-hover)] hover:text-[var(--wb-text)] transition-colors cursor-pointer"
+        >
+          <Wrench className="w-3.5 h-3.5" />
+        </button>
         <button
           type="button"
           onClick={handleTogglePin}

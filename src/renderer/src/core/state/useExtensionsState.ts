@@ -88,12 +88,13 @@ export function useExtensionsState(deps: {
   }, [extFlags]);
 
   useEffect(() => {
+    if (electronBridge.isElectron) return;
     try {
       localStorage.setItem(STORAGE_OIX_EXTS_KEY, JSON.stringify(oixManifests));
     } catch {
       // Ignore storage quota errors
     }
-  }, [oixManifests]);
+  }, [electronBridge.isElectron, oixManifests]);
 
   // Keep extension enable/disable & install state synchronized across Main, Quick Launcher, and Child windows
   useEffect(() => {
@@ -101,19 +102,57 @@ export function useExtensionsState(deps: {
       if (event.key === STORAGE_EXT_STATE_KEY || event.key === null) {
         setExtFlags(loadStoredExtFlags());
       }
-      if (event.key === STORAGE_OIX_EXTS_KEY || event.key === null) {
+      if (!electronBridge.isElectron && (event.key === STORAGE_OIX_EXTS_KEY || event.key === null)) {
         setOixManifests(loadStoredOixManifests());
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  }, [electronBridge.isElectron]);
 
   const applyScanResponse = useCallback(
     (response: ExtensionScanResponse, silent = false) => {
       setExtensionsDirectory(response.directory);
       if (response.userDirectory) setUserExtensionsDirectory(response.userDirectory);
-      const { manifests, diagnostics } = parseScannedExtensions(response.entries);
+      const { manifests: rawManifests, diagnostics } = parseScannedExtensions(response.entries);
+
+      // In a dedicated micro-app window (#window?appId=...), drop inlineHtml and lifecycleScript
+      // for unrelated extensions so each child window only keeps its own micro-app payload in RAM.
+      const hash = typeof window === 'undefined' ? '' : window.location.hash;
+      const targetAppId = hash.startsWith('#window?')
+        ? new URLSearchParams(hash.slice('#window?'.length)).get('appId')
+        : null;
+      const manifests = targetAppId
+        ? rawManifests.map((manifest) => {
+            const matchesApp = Boolean(
+              manifest.contributes?.apps?.some((app) => app.id === targetAppId),
+            );
+            const hasThemes = Boolean(manifest.contributes?.themes?.length);
+            if (matchesApp || hasThemes) {
+              if (!matchesApp && manifest.contributes?.apps?.length) {
+                return {
+                  ...manifest,
+                  contributes: {
+                    ...manifest.contributes,
+                    apps: manifest.contributes.apps.map(({ inlineHtml: _h, ...rest }) => rest),
+                  },
+                };
+              }
+              return manifest;
+            }
+            return {
+              ...manifest,
+              lifecycleScript: undefined,
+              contributes: manifest.contributes?.apps?.length
+                ? {
+                    ...manifest.contributes,
+                    apps: manifest.contributes.apps.map(({ inlineHtml: _h, ...rest }) => rest),
+                  }
+                : manifest.contributes,
+            };
+          })
+        : rawManifests;
+
       setScannedExtensions(manifests);
       setExtensionDiagnostics(diagnostics);
 

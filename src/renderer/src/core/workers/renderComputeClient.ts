@@ -42,12 +42,51 @@ interface PendingCall {
   reject: (reason?: unknown) => void;
 }
 
+const WORKER_IDLE_TERMINATE_MS = 30_000;
+
 class RenderComputeWorkerClient {
   private worker: Worker | null = null;
   private reqId = 1;
   private pending = new Map<number, PendingCall>();
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private scheduleIdleTerminate(): void {
+    this.clearIdleTimer();
+    if (this.pending.size > 0 || !this.worker) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.pending.size === 0) {
+        this.dispose();
+      }
+    }, WORKER_IDLE_TERMINATE_MS);
+  }
+
+  dispose(): void {
+    this.clearIdleTimer();
+    if (this.worker) {
+      this.worker.onmessage = null;
+      this.worker.onerror = null;
+      this.worker.terminate();
+      this.worker = null;
+    }
+    if (this.pending.size > 0) {
+      const err = new Error('Render compute worker disposed');
+      for (const [, entry] of this.pending) {
+        entry.reject(err);
+      }
+      this.pending.clear();
+    }
+  }
 
   private getWorker(): Worker {
+    this.clearIdleTimer();
     if (this.worker) return this.worker;
     const worker = new Worker(new URL('./renderCompute.worker.ts', import.meta.url), {
       type: 'module',
@@ -73,12 +112,14 @@ class RenderComputeWorkerClient {
       } else {
         entry.reject(new Error(msg.error ?? 'Render compute worker error'));
       }
+      this.scheduleIdleTerminate();
     };
     worker.onerror = (err) => {
       for (const [, entry] of this.pending) {
         entry.reject(err);
       }
       this.pending.clear();
+      this.dispose();
     };
     this.worker = worker;
     return worker;

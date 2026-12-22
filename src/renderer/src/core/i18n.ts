@@ -10,6 +10,8 @@ const MESSAGES: Record<LocaleCode, Record<string, string>> = {
   'zh-CN': {
     'app.brand': 'obox',
     'titlebar.searchPlaceholder': '搜索本地文件/目录，输入 > 调用命令或扩展...',
+    'titlebar.devtools': '开发者工具 (Chrome DevTools)',
+    'titlebar.webDevtoolsNotice': '当前处于浏览器预览模式，请按 F12 打开浏览器开发者工具。',
     'titlebar.pin': '窗口置顶',
     'titlebar.unpin': '取消置顶',
     'titlebar.minimize': '最小化',
@@ -224,6 +226,8 @@ const MESSAGES: Record<LocaleCode, Record<string, string>> = {
   'en-US': {
     'app.brand': 'obox',
     'titlebar.searchPlaceholder': 'Search local files/folders, or type > for commands...',
+    'titlebar.devtools': 'Chrome DevTools',
+    'titlebar.webDevtoolsNotice': 'Running in web preview mode. Press F12 to open browser DevTools.',
     'titlebar.pin': 'Keep window on top',
     'titlebar.unpin': 'Unpin window',
     'titlebar.minimize': 'Minimize',
@@ -438,6 +442,8 @@ const MESSAGES: Record<LocaleCode, Record<string, string>> = {
   'ja-JP': {
     'app.brand': 'obox',
     'titlebar.searchPlaceholder': 'ファイル/フォルダを検索、> でコマンドや拡張を呼び出し...',
+    'titlebar.devtools': '開発者ツール (Chrome DevTools)',
+    'titlebar.webDevtoolsNotice': 'ブラウザプレビューモードです。F12 キーで開発者ツールを開いてください。',
     'titlebar.pin': '最前面に固定',
     'titlebar.unpin': '固定を解除',
     'titlebar.minimize': '最小化',

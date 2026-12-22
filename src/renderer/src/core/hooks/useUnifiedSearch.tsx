@@ -390,7 +390,13 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
 
     const timer = setTimeout(runQuery, 80);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      pendingDispatchRef.current = null;
+      if (searchSeqRef.current === seq) {
+        searchSeqRef.current += 1;
+      }
+    };
   }, [
     active,
     fileQuery,

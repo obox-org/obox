@@ -453,7 +453,17 @@ export default function SettingsView() {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
+    const schedule = (delayMs: number) => {
+      if (cancelled || document.hidden) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void refreshStatuses();
+      }, delayMs);
+    };
+
     const refreshStatuses = async () => {
+      if (cancelled || document.hidden) return;
       const next: Record<string, SearchIndexStatus> = {};
       let anyIndexing = false;
 
@@ -476,12 +486,25 @@ export default function SettingsView() {
 
       if (cancelled) return;
       setIndexStatuses((prev) => ({ ...prev, ...next }));
-      timer = setTimeout(() => void refreshStatuses(), anyIndexing ? 700 : 3500);
+      schedule(anyIndexing ? 700 : 3500);
     };
 
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      } else {
+        void refreshStatuses();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
     void refreshStatuses();
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (timer) clearTimeout(timer);
     };
   }, [indexableProviders, oboxApi]);

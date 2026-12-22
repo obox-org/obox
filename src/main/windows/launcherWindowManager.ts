@@ -176,6 +176,9 @@ export function createLauncherWindowManager(deps: {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        spellcheck: false,
+        backgroundThrottling: true,
+        enableWebSQL: false,
       },
     });
     lastAppliedHeight = LAUNCHER_INITIAL_HEIGHT;
