@@ -120,25 +120,25 @@ export function createLauncherWindowManager(deps: {
       LAUNCHER_MIN_HEIGHT,
       Math.min(LAUNCHER_MAX_HEIGHT, Math.ceil(rawHeight)),
     );
-    if (clamped === lastAppliedHeight && win.getBounds().height === clamped) {
+    const currentBounds = win.getBounds();
+    if (clamped === lastAppliedHeight && currentBounds.height === clamped && currentBounds.width === LAUNCHER_WIDTH) {
       return;
     }
     lastAppliedHeight = clamped;
 
-    const { x, y } = win.getBounds();
-    // On Windows DWM, non-resizable frameless windows may ignore height shrink unless
-    // resizable & minimum size are temporarily updated around setBounds/setContentSize.
-    win.setResizable?.(true);
+    const { x, y } = currentBounds;
+    // IMPORTANT: Never toggle `setResizable(true/false)` on a `transparent: true` window on Windows!
+    // Toggling `setResizable` re-adds `WS_THICKFRAME` and breaks per-pixel alpha transparency
+    // (Electron #48421), causing opaque rectangular fills around CSS rounded corners.
     win.setMinimumSize?.(LAUNCHER_WIDTH, LAUNCHER_MIN_HEIGHT);
-    if (typeof win.setContentSize === 'function') {
-      win.setContentSize(LAUNCHER_WIDTH, clamped, false);
-    }
+    win.setMaximumSize?.(LAUNCHER_WIDTH, LAUNCHER_MAX_HEIGHT);
     if (typeof win.setBounds === 'function') {
       win.setBounds({ x, y, width: LAUNCHER_WIDTH, height: clamped }, false);
+    } else if (typeof win.setContentBounds === 'function') {
+      win.setContentBounds({ x, y, width: LAUNCHER_WIDTH, height: clamped }, false);
     } else {
       win.setSize(LAUNCHER_WIDTH, clamped, false);
     }
-    win.setResizable?.(false);
   };
 
   const ensureCreated = async (): Promise<ElectronBrowserWindow> => {
@@ -155,14 +155,15 @@ export function createLauncherWindowManager(deps: {
       minHeight: LAUNCHER_MIN_HEIGHT,
       maxWidth: LAUNCHER_WIDTH,
       maxHeight: LAUNCHER_MAX_HEIGHT,
-      useContentSize: true,
       x,
       y,
       frame: false,
       transparent: true,
       hasShadow: false,
       thickFrame: false,
+      roundedCorners: false,
       backgroundColor: '#00000000',
+      backgroundMaterial: 'none',
       resizable: false,
       movable: true,
       minimizable: false,
@@ -182,6 +183,7 @@ export function createLauncherWindowManager(deps: {
         enableWebSQL: false,
       },
     });
+    launcherWindow.setBackgroundColor?.('#00000000');
     lastAppliedHeight = LAUNCHER_INITIAL_HEIGHT;
 
     launcherWindow.on('moved', () => {

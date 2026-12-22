@@ -16,6 +16,14 @@
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      if (window.location.hash === '#launcher') {
+        document.documentElement.classList.add('launcher-window');
+        document.documentElement.style.background = 'transparent';
+        document.documentElement.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+        document.documentElement.style.colorScheme = 'normal';
+      }
+    </script>
   </head>
   <body class="overflow-hidden antialiased select-none">
     <div id="root"></div>

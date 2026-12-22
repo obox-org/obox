@@ -128,8 +128,13 @@ export function QuickLauncherBar({
   useEffect(() => {
     if (!standalone) return;
     document.documentElement.classList.add('launcher-window');
+    document.documentElement.style.colorScheme = 'normal';
+    document.documentElement.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+    document.body.style.backgroundColor = 'rgba(0, 0, 0, 0)';
     return () => {
       document.documentElement.classList.remove('launcher-window');
+      document.documentElement.style.backgroundColor = '';
+      document.body.style.backgroundColor = '';
     };
   }, [standalone]);
 
@@ -210,12 +215,12 @@ export function QuickLauncherBar({
     >
       <div
         ref={cardRef}
-        className={`w-full rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] overflow-hidden flex flex-col ${
+        className={`w-full rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] bg-clip-padding overflow-hidden flex flex-col ${
           standalone ? '' : 'shadow-2xl'
         }`}
       >
         {/* Search-box-only row (background-free floating search bar) */}
-        <div className="h-[54px] px-3.5 flex items-center gap-2.5 bg-[var(--wb-input-bg)]">
+        <div className="h-[54px] px-3.5 flex items-center gap-2.5 bg-transparent">
           <div
             className="electron-drag flex items-center gap-2 shrink-0 cursor-move"
             title="obox"
@@ -459,7 +464,7 @@ export function QuickLauncherBar({
               )}
             </div>
 
-            <div className="px-3.5 py-1.5 border-t border-[var(--wb-border)] bg-[var(--wb-titlebar)] text-[11px] text-[var(--wb-text-muted)] flex items-center justify-between gap-2">
+            <div className="px-3.5 py-1.5 border-t border-[var(--wb-border)] bg-[var(--wb-titlebar)] rounded-b-[11px] text-[11px] text-[var(--wb-text-muted)] flex items-center justify-between gap-2">
               <span className="truncate">
                 {isCommandMode ? t('palette.hint') : t('search.fileHint')}
               </span>

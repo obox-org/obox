@@ -34,7 +34,10 @@ export function applyThemeToDocument(theme: ThemeContribution, fontSize: number)
   } else {
     root.classList.remove('dark');
   }
-  root.style.colorScheme = theme.type;
+  const isTransparentLauncher =
+    root.classList.contains('launcher-window') ||
+    (typeof window !== 'undefined' && window.location.hash === '#launcher');
+  root.style.colorScheme = isTransparentLauncher ? 'normal' : theme.type;
 
   const t = theme.tokens;
   root.style.setProperty('--wb-bg', t.bg);

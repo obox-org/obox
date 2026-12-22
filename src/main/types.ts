@@ -20,8 +20,11 @@ export interface ElectronBrowserWindow {
   setSize: (width: number, height: number, animate?: boolean) => void;
   setContentSize?: (width: number, height: number, animate?: boolean) => void;
   setMinimumSize?: (width: number, height: number) => void;
+  setMaximumSize?: (width: number, height: number) => void;
   setResizable?: (resizable: boolean) => void;
   setBounds?: (bounds: { x?: number; y?: number; width?: number; height?: number }, animate?: boolean) => void;
+  setContentBounds?: (bounds: { x?: number; y?: number; width?: number; height?: number }, animate?: boolean) => void;
+  setBackgroundColor?: (backgroundColor: string) => void;
   setPosition: (x: number, y: number, animate?: boolean) => void;
   getBounds: () => { x: number; y: number; width: number; height: number };
   on: (event: string, listener: (...args: unknown[]) => void) => void;

@@ -50,7 +50,8 @@ html.launcher-window #root {
   min-height: 0 !important;
   overflow: hidden !important;
   background: transparent !important;
-  background-color: transparent !important;
+  background-color: rgba(0, 0, 0, 0) !important;
+  color-scheme: normal !important;
 }
 
 .font-mono,
