@@ -79,6 +79,14 @@ function parseCliArgs(argv) {
 }
 
 const REQUIRED_PACKAGES = [
+  'pip',
+  'paramiko',
+  'cryptography',
+  'bcrypt',
+  'pynacl',
+  'cffi',
+  'pycparser',
+  'invoke',
   'numpy',
   'pandas',
   'matplotlib',
@@ -102,7 +110,7 @@ const PTH_CONTENT = [
   '../../libs/py/dist',
   '../../libs/py/target/release',
   '',
-  '# Enable site module so pre-installed numpy, pandas, and matplotlib are discovered automatically',
+  '# Enable site module so pre-installed pip, paramiko, numpy, pandas, and matplotlib are discovered automatically',
   'import site',
   '',
 ].join('\n');
@@ -187,7 +195,7 @@ function extractZipSafe(zipBytes, targetDir) {
 }
 
 function selectWheel(urls, platform, arch) {
-  const wheels = urls.filter((u) => u.packagetype === 'bdist_wheel');
+  const wheels = urls.filter((u) => u.packagetype === 'bdist_wheel' && !u.yanked);
   const matchers = [];
 
   if (platform === 'win32') {
@@ -195,6 +203,7 @@ function selectWheel(urls, platform, arch) {
     matchers.push(
       (f) => f.includes(`cp314-cp314t-${tag}.whl`),
       (f) => f.includes(`cp314t-${tag}.whl`),
+      (f) => f.includes(`abi3t-${tag}.whl`),
       (f) => f.includes(`cp314-cp314-${tag}.whl`),
       (f) => f.includes('py3-none-any.whl'),
       (f) => f.includes('py2.py3-none-any.whl'),
@@ -205,6 +214,7 @@ function selectWheel(urls, platform, arch) {
     matchers.push(
       (f) => f.includes('cp314-cp314t-macosx') && (f.includes(`_${tag}.whl`) || f.includes('_universal2.whl')),
       (f) => f.includes('cp314t-macosx') && (f.includes(`_${tag}.whl`) || f.includes('_universal2.whl')),
+      (f) => f.includes('abi3t-macosx') && (f.includes(`_${tag}.whl`) || f.includes('_universal2.whl')),
       (f) => f.includes('py3-none-any.whl'),
       (f) => f.includes('py2.py3-none-any.whl'),
       (f) => f.includes('abi3-macosx') && (f.includes(`_${tag}.whl`) || f.includes('_universal2.whl')),
@@ -214,6 +224,7 @@ function selectWheel(urls, platform, arch) {
     matchers.push(
       (f) => f.includes('cp314-cp314t-manylinux') && f.includes(`_${tag}.whl`),
       (f) => f.includes('cp314t-manylinux') && f.includes(`_${tag}.whl`),
+      (f) => f.includes('abi3t-manylinux') && f.includes(`_${tag}.whl`),
       (f) => f.includes('py3-none-any.whl'),
       (f) => f.includes('py2.py3-none-any.whl'),
       (f) => f.includes('abi3-manylinux') && f.includes(`_${tag}.whl`),
@@ -239,6 +250,26 @@ function getSitePackagesDir(platform) {
   return unixStd;
 }
 
+function resolveWheelAcrossReleases(meta, platform, arch) {
+  const latestWheel = selectWheel(meta.urls || [], platform, arch);
+  if (latestWheel) {
+    return { version: meta.info?.version || 'latest', wheel: latestWheel };
+  }
+
+  // Fallback across previous stable releases (e.g. darwin-x64 universal2 wheels on cryptography/bcrypt)
+  const releases = meta.releases && typeof meta.releases === 'object' ? meta.releases : {};
+  const versions = Object.keys(releases).reverse();
+  for (const ver of versions) {
+    if (/(a|b|rc|dev)\d*$/i.test(ver)) continue;
+    const files = Array.isArray(releases[ver]) ? releases[ver] : [];
+    const candidate = selectWheel(files, platform, arch);
+    if (candidate) {
+      return { version: ver, wheel: candidate };
+    }
+  }
+  return null;
+}
+
 async function installWheelFromPyPI(pkgName, platform, arch, sitePackagesDir) {
   const metaRes = await fetch(`https://pypi.org/pypi/${pkgName}/json`, {
     headers: { 'User-Agent': 'obox-python-setup' },
@@ -247,13 +278,14 @@ async function installWheelFromPyPI(pkgName, platform, arch, sitePackagesDir) {
     throw new Error(`Failed to fetch PyPI metadata for ${pkgName}: HTTP ${metaRes.status}`);
   }
   const meta = await metaRes.json();
-  const wheel = selectWheel(meta.urls || [], platform, arch);
-  if (!wheel) {
+  const resolved = resolveWheelAcrossReleases(meta, platform, arch);
+  if (!resolved) {
     throw new Error(`No compatible cp314t (${platform}-${arch}) or pure-Python wheel found for ${pkgName}`);
   }
 
+  const { version, wheel } = resolved;
   console.log(
-    `[obox:python] Installing ${pkgName} ${meta.info.version} (${wheel.filename}, ${(wheel.size / 1048576).toFixed(2)} MB)...`,
+    `[obox:python] Installing ${pkgName} ${version} (${wheel.filename}, ${(wheel.size / 1048576).toFixed(2)} MB)...`,
   );
   const bytes = await downloadBytes(wheel.url);
   const extracted = extractZipSafe(bytes, sitePackagesDir);

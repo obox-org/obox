@@ -19,17 +19,25 @@ export function createWorkspaceNamespace(host: OboxHostBridge) {
       const prefix = section ? `${section}.` : '';
       const resolveKey = (k: string) => (prefix ? `${prefix}${k}` : k);
 
+      const isRestrictedSecretKey = (fullKey: string) => fullKey === 'ai.apiKey';
+
       return {
         get<T>(key: string, defaultValue?: T): T {
-          const settings = host.getSettings();
           const fullKey = resolveKey(key);
+          if (isRestrictedSecretKey(fullKey)) return defaultValue as T;
+          const settings = host.getSettings();
           return (fullKey in settings ? settings[fullKey] : defaultValue) as T;
         },
         has(key: string): boolean {
-          return resolveKey(key) in host.getSettings();
+          const fullKey = resolveKey(key);
+          if (isRestrictedSecretKey(fullKey)) return false;
+          return fullKey in host.getSettings();
         },
         inspect<T>(key: string) {
           const fullKey = resolveKey(key);
+          if (isRestrictedSecretKey(fullKey)) {
+            return { key: fullKey, defaultValue: undefined, globalValue: undefined };
+          }
           return {
             key: fullKey,
             defaultValue: host.getDefaultSettings()[fullKey] as T | undefined,
@@ -37,7 +45,9 @@ export function createWorkspaceNamespace(host: OboxHostBridge) {
           };
         },
         async update(key: string, value: unknown): Promise<void> {
-          host.updateSetting(resolveKey(key), value);
+          const fullKey = resolveKey(key);
+          if (isRestrictedSecretKey(fullKey)) return;
+          host.updateSetting(fullKey, value);
         },
       };
     },

@@ -17,7 +17,44 @@ import type {
   StatusBarAlignment,
   ViewColumn,
 } from './common';
-import type { PyWebAggResponse } from '../../../../preload/index.d';
+import type {
+  AiChatRequest,
+  AiChatResponse,
+  AiConfig,
+  AiImageInput,
+  AiImageInputObject,
+  AiListModelsResponse,
+  AiModelInfo,
+  AiProvider,
+  AiPublicConfig,
+  NetFetchOptions,
+  NetFetchResponse,
+  ProxyConfig,
+  ProxyTestResult,
+  PyPackageEntry,
+  PyPackageListResponse,
+  PyPipActionResponse,
+  PyWebAggResponse,
+} from '../../../../preload/index.d';
+
+export type {
+  AiChatRequest,
+  AiChatResponse,
+  AiConfig,
+  AiImageInput,
+  AiImageInputObject,
+  AiListModelsResponse,
+  AiModelInfo,
+  AiProvider,
+  AiPublicConfig,
+  NetFetchOptions,
+  NetFetchResponse,
+  ProxyConfig,
+  ProxyTestResult,
+  PyPackageEntry,
+  PyPackageListResponse,
+  PyPipActionResponse,
+};
 import type {
   MplLoadProgress,
   MplRenderPngOptions,
@@ -129,6 +166,8 @@ export interface PyRuntimeInfo {
     numpy: string | null;
     pandas: string | null;
     matplotlib: string | null;
+    pip: string | null;
+    paramiko: string | null;
   };
   error?: string;
 }
@@ -137,6 +176,9 @@ export interface OboxPythonAPI {
   usesMatplotlib(code: string): boolean;
   getRuntimeInfo(): Promise<PyRuntimeInfo>;
   exec(code: string, options?: PyExecOptions): Promise<PyExecResult>;
+  listPackages(): Promise<PyPackageListResponse>;
+  installPackage(pkgSpec: string): Promise<PyPipActionResponse>;
+  uninstallPackage(pkgName: string): Promise<PyPipActionResponse>;
   readonly matplotlib: {
     webaggCommand(command: Record<string, unknown>): Promise<PyWebAggResponse>;
     renderPng(options: MplRenderPngOptions): Promise<MplRenderPngResult>;
@@ -157,6 +199,17 @@ export interface OboxPythonAPI {
   };
 }
 
+export interface OboxNetAPI {
+  fetch(url: string, options?: NetFetchOptions): Promise<NetFetchResponse>;
+  getProxyConfig(): Promise<ProxyConfig>;
+}
+
+export interface OboxAiAPI {
+  chat(request: AiChatRequest): Promise<AiChatResponse>;
+  getConfig(): Promise<AiPublicConfig>;
+  listModels(): Promise<AiListModelsResponse>;
+}
+
 export interface OboxAPI {
   readonly version: string;
   readonly commands: OboxCommandsAPI;
@@ -169,6 +222,8 @@ export interface OboxAPI {
   readonly themes: OboxThemesAPI;
   readonly search: OboxSearchAPI;
   readonly python: OboxPythonAPI;
+  readonly net: OboxNetAPI;
+  readonly ai: OboxAiAPI;
   readonly debug: import('./debug').OboxDebugAPI;
   readonly native: import('./native').OboxNativeAPI;
   readonly db: import('./db').OboxDbAPI;

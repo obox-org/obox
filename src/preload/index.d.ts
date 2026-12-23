@@ -139,10 +139,28 @@ export interface OboxElectronAPI {
   uninstallUserExtension: (folderName: string) => Promise<{ ok: boolean; error?: string }>;
   onExtensionsChanged: (callback: (payload: ExtensionScanResponse) => void) => () => void;
 
-  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg
+  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg + pip
   pyExec: (payload: PyExecPayload) => Promise<PyExecResponse>;
   pyGetRuntimeInfo: () => Promise<PyRuntimeInfoResponse>;
   pyWebAggCommand: (command: Record<string, unknown>) => Promise<PyWebAggResponse>;
+  pyListPackages: () => Promise<PyPackageListResponse>;
+  pyInstallPackage: (pkgSpec: string) => Promise<PyPipActionResponse>;
+  pyUninstallPackage: (pkgName: string) => Promise<PyPipActionResponse>;
+
+  // Global Proxy & Proxy-Aware Network Fetch (`obox.net`)
+  getProxyConfig: () => Promise<ProxyConfig>;
+  setProxyConfig: (config: Partial<ProxyConfig>) => Promise<ProxyConfig>;
+  testProxyConnection: (
+    config?: Partial<ProxyConfig>,
+    targetUrl?: string,
+  ) => Promise<ProxyTestResult>;
+  netFetch: (url: string, options?: NetFetchOptions) => Promise<NetFetchResponse>;
+
+  // Single-Turn AI Service (`obox.ai`, OpenAI & Anthropic + Vision)
+  setAiConfig: (config: Partial<AiConfig>) => Promise<AiPublicConfig>;
+  getAiConfig: () => Promise<AiPublicConfig>;
+  aiListModels: (override?: Partial<AiConfig>) => Promise<AiListModelsResponse>;
+  aiChat: (request: AiChatRequest, override?: Partial<AiConfig>) => Promise<AiChatResponse>;
 
   // Extension Debugger & DevTools (`obox.debug`)
   openDevTools: (mode?: 'right' | 'bottom' | 'undocked' | 'detach') => Promise<boolean>;
@@ -322,7 +340,139 @@ export interface PyRuntimeInfoResponse {
     numpy: string | null;
     pandas: string | null;
     matplotlib: string | null;
+    pip: string | null;
+    paramiko: string | null;
   };
+  error?: string;
+}
+
+export interface PyPackageEntry {
+  name: string;
+  version: string;
+}
+
+export interface PyPackageListResponse {
+  ok: boolean;
+  pythonPath: string | null;
+  pythonVersion?: string;
+  pipVersion?: string | null;
+  packages: PyPackageEntry[];
+  error?: string;
+}
+
+export interface PyPipActionResponse {
+  ok: boolean;
+  package: string;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  error?: string;
+}
+
+export interface ProxyConfig {
+  enabled: boolean;
+  url: string;
+  strictSSL: boolean;
+  bypassList: string;
+}
+
+export interface NetFetchOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Uint8Array;
+  timeoutMs?: number;
+  responseType?: 'text' | 'json' | 'base64';
+  maxRedirects?: number;
+}
+
+export interface NetFetchResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+  proxied: boolean;
+  error?: string;
+}
+
+export interface ProxyTestResult {
+  ok: boolean;
+  proxied: boolean;
+  latencyMs: number;
+  status?: number;
+  message: string;
+  error?: string;
+}
+
+export type AiProvider = 'openai' | 'anthropic';
+
+export interface AiConfig {
+  provider: AiProvider;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  contextLength: number;
+  maxTokens: number;
+  temperature: number;
+  systemPrompt: string;
+}
+
+export interface AiPublicConfig {
+  provider: AiProvider;
+  baseUrl: string;
+  model: string;
+  contextLength: number;
+  maxTokens: number;
+  temperature: number;
+  systemPrompt: string;
+  configured: boolean;
+}
+
+export interface AiImageInputObject {
+  dataUrl?: string;
+  base64?: string;
+  mediaType?: string;
+  url?: string;
+}
+
+export type AiImageInput = string | AiImageInputObject;
+
+export interface AiChatRequest {
+  prompt: string;
+  systemPrompt?: string;
+  images?: AiImageInput[];
+  model?: string;
+  maxTokens?: number;
+  temperature?: number;
+  contextLength?: number;
+}
+
+export interface AiChatResponse {
+  ok: boolean;
+  content: string;
+  provider: AiProvider;
+  model: string;
+  finishReason?: string;
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+  };
+  durationMs: number;
+  error?: string;
+}
+
+export interface AiModelInfo {
+  id: string;
+  name?: string;
+}
+
+export interface AiListModelsResponse {
+  ok: boolean;
+  unsupported?: boolean;
+  provider: AiProvider;
+  models: AiModelInfo[];
   error?: string;
 }
 

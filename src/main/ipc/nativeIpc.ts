@@ -2,7 +2,10 @@ import { getOboxNativeAddon, getOboxNativeAddonPath } from '../native/oboxNative
 import {
   execPythonNative,
   getPythonRuntimeInfo,
+  installPythonPackage,
   invokeMatplotlibWebAgg,
+  listPythonPackages,
+  uninstallPythonPackage,
 } from '../python/pyRuntime';
 import { asRecord, type RegisterIpcDeps } from './types';
 
@@ -62,6 +65,16 @@ function registerPythonAndDebugHandlers(deps: RegisterIpcDeps): void {
     const command = asRecord<Record<string, unknown>>(rawCommand);
     return invokeMatplotlibWebAgg(command, deps.app);
   });
+
+  ipcMain.handle('py:list-packages', async () => listPythonPackages(deps.app));
+
+  ipcMain.handle('py:install-package', async (_event, rawSpec) =>
+    installPythonPackage(String(rawSpec ?? ''), deps.app),
+  );
+
+  ipcMain.handle('py:uninstall-package', async (_event, rawName) =>
+    uninstallPythonPackage(String(rawName ?? ''), deps.app),
+  );
 
   const resolveDebugTargetWindow = (event: unknown) => {
     const sender = (event as { sender?: unknown } | null)?.sender;

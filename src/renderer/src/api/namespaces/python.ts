@@ -51,6 +51,18 @@ export function createPythonNamespace(host: OboxHostBridge): { python: OboxPytho
       });
     },
 
+    listPackages() {
+      return host.electronBridge.pyListPackages();
+    },
+
+    installPackage(pkgSpec: string) {
+      return host.electronBridge.pyInstallPackage(pkgSpec);
+    },
+
+    uninstallPackage(pkgName: string) {
+      return host.electronBridge.pyUninstallPackage(pkgName);
+    },
+
     matplotlib: {
       webaggCommand(command: Record<string, unknown>): Promise<PyWebAggResponse> {
         return sendMplWebAggCommand(command);

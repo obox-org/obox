@@ -349,6 +349,7 @@ export function parseExtensionManifest(
           label: resolveNlsValue(item.label, i18nBundles, String(item.id)),
           description: item.description ? resolveNlsValue(item.description, i18nBundles) : undefined,
           type: item.type === 'light' ? 'light' : 'dark',
+          glass: Boolean(item.glass),
           tokens: item.tokens as ThemeContribution['tokens'],
         }))
     : [];

@@ -1,0 +1,123 @@
+---
+name: obox-extension-dev
+description: End-to-end guide for developing, structuring, testing, and packaging obox user extensions (.oix) across JS/TS, Rust, Python, and Theme runtimes using @obox/api.
+---
+
+# obox Extension Development Skill
+
+Use this skill when creating a new obox extension, adding commands/apps/search providers/settings, calling `@obox/api` (including `net`, `ai`, `python`, `db`), or packaging a `.oix` archive.
+
+## 1. Identity & Directory Rules
+
+- Every user extension MUST have a unique `author` **other than `"obox"`** (e.g. `"community"`, `"acme"`, or your GitHub handle).
+- Canonical extension ID format: `{extensionName}.{author}` (e.g. `json-lens.community`).
+- Installed path at runtime: `~/obox/extensions/{extensionName}.{author}/`.
+- Never place user extensions inside the core `obox` repository's `./extensions/` directory — host each user extension in its own repository and ship `.oix` archives.
+
+## 2. Manifest Schema (`manifest.json`)
+
+```json
+{
+  "id": "my-tool.community",
+  "name": "%ext.name%",
+  "author": "community",
+  "publisher": "community",
+  "version": "1.0.0",
+  "description": "%ext.description%",
+  "icon": "Sparkles",
+  "category": "utilities",
+  "runtime": "js",
+  "main": "extensions.js",
+  "contributes": {
+    "commands": [
+      { "command": "myTool.run", "title": "%cmd.run%", "category": "%ext.name%" }
+    ],
+    "apps": [
+      {
+        "id": "my-tool-app",
+        "name": "%ext.name%",
+        "shortDescription": "%ext.description%",
+        "icon": "Sparkles",
+        "category": "utilities",
+        "defaultLaunchMode": "window",
+        "defaultSize": { "width": 860, "height": 600 },
+        "entry": "ui/index.html"
+      }
+    ],
+    "settings": [
+      {
+        "key": "myTool.maxItems",
+        "section": "extensions",
+        "title": { "zh-CN": "最大条目数", "en-US": "Max Items" },
+        "description": { "zh-CN": "限制返回结果数量", "en-US": "Limit returned entries" },
+        "type": "number",
+        "defaultValue": 50
+      }
+    ]
+  }
+}
+```
+
+### Supported `contributes` Points
+- `activityBar` — Left icon rail entries (`actionType: "view" | "app"`)
+- `views` — Embedded workbench views
+- `commands` — Command palette & programmatic commands
+- `statusBar` — Bottom status bar items
+- `apps` — Micro-frontend apps (`entry: "ui/index.html"` or React component)
+- `themes` — Color themes (`ThemeContribution[]`)
+- `settings` — Declarative setting schemas surfaced automatically under Settings → Extensions → Your Extension
+- `searchProviders` — Unified search bar & Quick Launcher providers
+
+## 3. Lifecycle Contract (`extensions.js`)
+
+Every JS/TS extension MUST export **both** `activate(context, obox)` and `deactivate()`:
+
+```js
+export function activate(context, obox) {
+  const disposable = obox.commands.registerCommand('myTool.run', async (input) => {
+    const res = await obox.ai.chat({
+      prompt: `Summarize in one sentence: ${String(input || '')}`,
+    });
+    if (!res.ok) {
+      obox.window.showErrorMessage(res.error || 'AI request failed');
+      return null;
+    }
+    return res.content;
+  });
+  context.subscriptions.push(disposable);
+}
+
+export function deactivate() {
+  // Release any custom timers, sockets, or handles not tracked in context.subscriptions
+}
+```
+
+## 4. `@obox/api` Quick Reference
+
+| Namespace | Key Methods | Notes |
+| :--- | :--- | :--- |
+| `obox.commands` | `registerCommand`, `executeCommand`, `getCommands` | All commands return `Disposable` on registration. |
+| `obox.window` | `showInformationMessage`, `showWarningMessage`, `showErrorMessage`, `showInputBox`, `showQuickPick`, `openWindow`, `createStatusBarItem`, `createOutputChannel`, `createWebviewPanel` | Reuse window `id` in `openWindow` to avoid duplicate windows. |
+| `obox.workspace` | `getConfiguration(section)`, `fs.readFile/writeFile/stat/readDirectory/createDirectory/delete`, `onDidChangeConfiguration` | Settings sync automatically across windows. |
+| `obox.net` | `fetch(url, options)`, `getProxyConfig()` | **Automatically applies obox Proxy settings** (`http`, `https`, `socks5`, `strictSSL`, `bypassList`). Always prefer `obox.net.fetch` over raw `fetch` for external endpoints. |
+| `obox.ai` | `chat(options)`, `getConfig()`, `listModels()` | **Single-turn only** (no multi-turn history). Supports `prompt`, `systemPrompt`, `images` (base64 data URLs or `{ base64, mediaType }`), `model`, `maxTokens`, `temperature`. Uses configured OpenAI/Anthropic provider & Proxy automatically without exposing raw `apiKey`. |
+| `obox.python` | `exec(code, opts)`, `getRuntimeInfo()`, `listPackages()`, `installPackage(spec)`, `matplotlib.renderPng/renderToCanvas/webaggCommand` | Runs in embedded Python 3.14t (`pip`, `paramiko`, `numpy`, `pandas`, `matplotlib`). |
+| `obox.db` | `open`, `exec`, `run`, `query`, `get`, `close` | Auto-scoped local SQLite3 database inside the extension directory. |
+| `obox.search` | `registerSearchProvider`, `getProviders` | Integrates directly into TitleBar Search & Quick Launcher. |
+| `obox.env` | `language`, `platform`, `clipboard`, `openExternal`, `openPath`, `showItemInFolder`, `launchMstsc` | OS & environment helpers. |
+| `obox.themes` | `getAll`, `getActiveTheme`, `setTheme`, `onDidChangeTheme` | Theme inspection & switching. |
+| `obox.apps` | `getAll`, `open`, `pin`, `unpin` | Launch or pin micro-apps. |
+| `obox.native` | `getInfo`, `tasks.*`, `render.*`, `compute.*` | Rust N-API background tasks, offscreen RGBA rendering & WASM compute. |
+| `obox.debug` | `log`, `openDevTools`, `toggleDevTools`, `getProcessMetrics` | Diagnostics & Chrome DevTools control. |
+
+### Sandboxed HTML Micro-Apps (`window.obox`)
+Inside `ui/index.html`, obox injects `window.obox` automatically via `sandboxRpc.ts`. Supported namespaces include:
+`window.obox.commands`, `window.obox.window`, `window.obox.env`, `window.obox.db`, `window.obox.python`, `window.obox.net`, `window.obox.ai`, and `window.obox.workspace`.
+
+## 5. Packaging as `.oix`
+
+An `.oix` file is a standard ZIP archive containing `manifest.json` at its root along with `extensions.js` (or native binary), `ui/`, and `i18n/`.
+
+- Name convention: `{extensionName}.{author}-{version}.oix` (or `-{platform}-{arch}.oix` for native Rust/Python binaries).
+- Exclude `.git`, `node_modules`, `target`, `__pycache__`, and source maps.
+- Verify the archive installs cleanly via **Extensions → Install .oix** and passes `activate()` + `deactivate()` with zero console errors.

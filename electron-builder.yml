@@ -51,7 +51,6 @@ extraResources:
       - '!**/sample_data/**'
       - '!**/f2py/**'
       - '!pythonw*.exe'
-      - '!python.exe'
   - from: python/obox_ext_sdk.py
     to: python/obox_ext_sdk.py
   - from: libs/py/dist

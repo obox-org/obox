@@ -1,4 +1,5 @@
 import { buildExtensionContext } from '../context/createExtensionContext';
+import { createAiNamespace } from '../namespaces/ai';
 import { createAppsNamespace } from '../namespaces/apps';
 import { createCommandsNamespace } from '../namespaces/commands';
 import { createDbNamespace } from '../namespaces/db';
@@ -7,6 +8,7 @@ import { createEnvNamespace } from '../namespaces/env';
 import { createExtensionsNamespace } from '../namespaces/extensions';
 import { createScopedL10n } from '../namespaces/l10n';
 import { createNativeNamespace } from '../namespaces/native';
+import { createNetNamespace } from '../namespaces/net';
 import { createPythonNamespace } from '../namespaces/python';
 import { createSearchNamespace } from '../namespaces/search';
 import { createThemesNamespace } from '../namespaces/themes';
@@ -35,6 +37,8 @@ export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
   const themesNs = createThemesNamespace(host);
   const searchNs = createSearchNamespace();
   const pythonNs = createPythonNamespace(host);
+  const netNs = createNetNamespace(host);
+  const aiNs = createAiNamespace(host);
   const debugNs = createDebugNamespace(host, commands);
   const nativeNs = createNativeNamespace();
   const dbNs = createDbNamespace(host);
@@ -58,6 +62,8 @@ export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
     themes: themesNs.themes,
     search: searchNs.search,
     python: pythonNs.python,
+    net: netNs.net,
+    ai: aiNs.ai,
     debug: debugNs.debug,
     native: nativeNs.native,
     db: dbNs.db,

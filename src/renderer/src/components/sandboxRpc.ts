@@ -1,8 +1,10 @@
 import type {
+  AiChatRequest,
   InputBoxOptions,
   MplRenderPngOptions,
   MplSubplotParams,
   MstscLaunchOptions,
+  NetFetchOptions,
   OboxAPI,
   OpenNewWindowOptions,
   PyExecOptions,
@@ -310,6 +312,9 @@ const SANDBOX_OBOX_SHIM = `<script>
       },
       getRuntimeInfo: function() { return call('python.getRuntimeInfo', []); },
       exec: function(code, options) { return call('python.exec', [code, options]); },
+      listPackages: function() { return call('python.listPackages', []); },
+      installPackage: function(pkgSpec) { return call('python.installPackage', [pkgSpec]); },
+      uninstallPackage: function(pkgName) { return call('python.uninstallPackage', [pkgName]); },
       matplotlib: {
         webaggCommand: function(command) { return call('python.matplotlib.webaggCommand', [command]); },
         renderPng: function(options) { return call('python.matplotlib.renderPng', [options]); },
@@ -368,6 +373,15 @@ const SANDBOX_OBOX_SHIM = `<script>
         }
       }
     },
+    net: {
+      fetch: function(url, options) { return call('net.fetch', [url, options]); },
+      getProxyConfig: function() { return call('net.getProxyConfig', []); }
+    },
+    ai: {
+      chat: function(request) { return call('ai.chat', [request]); },
+      getConfig: function() { return call('ai.getConfig', []); },
+      listModels: function() { return call('ai.listModels', []); }
+    },
     workspace: {
       getConfiguration: function(section) {
         return {
@@ -400,6 +414,7 @@ export function postSandboxHostContext(
       type: 'obox:theme',
       themeId: theme.id,
       themeType: theme.type,
+      glass: Boolean(theme.glass),
       tokens: theme.tokens,
       locale,
     },
@@ -449,6 +464,12 @@ async function handlePythonRpc(obox: OboxAPI, method: string, args: unknown[]): 
       return obox.python.getRuntimeInfo();
     case 'python.exec':
       return obox.python.exec(String(args[0] ?? ''), args[1] as PyExecOptions | undefined);
+    case 'python.listPackages':
+      return obox.python.listPackages();
+    case 'python.installPackage':
+      return obox.python.installPackage(String(args[0] ?? ''));
+    case 'python.uninstallPackage':
+      return obox.python.uninstallPackage(String(args[0] ?? ''));
     case 'python.matplotlib.webaggCommand':
       return obox.python.matplotlib.webaggCommand((args[0] ?? {}) as Record<string, unknown>);
     case 'python.matplotlib.renderPng':
@@ -573,6 +594,16 @@ export async function dispatchSandboxRpc(
         isElectron: obox.env.isElectron,
         language: obox.env.language,
       };
+    case 'net.fetch':
+      return obox.net.fetch(String(args[0] ?? ''), args[1] as NetFetchOptions | undefined);
+    case 'net.getProxyConfig':
+      return obox.net.getProxyConfig();
+    case 'ai.chat':
+      return obox.ai.chat((args[0] ?? {}) as AiChatRequest);
+    case 'ai.getConfig':
+      return obox.ai.getConfig();
+    case 'ai.listModels':
+      return obox.ai.listModels();
     case 'workspace.getConfig': {
       const cfg = obox.workspace.getConfiguration(typeof args[0] === 'string' ? args[0] : undefined);
       return cfg.get(String(args[1] ?? ''));

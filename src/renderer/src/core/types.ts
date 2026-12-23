@@ -93,6 +93,12 @@ export interface ThemeTokens {
   accentFg: string;
   accentSoft: string;
   inputBg: string;
+  /** Optional Liquid Glass optical tokens (used when `theme.glass === true`) */
+  glassBlur?: string;
+  glassSaturate?: string;
+  glassSpecular?: string;
+  glassBackdrop?: string;
+  glassShadow?: string;
 }
 
 export interface ThemeContribution {
@@ -100,6 +106,8 @@ export interface ThemeContribution {
   label: LocalizedText;
   description?: LocalizedText;
   type: 'dark' | 'light';
+  /** Enables Apple-inspired Liquid Glass optical blur & specular refraction */
+  glass?: boolean;
   tokens: ThemeTokens;
 }
 
@@ -261,6 +269,18 @@ export interface WorkbenchSettings {
   'window.quickLauncher.enabled': boolean;
   'localization.use24HourClock': boolean;
   'extensions.allowDynamicMicroApps': boolean;
+  'proxy.enabled': boolean;
+  'proxy.url': string;
+  'proxy.strictSSL': boolean;
+  'proxy.bypassList': string;
+  'ai.provider': 'openai' | 'anthropic';
+  'ai.baseUrl': string;
+  'ai.apiKey': string;
+  'ai.model': string;
+  'ai.contextLength': number;
+  'ai.maxTokens': number;
+  'ai.temperature': number;
+  'ai.systemPrompt': string;
   [customKey: string]: unknown;
 }
 

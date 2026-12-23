@@ -60,4 +60,36 @@ export function applyThemeToDocument(theme: ThemeContribution, fontSize: number)
   root.style.setProperty('--wb-accent-soft', t.accentSoft);
   root.style.setProperty('--wb-input-bg', t.inputBg);
   root.style.setProperty('--wb-font-size', `${fontSize}px`);
+
+  const isGlass = Boolean(theme.glass);
+  root.dataset.themeGlass = isGlass ? 'true' : 'false';
+  if (isGlass) {
+    root.style.setProperty('--wb-glass-blur', t.glassBlur ?? '22px');
+    root.style.setProperty('--wb-glass-saturate', t.glassSaturate ?? '185%');
+    root.style.setProperty(
+      '--wb-glass-specular',
+      t.glassSpecular ??
+        (theme.type === 'dark' ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.78)'),
+    );
+    root.style.setProperty(
+      '--wb-glass-backdrop',
+      t.glassBackdrop ??
+        (theme.type === 'dark'
+          ? 'radial-gradient(120% 90% at 10% 0%, rgba(56, 130, 246, 0.24) 0%, transparent 52%), radial-gradient(95% 85% at 92% 100%, rgba(129, 140, 248, 0.18) 0%, transparent 55%), linear-gradient(145deg, #0b101b 0%, #101726 52%, #0d1320 100%)'
+          : 'radial-gradient(120% 95% at 8% 0%, rgba(56, 189, 248, 0.22) 0%, transparent 55%), radial-gradient(100% 90% at 92% 100%, rgba(167, 139, 250, 0.20) 0%, transparent 55%), linear-gradient(145deg, #e9f1fb 0%, #f3f6fc 50%, #e8eef9 100%)'),
+    );
+    root.style.setProperty(
+      '--wb-glass-shadow',
+      t.glassShadow ??
+        (theme.type === 'dark'
+          ? '0 10px 30px -12px rgba(0, 0, 0, 0.65)'
+          : '0 10px 28px -12px rgba(15, 23, 42, 0.16)'),
+    );
+  } else {
+    root.style.removeProperty('--wb-glass-blur');
+    root.style.removeProperty('--wb-glass-saturate');
+    root.style.removeProperty('--wb-glass-specular');
+    root.style.removeProperty('--wb-glass-backdrop');
+    root.style.removeProperty('--wb-glass-shadow');
+  }
 }

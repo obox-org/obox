@@ -51,8 +51,15 @@ const PRUNE_FILE_EXTENSIONS = new Set([
   '.exp',
 ]);
 
-// Inside *.dist-info keep METADATA so importlib.metadata.version() continues working; remove bulky records
-const KEEP_DIST_INFO_FILES = new Set(['METADATA', 'top_level.txt']);
+// Inside *.dist-info keep files required by importlib.metadata and pip list/show/uninstall
+const KEEP_DIST_INFO_FILES = new Set([
+  'METADATA',
+  'RECORD',
+  'WHEEL',
+  'INSTALLER',
+  'top_level.txt',
+  'entry_points.txt',
+]);
 
 function measureDirBytes(dir) {
   let total = 0;
@@ -78,8 +85,12 @@ export function optimizePythonRuntime(pythonDir = targetDir) {
   let removedFiles = 0;
   let removedDirs = 0;
 
-  const sitePackages = path.join(pythonDir, 'Lib', 'site-packages');
-  const walkRoot = fs.existsSync(sitePackages) ? sitePackages : pythonDir;
+  const sitePackagesCandidates = [
+    path.join(pythonDir, 'Lib', 'site-packages'),
+    path.join(pythonDir, 'lib', 'python3.14t', 'site-packages'),
+    path.join(pythonDir, 'lib', 'python3.14', 'site-packages'),
+  ];
+  const walkRoot = sitePackagesCandidates.find((p) => fs.existsSync(p)) ?? pythonDir;
 
   function pruneRecursive(currentDir, insideDistInfo = false) {
     let entries;
@@ -93,9 +104,6 @@ export function optimizePythonRuntime(pythonDir = targetDir) {
       const fullPath = path.join(currentDir, entry.name);
 
       if (entry.isDirectory()) {
-        // Keep matplotlib.testing? No — test helpers are only needed for pytest; skip only top-level `tests`/`test`/etc.
-        // Preserve `numpy/testing` only if numpy imports it at runtime? Actually numpy.__init__ does NOT import testing,
-        // but pandas.testing is sometimes referenced lazily; keep `testing` dir if needed and drop `tests`/`test`.
         const lower = entry.name.toLowerCase();
         const isDistInfo = lower.endsWith('.dist-info');
 
@@ -137,12 +145,10 @@ export function optimizePythonRuntime(pythonDir = targetDir) {
 
   pruneRecursive(walkRoot, false);
 
-  // Also strip any __pycache__, *.pdb, and redundant duplicate Windows stub launchers.
-  // NOTE: `python314.zip` MUST be preserved — it is Python's compressed standard library (~4 MB).
-  // `pythonw.exe` / `pythonw3.14t.exe` / duplicate `python.exe` can always be removed safely;
-  // pass `--strip-all-exe` when embedding `python314t.dll` exclusively via Rust `embed-host`.
+  // Strip __pycache__, *.pdb, and GUI-only pythonw stub launchers while preserving
+  // `python314.zip` and `python.exe` / `python3.14t.exe` so embedded `python -m pip` works offline & online.
   const stripAllExe = process.argv.includes('--strip-all-exe');
-  const redundantLaunchers = new Set(['pythonw.exe', 'pythonw3.14t.exe', 'python.exe']);
+  const redundantLaunchers = new Set(['pythonw.exe', 'pythonw3.14t.exe']);
   for (const entry of fs.readdirSync(pythonDir, { withFileTypes: true })) {
     const full = path.join(pythonDir, entry.name);
     const lower = entry.name.toLowerCase();

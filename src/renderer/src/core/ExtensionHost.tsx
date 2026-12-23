@@ -354,6 +354,60 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   ]);
 
   useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      (window.location.hash === '#launcher' || window.location.hash.startsWith('#window?'))
+    ) {
+      return;
+    }
+    void electronBridge
+      .setProxyConfig({
+        enabled: Boolean(settingsState.settings['proxy.enabled']),
+        url: String(settingsState.settings['proxy.url'] ?? ''),
+        strictSSL: settingsState.settings['proxy.strictSSL'] !== false,
+        bypassList: String(settingsState.settings['proxy.bypassList'] ?? ''),
+      })
+      .catch(() => {});
+  }, [
+    electronBridge,
+    settingsState.settings['proxy.enabled'],
+    settingsState.settings['proxy.url'],
+    settingsState.settings['proxy.strictSSL'],
+    settingsState.settings['proxy.bypassList'],
+  ]);
+
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      (window.location.hash === '#launcher' || window.location.hash.startsWith('#window?'))
+    ) {
+      return;
+    }
+    void electronBridge
+      .setAiConfig({
+        provider: settingsState.settings['ai.provider'] === 'anthropic' ? 'anthropic' : 'openai',
+        baseUrl: String(settingsState.settings['ai.baseUrl'] ?? ''),
+        apiKey: String(settingsState.settings['ai.apiKey'] ?? ''),
+        model: String(settingsState.settings['ai.model'] ?? ''),
+        contextLength: Number(settingsState.settings['ai.contextLength'] ?? 128000),
+        maxTokens: Number(settingsState.settings['ai.maxTokens'] ?? 4096),
+        temperature: Number(settingsState.settings['ai.temperature'] ?? 0.7),
+        systemPrompt: String(settingsState.settings['ai.systemPrompt'] ?? ''),
+      })
+      .catch(() => {});
+  }, [
+    electronBridge,
+    settingsState.settings['ai.provider'],
+    settingsState.settings['ai.baseUrl'],
+    settingsState.settings['ai.apiKey'],
+    settingsState.settings['ai.model'],
+    settingsState.settings['ai.contextLength'],
+    settingsState.settings['ai.maxTokens'],
+    settingsState.settings['ai.temperature'],
+    settingsState.settings['ai.systemPrompt'],
+  ]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();

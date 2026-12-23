@@ -11,6 +11,7 @@ export interface ExtensionScanBundle {
 
 export interface RegisterIpcDeps {
   app?: ElectronModule['app'];
+  session?: NonNullable<ElectronModule['session']>['defaultSession'];
   ipcMain: ElectronModule['ipcMain'];
   dialog: ElectronModule['dialog'];
   shell: ElectronModule['shell'];

@@ -92,6 +92,7 @@ export interface ElectronModule {
     defaultSession?: {
       clearCache?: () => Promise<void>;
       clearCodeCaches?: (options: Record<string, unknown>) => Promise<void>;
+      setProxy?: (config: Record<string, unknown>) => Promise<void>;
     };
   };
   BrowserWindow: new (options: Record<string, unknown>) => ElectronBrowserWindow;

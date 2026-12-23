@@ -18,7 +18,9 @@ import sqlite3
 import struct
 import sys
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import zlib
 from enum import IntEnum
 from typing import Any, Callable
@@ -1494,8 +1496,36 @@ class PythonAPI:
                 "numpy": _pkg_version("numpy"),
                 "pandas": _pkg_version("pandas"),
                 "matplotlib": _pkg_version("matplotlib"),
+                "pip": _pkg_version("pip"),
+                "paramiko": _pkg_version("paramiko"),
             },
         }
+
+    def list_packages(self) -> dict[str, Any]:
+        bridge_res = _call_internal_host_bridge("GET", "/python/packages")
+        if bridge_res is not None:
+            return bridge_res
+        try:
+            import importlib.metadata as _meta
+
+            pkgs = sorted(
+                [
+                    {"name": d.metadata.get("Name") or d.name, "version": d.version}
+                    for d in _meta.distributions()
+                    if (d.metadata.get("Name") or d.name)
+                ],
+                key=lambda x: str(x["name"]).lower(),
+            )
+            pip_entry = next((p for p in pkgs if str(p["name"]).lower() == "pip"), None)
+            return {
+                "ok": True,
+                "pythonPath": sys.executable,
+                "pythonVersion": sys.version.split()[0],
+                "pipVersion": pip_entry["version"] if pip_entry else None,
+                "packages": pkgs,
+            }
+        except Exception as exc:
+            return {"ok": False, "pythonPath": sys.executable, "packages": [], "error": str(exc)}
 
     def exec(self, code: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         mod = _load_obox_py()
@@ -1550,6 +1580,181 @@ class PythonAPI:
 
     usesMatplotlib = uses_matplotlib
     getRuntimeInfo = get_runtime_info
+    listPackages = list_packages
+
+
+# ============================================================================
+# 9b. Internal Loopback Host Bridge + Network (`obox.net`) + AI (`obox.ai`)
+# ============================================================================
+
+
+def _call_internal_host_bridge(
+    method: str, path: str, payload: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
+    base_url = os.environ.get("OBOX_HOST_BRIDGE_URL", "").strip().rstrip("/")
+    token = os.environ.get("OBOX_HOST_BRIDGE_TOKEN", "").strip()
+    if not base_url or not token:
+        return None
+    data = (
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        if payload is not None
+        else None
+    )
+    req = urllib.request.Request(
+        f"{base_url}{path}",
+        data=data,
+        method=method.upper(),
+        headers={
+            "X-Obox-Bridge-Token": token,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    # Bypass any OS/env proxies when talking to local 127.0.0.1 host bridge
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=125) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {"ok": False, "error": raw}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+        return {"ok": False, "error": f"Host bridge HTTP {exc.code}: {raw[:200]}"}
+    except Exception as exc:
+        return {"ok": False, "error": f"Host bridge error: {exc}"}
+
+
+class NetAPI:
+    """Proxy-aware HTTP/HTTPS networking (`obox.net`) matching `@obox/api`."""
+
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+
+    def get_proxy_config(self) -> dict[str, Any]:
+        res = _call_internal_host_bridge("GET", "/net/proxy-config")
+        if res is not None:
+            return res
+        s = self._bridge.settings_data
+        return {
+            "enabled": bool(s.get("proxy.enabled", False)),
+            "url": str(s.get("proxy.url") or ""),
+            "strictSSL": bool(s.get("proxy.strictSSL", True)),
+            "bypassList": str(s.get("proxy.bypassList") or "localhost,127.0.0.1,::1"),
+        }
+
+    def fetch(self, url: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        opts = dict(options or {})
+        res = _call_internal_host_bridge("POST", "/net/fetch", {"url": str(url), "options": opts})
+        if res is not None:
+            return res
+        # Standalone fallback outside Electron main process
+        method = str(opts.get("method") or "GET").upper()
+        headers = dict(opts.get("headers") or {})
+        body_raw = opts.get("body")
+        data = (
+            body_raw.encode("utf-8")
+            if isinstance(body_raw, str)
+            else bytes(body_raw)
+            if isinstance(body_raw, (bytes, bytearray))
+            else None
+        )
+        req = urllib.request.Request(str(url), data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=float(opts.get("timeoutMs", 60000)) / 1000.0) as resp:
+                raw_bytes = resp.read()
+                resp_type = opts.get("responseType") or opts.get("response_type")
+                body_str = (
+                    __import__("base64").b64encode(raw_bytes).decode("ascii")
+                    if resp_type == "base64"
+                    else raw_bytes.decode("utf-8", errors="replace")
+                )
+                return {
+                    "ok": 200 <= resp.status < 300,
+                    "status": int(resp.status),
+                    "statusText": getattr(resp, "reason", ""),
+                    "url": resp.geturl(),
+                    "headers": {k.lower(): v for k, v in resp.headers.items()},
+                    "body": body_str,
+                    "proxied": False,
+                }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "status": 0,
+                "statusText": "Network Error",
+                "url": str(url),
+                "headers": {},
+                "body": "",
+                "proxied": False,
+                "error": str(exc),
+            }
+
+    getProxyConfig = get_proxy_config
+
+
+class AiAPI:
+    """Strictly single-turn AI chat (`obox.ai`, OpenAI & Anthropic + image upload)."""
+
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+
+    def chat(self, request: dict[str, Any]) -> dict[str, Any]:
+        payload = dict(request or {})
+        # Normalize snake_case keys to camelCase expected by main process
+        if "system_prompt" in payload and "systemPrompt" not in payload:
+            payload["systemPrompt"] = payload.pop("system_prompt")
+        if "max_tokens" in payload and "maxTokens" not in payload:
+            payload["maxTokens"] = payload.pop("max_tokens")
+        if "context_length" in payload and "contextLength" not in payload:
+            payload["contextLength"] = payload.pop("context_length")
+        res = _call_internal_host_bridge("POST", "/ai/chat", payload)
+        if res is not None:
+            return res
+        return {
+            "ok": False,
+            "content": "",
+            "provider": str(self._bridge.settings_data.get("ai.provider") or "openai"),
+            "model": str(payload.get("model") or self._bridge.settings_data.get("ai.model") or ""),
+            "durationMs": 0,
+            "error": "obox.ai.chat requires the Electron desktop obox runtime.",
+        }
+
+    def get_config(self) -> dict[str, Any]:
+        res = _call_internal_host_bridge("GET", "/ai/config")
+        if res is not None:
+            return res
+        s = self._bridge.settings_data
+        return {
+            "provider": str(s.get("ai.provider") or "openai"),
+            "baseUrl": str(s.get("ai.baseUrl") or "https://api.openai.com/v1"),
+            "model": str(s.get("ai.model") or "gpt-4o-mini"),
+            "contextLength": int(s.get("ai.contextLength") or 128000),
+            "maxTokens": int(s.get("ai.maxTokens") or 4096),
+            "temperature": float(s.get("ai.temperature") or 0.7),
+            "systemPrompt": str(s.get("ai.systemPrompt") or ""),
+            "configured": False,
+        }
+
+    def list_models(self) -> dict[str, Any]:
+        res = _call_internal_host_bridge("GET", "/ai/models")
+        if res is not None:
+            return res
+        return {
+            "ok": False,
+            "unsupported": True,
+            "provider": str(self._bridge.settings_data.get("ai.provider") or "openai"),
+            "models": [],
+            "error": "obox.ai.listModels requires the Electron desktop obox runtime.",
+        }
+
+    getConfig = get_config
+    listModels = list_models
 
 
 # ============================================================================
@@ -2238,6 +2443,8 @@ class OboxAPI:
         self.themes = ThemesAPI(snapshot, bridge)
         self.search = SearchAPI(bridge)
         self.python = PythonAPI(bridge)
+        self.net = NetAPI(bridge)
+        self.ai = AiAPI(bridge)
         self.debug = DebugAPI(bridge)
         self.native = NativeAPI(bridge)
         self.db = DbAPI(snapshot, bridge)

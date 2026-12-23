@@ -97,3 +97,46 @@ pre,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Liquid Glass theme engine (`theme.glass === true`, e.g. iOS 27 Liquid Glass) */
+html[data-theme-glass='true']:not(.launcher-window),
+html[data-theme-glass='true']:not(.launcher-window) body,
+html[data-theme-glass='true']:not(.launcher-window) #root {
+  background-color: var(--wb-bg);
+  background-image: var(--wb-glass-backdrop);
+  background-attachment: fixed;
+  background-size: cover;
+}
+
+html[data-theme-glass='true']:not(.launcher-window) [class*='bg-[var(--wb-bg)]'] {
+  background-color: transparent;
+}
+
+html[data-theme-glass='true']:not(.launcher-window) header[class*='bg-[var(--wb-titlebar)]'],
+html[data-theme-glass='true']:not(.launcher-window) [class*='bg-[var(--wb-activitybar)]'],
+html[data-theme-glass='true']:not(.launcher-window) [class*='bg-[var(--wb-sidebar)]'],
+html[data-theme-glass='true']:not(.launcher-window) [class*='bg-[var(--wb-statusbar)]'] {
+  -webkit-backdrop-filter: blur(var(--wb-glass-blur, 22px)) saturate(var(--wb-glass-saturate, 185%));
+  backdrop-filter: blur(var(--wb-glass-blur, 22px)) saturate(var(--wb-glass-saturate, 185%));
+  box-shadow: inset 0 1px 0 0 var(--wb-glass-specular, rgba(255, 255, 255, 0.2));
+}
+
+html[data-theme-glass='true']:not(.launcher-window) [class*='bg-[var(--wb-surface)]'],
+html[data-theme-glass='true']:not(.launcher-window) [class*='bg-[var(--wb-surface-elevated)]'] {
+  -webkit-backdrop-filter: blur(var(--wb-glass-blur, 22px)) saturate(var(--wb-glass-saturate, 185%));
+  backdrop-filter: blur(var(--wb-glass-blur, 22px)) saturate(var(--wb-glass-saturate, 185%));
+  box-shadow:
+    inset 0 1px 0 0 var(--wb-glass-specular, rgba(255, 255, 255, 0.2)),
+    var(--wb-glass-shadow, 0 8px 24px -12px rgba(0, 0, 0, 0.35));
+}
+
+html[data-theme-glass='true']:not(.launcher-window) [class*='bg-[var(--wb-input-bg)]'] {
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: inset 0 1px 0 0 var(--wb-glass-specular, rgba(255, 255, 255, 0.14));
+}
+
+html[data-theme-glass='true'].launcher-window [class*='bg-[var(--wb-surface)]'],
+html[data-theme-glass='true'].launcher-window [class*='bg-[var(--wb-surface-elevated)]'] {
+  box-shadow: inset 0 1px 0 0 var(--wb-glass-specular, rgba(255, 255, 255, 0.2));
+}

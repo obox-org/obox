@@ -5,10 +5,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::os::raw::{c_char, c_void};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +177,66 @@ fn call_py_bridge_runtime_info() -> Value {
         }
         Err(err) => json!({ "ready": false, "error": err }),
     }
+}
+
+/// Calls the loopback-only authenticated Electron main-process bridge (`OBOX_HOST_BRIDGE_URL`)
+/// using pure `std::net::TcpStream` (zero extra crates). Guarantees automatic proxy routing
+/// and main-process AI API key isolation for all Rust extensions.
+fn call_internal_host_bridge(method: &str, path: &str, body: Option<&Value>) -> Value {
+    let Ok(base_url) = std::env::var("OBOX_HOST_BRIDGE_URL") else {
+        return json!({
+            "ok": false,
+            "error": "obox internal host bridge is not available in this runtime."
+        });
+    };
+    let token = std::env::var("OBOX_HOST_BRIDGE_TOKEN").unwrap_or_default();
+    let addr = base_url
+        .trim()
+        .strip_prefix("http://")
+        .unwrap_or(base_url.trim())
+        .trim_end_matches('/');
+
+    let mut stream = match TcpStream::connect(addr) {
+        Ok(s) => s,
+        Err(err) => {
+            return json!({
+                "ok": false,
+                "error": format!("Failed to connect to obox host bridge ({addr}): {err}")
+            });
+        }
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(125)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+
+    let payload = body.map(|v| v.to_string()).unwrap_or_default();
+    let req_head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nX-Obox-Bridge-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        payload.len()
+    );
+    if let Err(err) = stream
+        .write_all(req_head.as_bytes())
+        .and_then(|_| stream.write_all(payload.as_bytes()))
+        .and_then(|_| stream.flush())
+    {
+        return json!({ "ok": false, "error": format!("Host bridge write failed: {err}") });
+    }
+
+    let mut raw = Vec::new();
+    if let Err(err) = stream.read_to_end(&mut raw) {
+        return json!({ "ok": false, "error": format!("Host bridge read failed: {err}") });
+    }
+    let text = String::from_utf8_lossy(&raw);
+    let body_str = text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .unwrap_or(text.as_ref())
+        .trim();
+    serde_json::from_str(body_str).unwrap_or_else(|_| {
+        json!({
+            "ok": false,
+            "error": format!("Invalid JSON response from obox host bridge: {}", &body_str[..body_str.len().min(200)])
+        })
+    })
 }
 
 fn sanitize_db_filename(raw: &str) -> String {
@@ -909,6 +971,14 @@ unsafe extern "C" fn host_call_trampoline(
             "python.matplotlib.dispose" => {
                 call_py_bridge_webagg(&json!({ "op": "dispose" }))
             }
+            "python.listPackages" => call_internal_host_bridge("GET", "/python/packages", None),
+
+            // ---------------- Network (Auto-Proxied) & Single-Turn AI ----------------
+            "net.fetch" => call_internal_host_bridge("POST", "/net/fetch", Some(&params)),
+            "net.getProxyConfig" => call_internal_host_bridge("GET", "/net/proxy-config", None),
+            "ai.chat" => call_internal_host_bridge("POST", "/ai/chat", Some(&params)),
+            "ai.getConfig" => call_internal_host_bridge("GET", "/ai/config", None),
+            "ai.listModels" => call_internal_host_bridge("GET", "/ai/models", None),
 
             // ---------------- Debug Runtime Metrics ----------------
             "debug.getRuntimeMetrics" => json!({

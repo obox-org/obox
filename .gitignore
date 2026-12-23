@@ -10,7 +10,6 @@ coverage/
 .env*
 !.env.example
 .aistudio/
-.agents/
 libs/target/
 libs/**/target/
 libs/wasm/pkg/

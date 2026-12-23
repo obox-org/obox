@@ -16,6 +16,18 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   'window.quickLauncher.enabled': true,
   'localization.use24HourClock': true,
   'extensions.allowDynamicMicroApps': true,
+  'proxy.enabled': false,
+  'proxy.url': '',
+  'proxy.strictSSL': true,
+  'proxy.bypassList': 'localhost,127.0.0.1,::1',
+  'ai.provider': 'openai',
+  'ai.baseUrl': 'https://api.openai.com/v1',
+  'ai.apiKey': '',
+  'ai.model': 'gpt-4o-mini',
+  'ai.contextLength': 128000,
+  'ai.maxTokens': 4096,
+  'ai.temperature': 0.7,
+  'ai.systemPrompt': '',
 };
 
 function loadStoredSettings(): WorkbenchSettings {

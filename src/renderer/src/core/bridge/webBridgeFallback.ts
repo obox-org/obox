@@ -1,4 +1,10 @@
-import type { OboxElectronAPI } from '../../../../preload/index.d';
+import type {
+  AiChatRequest,
+  AiConfig,
+  NetFetchOptions,
+  OboxElectronAPI,
+  ProxyConfig,
+} from '../../../../preload/index.d';
 import { parseOixBuffer } from '../oixParser';
 import {
   encodeRgbaToPngWebFallback,
@@ -194,7 +200,7 @@ function createWebRuntimeAndNativeFallback() {
       ready: false,
       pythonVersion: '3.14t (Rust PyO3 .pyd)',
       freeThreaded: true,
-      packages: { numpy: null, pandas: null, matplotlib: null },
+      packages: { numpy: null, pandas: null, matplotlib: null, pip: null, paramiko: null },
       error: 'Embedded Python 3.14t + Rust PyO3 (.pyd) requires the Electron desktop obox runtime.',
     }),
     pyWebAggCommand: async () => ({
@@ -202,6 +208,30 @@ function createWebRuntimeAndNativeFallback() {
       error: 'Matplotlib WebAgg (Rust PyO3 .pyd) requires the Electron desktop obox runtime.',
       messages: [],
       backend: 'matplotlib-webagg',
+    }),
+    pyListPackages: async () => ({
+      ok: false,
+      pythonPath: null,
+      pythonVersion: '3.14t',
+      pipVersion: null,
+      packages: [],
+      error: 'Embedded Python pip package management requires the Electron desktop obox runtime.',
+    }),
+    pyInstallPackage: async (pkgSpec: string) => ({
+      ok: false,
+      package: pkgSpec,
+      stdout: '',
+      stderr: 'Embedded Python pip install requires the Electron desktop obox runtime.',
+      durationMs: 0,
+      error: 'Embedded Python pip install requires the Electron desktop obox runtime.',
+    }),
+    pyUninstallPackage: async (pkgName: string) => ({
+      ok: false,
+      package: pkgName,
+      stdout: '',
+      stderr: 'Embedded Python pip uninstall requires the Electron desktop obox runtime.',
+      durationMs: 0,
+      error: 'Embedded Python pip uninstall requires the Electron desktop obox runtime.',
     }),
     openDevTools: async () => false,
     closeDevTools: async () => false,
@@ -271,6 +301,111 @@ function createWebRuntimeAndNativeFallback() {
   };
 }
 
+function createWebNetAndAiFallback() {
+  let proxyConfig: ProxyConfig = {
+    enabled: false,
+    url: '',
+    strictSSL: true,
+    bypassList: 'localhost,127.0.0.1,::1',
+  };
+  let aiConfig: AiConfig = {
+    provider: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: '',
+    model: 'gpt-4o-mini',
+    contextLength: 128000,
+    maxTokens: 4096,
+    temperature: 0.7,
+    systemPrompt: '',
+  };
+
+  const toPublicAi = () => ({
+    provider: aiConfig.provider,
+    baseUrl: aiConfig.baseUrl,
+    model: aiConfig.model,
+    contextLength: aiConfig.contextLength,
+    maxTokens: aiConfig.maxTokens,
+    temperature: aiConfig.temperature,
+    systemPrompt: aiConfig.systemPrompt,
+    configured: Boolean(aiConfig.apiKey),
+  });
+
+  return {
+    getProxyConfig: async () => ({ ...proxyConfig }),
+    setProxyConfig: async (patch: Partial<ProxyConfig>) => {
+      proxyConfig = { ...proxyConfig, ...patch };
+      return { ...proxyConfig };
+    },
+    testProxyConnection: async () => ({
+      ok: false,
+      proxied: false,
+      latencyMs: 0,
+      message: 'Proxy testing requires the Electron desktop obox runtime.',
+      error: 'Proxy testing requires the Electron desktop obox runtime.',
+    }),
+    netFetch: async (url: string, options?: NetFetchOptions) => {
+      try {
+        const res = await fetch(url, {
+          method: options?.method ?? 'GET',
+          headers: options?.headers,
+          body: typeof options?.body === 'string' ? options.body : undefined,
+        });
+        const headers: Record<string, string> = {};
+        res.headers.forEach((v, k) => {
+          headers[k] = v;
+        });
+        const body = await res.text();
+        return {
+          ok: res.ok,
+          status: res.status,
+          statusText: res.statusText,
+          url: res.url || url,
+          headers,
+          body,
+          proxied: false,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          status: 0,
+          statusText: 'Network Error',
+          url,
+          headers: {},
+          body: '',
+          proxied: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    },
+    setAiConfig: async (patch: Partial<AiConfig>) => {
+      aiConfig = { ...aiConfig, ...patch };
+      return toPublicAi();
+    },
+    getAiConfig: async () => toPublicAi(),
+    aiListModels: async (override?: Partial<AiConfig>) => {
+      const cfg = override ? { ...aiConfig, ...override } : aiConfig;
+      return {
+        ok: false,
+        unsupported: true,
+        provider: cfg.provider,
+        models: [],
+        error: 'Model auto-fetch in browser preview may be blocked by CORS; run in desktop obox or enter model manually.',
+      };
+    },
+    aiChat: async (request: AiChatRequest, override?: Partial<AiConfig>) => {
+      const cfg = override ? { ...aiConfig, ...override } : aiConfig;
+      return {
+        ok: false,
+        content: '',
+        provider: cfg.provider,
+        model: request.model || cfg.model,
+        durationMs: 0,
+        error: 'Single-turn AI requests require the Electron desktop obox runtime (main-process proxy & key isolation).',
+      };
+    },
+  };
+}
+
 export function createWebElectronBridge(): OboxElectronAPI {
   return {
     isElectron: false,
@@ -280,5 +415,6 @@ export function createWebElectronBridge(): OboxElectronAPI {
     ...createWebExtensionsFallback(),
     ...createWebRuntimeAndNativeFallback(),
     ...createWebSqliteFallback(),
+    ...createWebNetAndAiFallback(),
   };
 }

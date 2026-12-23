@@ -21,6 +21,7 @@ import {
 import { registerAllIpcHandlers, type ExtensionScanBundle } from './ipc/registerIpc';
 import { getOboxNativeAddon } from './native/oboxNative';
 import { disposePythonRuntime } from './python/pyRuntime';
+import { disposeInternalHostBridge, startInternalHostBridge } from './system/internalBridge';
 import { createTrayManager } from './tray/trayManager';
 import type { ElectronBrowserWindow, ElectronModule, WindowPreferences } from './types';
 import {
@@ -439,6 +440,7 @@ async function bootstrapFloatingWindowProcess(
   }
 
   await app.whenReady();
+  await startInternalHostBridge(app);
 
   const systemExtensionsDir = resolveSystemExtensionsDir(app);
   let activeUserExtensionsDir = path.join(os.homedir(), 'obox', 'extensions');
@@ -492,11 +494,13 @@ async function bootstrapFloatingWindowProcess(
     sqliteManager.dispose();
     nativeExtManager.dispose();
     disposePythonRuntime();
+    disposeInternalHostBridge();
     app.quit();
   };
 
   registerAllIpcHandlers({
     app,
+    session: electron.session?.defaultSession,
     ipcMain,
     dialog,
     shell,
@@ -673,6 +677,7 @@ export async function bootstrapOboxMain(): Promise<void> {
   let activeWatcher: DirectoryWatcherHandle | null = null;
 
   await app.whenReady();
+  await startInternalHostBridge(app);
 
   let windowPreferences = loadWindowPreferences(app);
   const systemExtensionsDir = resolveSystemExtensionsDir(app);
@@ -750,6 +755,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     sqliteManager.dispose();
     nativeExtManager.dispose();
     disposePythonRuntime();
+    disposeInternalHostBridge();
     launcherManager.destroy();
     trayManager.destroy();
     activeWatcher?.close();
@@ -863,6 +869,7 @@ export async function bootstrapOboxMain(): Promise<void> {
 
   registerAllIpcHandlers({
     app,
+    session: electron.session?.defaultSession,
     ipcMain,
     dialog,
     shell,

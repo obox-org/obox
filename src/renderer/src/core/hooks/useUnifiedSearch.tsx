@@ -252,8 +252,6 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
   const [indexStatus, setIndexStatus] = useState<SearchIndexStatus>(DEFAULT_INDEX_STATUS);
   const [lifecycleVersion, setLifecycleVersion] = useState(0);
   const searchSeqRef = useRef(0);
-  const inFlightByProviderRef = useRef<Map<string, boolean>>(new Map());
-  const pendingByProviderRef = useRef<Map<string, () => void>>(new Map());
 
   // Re-run status polling & active search as soon as a newly installed extension finishes activating
   useEffect(() => {
@@ -337,7 +335,6 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
   useEffect(() => {
     if (!active || isCommandMode || !hasSearchProvider) {
       searchSeqRef.current += 1;
-      pendingByProviderRef.current.clear();
       setFileResults([]);
       setTotalFileMatches(0);
       setIsSearchingFiles(false);
@@ -345,7 +342,6 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     }
     if (!fileQuery) {
       searchSeqRef.current += 1;
-      pendingByProviderRef.current.clear();
       setFileResults([]);
       setTotalFileMatches(0);
       setSearchDurationMs(0);
@@ -389,42 +385,26 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
     };
 
     const runProvider = (provider: SearchProviderContribution) => {
-      const dispatch = () => {
-        if (seq !== searchSeqRef.current) return;
-        if (inFlightByProviderRef.current.get(provider.id)) {
-          pendingByProviderRef.current.set(provider.id, dispatch);
-          return;
-        }
-        inFlightByProviderRef.current.set(provider.id, true);
-        pendingByProviderRef.current.delete(provider.id);
-
-        void oboxApi.commands
-          .executeCommand<SearchProviderResponse>(
-            provider.searchCommand,
-            fileQuery,
-            perProviderLimit,
-          )
-          .then((raw) => normalizeSearchResponse(raw, fileQuery, provider.id))
-          .catch(() => normalizeSearchResponse(null, fileQuery, provider.id))
-          .then((resp) => {
-            if (seq !== searchSeqRef.current) return;
-            partialMap.set(provider.id, resp);
-            commitPartial();
-          })
-          .finally(() => {
-            inFlightByProviderRef.current.set(provider.id, false);
-            const next = pendingByProviderRef.current.get(provider.id);
-            if (next) {
-              pendingByProviderRef.current.delete(provider.id);
-              next();
-            }
-            remaining -= 1;
-            if (remaining <= 0 && seq === searchSeqRef.current) {
-              setIsSearchingFiles(false);
-            }
-          });
-      };
-      dispatch();
+      if (seq !== searchSeqRef.current) return;
+      void oboxApi.commands
+        .executeCommand<SearchProviderResponse>(
+          provider.searchCommand,
+          fileQuery,
+          perProviderLimit,
+        )
+        .then((raw) => normalizeSearchResponse(raw, fileQuery, provider.id))
+        .catch(() => normalizeSearchResponse(null, fileQuery, provider.id))
+        .then((resp) => {
+          if (seq !== searchSeqRef.current) return;
+          partialMap.set(provider.id, resp);
+          commitPartial();
+        })
+        .finally(() => {
+          remaining -= 1;
+          if (remaining <= 0 && seq === searchSeqRef.current) {
+            setIsSearchingFiles(false);
+          }
+        });
     };
 
     const timer = setTimeout(() => {
@@ -432,11 +412,10 @@ export function useUnifiedSearch(query: string, active: boolean, limit = 50): Un
       for (const provider of registeredSearchProviders) {
         runProvider(provider);
       }
-    }, 25);
+    }, 35);
 
     return () => {
       clearTimeout(timer);
-      pendingByProviderRef.current.clear();
       if (searchSeqRef.current === seq) {
         searchSeqRef.current += 1;
       }

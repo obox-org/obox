@@ -116,6 +116,9 @@ function buildNativeContextSnapshot(
     target: w.target,
   }));
 
+  const safeSettings: Record<string, unknown> = { ...settings };
+  delete safeSettings['ai.apiKey'];
+
   return JSON.stringify({
     extensionId: rec.manifest.id,
     extensionName: rec.manifest.extensionName ?? rec.manifest.folderName ?? rec.manifest.id,
@@ -129,7 +132,7 @@ function buildNativeContextSnapshot(
     arch: '',
     globalState: globalStateObj,
     secrets: {},
-    settings,
+    settings: safeSettings,
     l10nBundle,
     extensionsPath: oboxApi.workspace.extensionsPath,
     userExtensionsPath: oboxApi.workspace.userExtensionsPath,

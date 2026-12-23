@@ -111,10 +111,28 @@ const api = {
     return () => ipcRenderer.removeListener('extensions:changed', handler);
   },
 
-  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg
+  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg + pip
   pyExec: (payload: Record<string, unknown>) => ipcRenderer.invoke('py:exec', payload),
   pyGetRuntimeInfo: () => ipcRenderer.invoke('py:runtime-info'),
   pyWebAggCommand: (command: Record<string, unknown>) => ipcRenderer.invoke('py:webagg', command),
+  pyListPackages: () => ipcRenderer.invoke('py:list-packages'),
+  pyInstallPackage: (pkgSpec: string) => ipcRenderer.invoke('py:install-package', pkgSpec),
+  pyUninstallPackage: (pkgName: string) => ipcRenderer.invoke('py:uninstall-package', pkgName),
+
+  // Global Proxy & Proxy-Aware Network Fetch (`obox.net`)
+  getProxyConfig: () => ipcRenderer.invoke('proxy:get-config'),
+  setProxyConfig: (config: Record<string, unknown>) => ipcRenderer.invoke('proxy:set-config', config),
+  testProxyConnection: (config?: Record<string, unknown>, targetUrl?: string) =>
+    ipcRenderer.invoke('proxy:test', config, targetUrl),
+  netFetch: (url: string, options?: Record<string, unknown>) =>
+    ipcRenderer.invoke('net:fetch', url, options ?? {}),
+
+  // Single-Turn AI Service (`obox.ai`, OpenAI & Anthropic + Vision)
+  setAiConfig: (config: Record<string, unknown>) => ipcRenderer.invoke('ai:set-config', config),
+  getAiConfig: () => ipcRenderer.invoke('ai:get-config'),
+  aiListModels: (override?: Record<string, unknown>) => ipcRenderer.invoke('ai:list-models', override),
+  aiChat: (request: Record<string, unknown>, override?: Record<string, unknown>) =>
+    ipcRenderer.invoke('ai:chat', request, override),
 
   // Extension Debugger & DevTools (`obox.debug`)
   openDevTools: (mode?: 'right' | 'bottom' | 'undocked' | 'detach') =>

@@ -2203,6 +2203,92 @@ impl PythonApi {
     pub fn exec(&self, code: &str, options: Option<&PyExecOptions>) -> Result<Value, String> {
         host_rpc("python.exec", json!({ "code": code, "options": options }))
     }
+
+    pub fn list_packages(&self) -> Result<Value, String> {
+        host_rpc("python.listPackages", json!({}))
+    }
+}
+
+// ============================================================================
+// 9b. Network Namespace (`obox.net`, auto-applies global proxy config)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NetFetchOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headers: Option<HashMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_redirects: Option<u32>,
+}
+
+#[derive(Clone, Default)]
+pub struct NetApi;
+
+impl NetApi {
+    /// Performs an HTTP/HTTPS request routed automatically through obox's configured proxy
+    /// (HTTP / HTTPS / SOCKS5, `strictSSL`, and `bypassList`).
+    pub fn fetch(&self, url: &str, options: Option<&NetFetchOptions>) -> Result<Value, String> {
+        host_rpc("net.fetch", json!({ "url": url, "options": options }))
+    }
+
+    pub fn get_proxy_config(&self) -> Result<Value, String> {
+        host_rpc("net.getProxyConfig", json!({}))
+    }
+}
+
+// ============================================================================
+// 9c. Single-Turn AI Namespace (`obox.ai`, OpenAI & Anthropic + Vision)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AiChatRequest {
+    pub prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    /// Optional image inputs (base64 data URLs, `{ "base64": "...", "mediaType": "image/png" }`, or HTTP URLs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<u32>,
+}
+
+#[derive(Clone, Default)]
+pub struct AiApi;
+
+impl AiApi {
+    /// Executes a single-turn AI chat request (supports OpenAI & Anthropic + image uploads).
+    pub fn chat(&self, request: &AiChatRequest) -> Result<Value, String> {
+        host_rpc(
+            "ai.chat",
+            serde_json::to_value(request).unwrap_or_else(|_| json!({})),
+        )
+    }
+
+    /// Returns sanitized AI provider configuration (never exposes raw API keys).
+    pub fn get_config(&self) -> Result<Value, String> {
+        host_rpc("ai.getConfig", json!({}))
+    }
+
+    /// Attempts to fetch available models from the configured AI endpoint.
+    pub fn list_models(&self) -> Result<Value, String> {
+        host_rpc("ai.listModels", json!({}))
+    }
 }
 
 // ============================================================================
@@ -2785,6 +2871,8 @@ pub struct OboxApi {
     pub themes: ThemesApi,
     pub search: SearchApi,
     pub python: PythonApi,
+    pub net: NetApi,
+    pub ai: AiApi,
     pub debug: DebugApi,
     pub native: NativeApi,
     pub db: DbApi,
@@ -2895,6 +2983,8 @@ impl OboxApi {
                 on_did_change_providers: EventEmitter::new(),
             },
             python: PythonApi::default(),
+            net: NetApi,
+            ai: AiApi,
             debug: DebugApi::default(),
             native: NativeApi::default(),
             db: DbApi,

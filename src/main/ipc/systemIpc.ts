@@ -1,7 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getOboxNativeAddon } from '../native/oboxNative';
+import {
+  getAiPublicConfig,
+  listAiModels,
+  runSingleTurnAiChat,
+  setAiConfig,
+  type AiChatRequest,
+  type AiConfig,
+} from '../system/aiService';
 import { launchWindowsMstsc, type MstscLaunchOptions } from '../system/mstscLauncher';
+import {
+  getProxyConfig,
+  proxiedFetch,
+  setProxyConfig,
+  testProxyConnection,
+  type NetFetchOptions,
+  type ProxyConfig,
+} from '../system/netProxy';
 import { isSafeExternalUrl } from '../windows/childWindowManager';
 import { asRecord, type RegisterIpcDeps } from './types';
 
@@ -96,7 +112,60 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
   });
 }
 
+function registerNetworkAndAiHandlers(deps: RegisterIpcDeps): void {
+  const { ipcMain } = deps;
+
+  ipcMain.handle('proxy:get-config', () => getProxyConfig());
+
+  ipcMain.handle('proxy:set-config', (_event, rawConfig) => {
+    const patch = asRecord<ProxyConfig>(rawConfig);
+    return setProxyConfig(patch, deps.session);
+  });
+
+  ipcMain.handle('proxy:test', async (_event, rawConfig, rawTargetUrl) => {
+    const override = rawConfig ? asRecord<ProxyConfig>(rawConfig) : undefined;
+    const targetUrl =
+      typeof rawTargetUrl === 'string' && rawTargetUrl.trim() ? rawTargetUrl.trim() : undefined;
+    return testProxyConnection(override, targetUrl);
+  });
+
+  ipcMain.handle('net:fetch', async (_event, rawUrl, rawOptions) => {
+    const options = asRecord<NetFetchOptions>(rawOptions);
+    return proxiedFetch(String(rawUrl ?? ''), options);
+  });
+
+  ipcMain.handle('ai:set-config', (_event, rawConfig) => {
+    const patch = asRecord<AiConfig>(rawConfig);
+    return setAiConfig(patch);
+  });
+
+  ipcMain.handle('ai:get-config', () => getAiPublicConfig());
+
+  ipcMain.handle('ai:list-models', async (_event, rawOverride) => {
+    const override = rawOverride ? asRecord<AiConfig>(rawOverride) : undefined;
+    return listAiModels(override);
+  });
+
+  ipcMain.handle('ai:chat', async (_event, rawRequest, rawOverride) => {
+    const req = asRecord<AiChatRequest>(rawRequest);
+    const override = rawOverride ? asRecord<AiConfig>(rawOverride) : undefined;
+    return runSingleTurnAiChat(
+      {
+        prompt: String(req.prompt ?? ''),
+        systemPrompt: typeof req.systemPrompt === 'string' ? req.systemPrompt : undefined,
+        images: Array.isArray(req.images) ? req.images : undefined,
+        model: typeof req.model === 'string' ? req.model : undefined,
+        maxTokens: typeof req.maxTokens === 'number' ? req.maxTokens : undefined,
+        temperature: typeof req.temperature === 'number' ? req.temperature : undefined,
+        contextLength: typeof req.contextLength === 'number' ? req.contextLength : undefined,
+      },
+      override,
+    );
+  });
+}
+
 export function registerSystemIpcHandlers(deps: RegisterIpcDeps): void {
   registerDesktopSystemHandlers(deps);
   registerFileSystemHandlers(deps);
+  registerNetworkAndAiHandlers(deps);
 }

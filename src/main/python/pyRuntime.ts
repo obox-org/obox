@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getOboxNativeAddon } from '../native/oboxNative';
+import { getProxyConfig, getProxyEnvForSubprocess } from '../system/netProxy';
 import type { ElectronModule } from '../types';
 
 export interface MainPyExecOptions {
@@ -33,7 +34,32 @@ export interface MainPyRuntimeInfo {
     numpy: string | null;
     pandas: string | null;
     matplotlib: string | null;
+    pip: string | null;
+    paramiko: string | null;
   };
+  error?: string;
+}
+
+export interface MainPyPackageEntry {
+  name: string;
+  version: string;
+}
+
+export interface MainPyPackageListResult {
+  ok: boolean;
+  pythonPath: string | null;
+  pythonVersion?: string;
+  pipVersion?: string | null;
+  packages: MainPyPackageEntry[];
+  error?: string;
+}
+
+export interface MainPyPipActionResult {
+  ok: boolean;
+  package: string;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
   error?: string;
 }
 
@@ -421,7 +447,7 @@ export async function getPythonRuntimeInfo(
       pythonExecutable: loc.pythonExecutable,
       pydPath: loc.pydPath,
       ready: false,
-      packages: { numpy: null, pandas: null, matplotlib: null },
+      packages: { numpy: null, pandas: null, matplotlib: null, pip: null, paramiko: null },
       error: !loc.pydPath
         ? 'Rust PyO3 module obox_py.pyd not compiled yet (run "npm run build:py").'
         : 'Embedded python/3.14t runtime not provisioned yet (run "npm run setup:python").',
@@ -447,6 +473,8 @@ export async function getPythonRuntimeInfo(
         numpy: typeof pkgs.numpy === 'string' ? pkgs.numpy : null,
         pandas: typeof pkgs.pandas === 'string' ? pkgs.pandas : null,
         matplotlib: typeof pkgs.matplotlib === 'string' ? pkgs.matplotlib : null,
+        pip: typeof pkgs.pip === 'string' ? pkgs.pip : null,
+        paramiko: typeof pkgs.paramiko === 'string' ? pkgs.paramiko : null,
       },
     };
   } catch (err) {
@@ -455,8 +483,332 @@ export async function getPythonRuntimeInfo(
       pythonExecutable: loc.pythonExecutable,
       pydPath: loc.pydPath,
       ready: false,
-      packages: { numpy: null, pandas: null, matplotlib: null },
+      packages: { numpy: null, pandas: null, matplotlib: null, pip: null, paramiko: null },
       error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+const PIP_PACKAGE_SPEC_RE =
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(\[[A-Za-z0-9._,-]{1,64}\])?([<>=!~]=?[A-Za-z0-9.*+_!-]+(,[<>=!~]=?[A-Za-z0-9.*+_!-]+)*)?$/;
+const PIP_PACKAGE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+export function validatePipPackageSpec(raw: string): { ok: true; spec: string } | { ok: false; error: string } {
+  const spec = String(raw || '').trim();
+  if (!spec) {
+    return { ok: false, error: 'Package name cannot be empty.' };
+  }
+  if (spec.length > 160) {
+    return { ok: false, error: 'Package specification is too long (max 160 chars).' };
+  }
+  if (spec.startsWith('-') || /\s/.test(spec) || /['"`\\/$;&|<>]/.test(spec)) {
+    return { ok: false, error: 'Invalid characters in package specification.' };
+  }
+  if (!PIP_PACKAGE_SPEC_RE.test(spec)) {
+    return {
+      ok: false,
+      error: 'Invalid PEP 508 package specifier (example: "requests", "paramiko>=3.4", "httpx[socks]").',
+    };
+  }
+  return { ok: true, spec };
+}
+
+export function validatePipPackageName(raw: string): { ok: true; name: string } | { ok: false; error: string } {
+  const name = String(raw || '').trim();
+  if (!name || name.length > 100 || !PIP_PACKAGE_NAME_RE.test(name)) {
+    return { ok: false, error: 'Invalid Python package name.' };
+  }
+  return { ok: true, name };
+}
+
+function buildEmbeddedPipEnv(pythonDir: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  // Clear inherited proxy vars first so disabling proxy in obox Settings truly disables proxy for pip
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy']) {
+    delete env[key];
+  }
+  const proxyEnv = getProxyEnvForSubprocess();
+  return {
+    ...env,
+    ...proxyEnv,
+    PYTHONHOME: pythonDir,
+    PYTHONUTF8: '1',
+    PIP_DISABLE_PIP_VERSION_CHECK: '1',
+    PIP_NO_INPUT: '1',
+  };
+}
+
+function runEmbeddedPythonCommand(
+  pythonExecutable: string,
+  pythonDir: string,
+  args: string[],
+  timeoutMs: number,
+): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(pythonExecutable, args, {
+      cwd: pythonDir,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: buildEmbeddedPipEnv(pythonDir),
+    });
+
+    const stdoutChunks: string[] = [];
+    const stderrChunks: string[] = [];
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill();
+      } catch {
+        // Ignore kill error
+      }
+    }, Math.max(5_000, Math.min(timeoutMs, 300_000)));
+
+    child.stdout.setEncoding('utf-8');
+    child.stderr.setEncoding('utf-8');
+    child.stdout.on('data', (chunk: string) => stdoutChunks.push(chunk));
+    child.stderr.on('data', (chunk: string) => stderrChunks.push(chunk));
+
+    child.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      resolve({
+        code,
+        stdout: stdoutChunks.join(''),
+        stderr: stderrChunks.join(''),
+        timedOut,
+      });
+    });
+  });
+}
+
+export async function listPythonPackages(
+  app?: ElectronModule['app'],
+): Promise<MainPyPackageListResult> {
+  const loc = locateEmbeddedPython(app);
+
+  if (loc.pythonExecutable) {
+    try {
+      const [verRes, listRes] = await Promise.all([
+        runEmbeddedPythonCommand(
+          loc.pythonExecutable,
+          loc.pythonDir,
+          ['-I', '-c', 'import sys; print(sys.version.split()[0])'],
+          10_000,
+        ),
+        runEmbeddedPythonCommand(
+          loc.pythonExecutable,
+          loc.pythonDir,
+          ['-I', '-m', 'pip', 'list', '--format=json', '--disable-pip-version-check'],
+          30_000,
+        ),
+      ]);
+
+      const pythonVersion = verRes.stdout.trim() || '3.14t';
+      if (listRes.code === 0 && listRes.stdout.trim()) {
+        const parsed = JSON.parse(listRes.stdout.trim()) as Array<{ name?: string; version?: string }>;
+        const packages: MainPyPackageEntry[] = Array.isArray(parsed)
+          ? parsed
+              .filter((p) => p && typeof p.name === 'string')
+              .map((p) => ({ name: String(p.name), version: String(p.version ?? '') }))
+              .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+          : [];
+        const pipEntry = packages.find((p) => p.name.toLowerCase() === 'pip');
+        return {
+          ok: true,
+          pythonPath: loc.pythonExecutable,
+          pythonVersion,
+          pipVersion: pipEntry?.version ?? null,
+          packages,
+        };
+      }
+    } catch {
+      // Fall through to importlib.metadata fallback
+    }
+  }
+
+  // Fallback via embedded Rust PyO3 runtime (`importlib.metadata`)
+  const fallbackScript = [
+    'import importlib.metadata as m, json, sys',
+    'pkgs = sorted([{"name": d.metadata.get("Name") or d.name, "version": d.version} for d in m.distributions() if (d.metadata.get("Name") or d.name)], key=lambda x: x["name"].lower())',
+    'print(json.dumps({"pythonVersion": sys.version.split()[0], "packages": pkgs}))',
+  ].join('\n');
+  const execRes = await execPythonNative(fallbackScript, { timeoutMs: 15_000 }, app);
+  if (execRes.ok && execRes.stdout.trim()) {
+    try {
+      const parsed = JSON.parse(execRes.stdout.trim()) as {
+        pythonVersion?: string;
+        packages?: MainPyPackageEntry[];
+      };
+      const packages = Array.isArray(parsed.packages) ? parsed.packages : [];
+      const pipEntry = packages.find((p) => p.name.toLowerCase() === 'pip');
+      return {
+        ok: true,
+        pythonPath: loc.pythonExecutable,
+        pythonVersion: parsed.pythonVersion || '3.14t',
+        pipVersion: pipEntry?.version ?? null,
+        packages,
+      };
+    } catch {
+      // Ignore parse failure
+    }
+  }
+
+  return {
+    ok: false,
+    pythonPath: loc.pythonExecutable,
+    packages: [],
+    error:
+      execRes.error ||
+      `Embedded Python 3.14t runtime not provisioned at ${loc.pythonDir}. Run "npm run setup:python".`,
+  };
+}
+
+export async function installPythonPackage(
+  rawSpec: string,
+  app?: ElectronModule['app'],
+): Promise<MainPyPipActionResult> {
+  const started = Date.now();
+  const checked = validatePipPackageSpec(rawSpec);
+  if (!checked.ok) {
+    return {
+      ok: false,
+      package: String(rawSpec || ''),
+      stdout: '',
+      stderr: checked.error,
+      durationMs: Date.now() - started,
+      error: checked.error,
+    };
+  }
+
+  const loc = locateEmbeddedPython(app);
+  if (!loc.pythonExecutable) {
+    const err = `Embedded Python executable not found in ${loc.pythonDir}. Run "npm run setup:python".`;
+    return {
+      ok: false,
+      package: checked.spec,
+      stdout: '',
+      stderr: err,
+      durationMs: Date.now() - started,
+      error: err,
+    };
+  }
+
+  const proxyCfg = getProxyConfig();
+  const args = ['-I', '-m', 'pip', 'install', '--no-input', '--disable-pip-version-check'];
+  if (!proxyCfg.strictSSL) {
+    args.push(
+      '--trusted-host',
+      'pypi.org',
+      '--trusted-host',
+      'files.pythonhosted.org',
+      '--trusted-host',
+      'pypi.python.org',
+    );
+  }
+  args.push(checked.spec);
+
+  try {
+    const res = await runEmbeddedPythonCommand(loc.pythonExecutable, loc.pythonDir, args, 240_000);
+    if (res.timedOut) {
+      return {
+        ok: false,
+        package: checked.spec,
+        stdout: res.stdout,
+        stderr: res.stderr,
+        durationMs: Date.now() - started,
+        error: 'pip install timed out after 240s.',
+      };
+    }
+    const ok = res.code === 0;
+    return {
+      ok,
+      package: checked.spec,
+      stdout: res.stdout,
+      stderr: res.stderr,
+      durationMs: Date.now() - started,
+      error: ok ? undefined : res.stderr.trim() || `pip exited with code ${res.code}`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      package: checked.spec,
+      stdout: '',
+      stderr: msg,
+      durationMs: Date.now() - started,
+      error: msg,
+    };
+  }
+}
+
+export async function uninstallPythonPackage(
+  rawName: string,
+  app?: ElectronModule['app'],
+): Promise<MainPyPipActionResult> {
+  const started = Date.now();
+  const checked = validatePipPackageName(rawName);
+  if (!checked.ok) {
+    return {
+      ok: false,
+      package: String(rawName || ''),
+      stdout: '',
+      stderr: checked.error,
+      durationMs: Date.now() - started,
+      error: checked.error,
+    };
+  }
+
+  if (checked.name.toLowerCase() === 'pip') {
+    const err = 'Cannot uninstall pip from the embedded Python runtime.';
+    return {
+      ok: false,
+      package: checked.name,
+      stdout: '',
+      stderr: err,
+      durationMs: Date.now() - started,
+      error: err,
+    };
+  }
+
+  const loc = locateEmbeddedPython(app);
+  if (!loc.pythonExecutable) {
+    const err = `Embedded Python executable not found in ${loc.pythonDir}.`;
+    return {
+      ok: false,
+      package: checked.name,
+      stdout: '',
+      stderr: err,
+      durationMs: Date.now() - started,
+      error: err,
+    };
+  }
+
+  const args = ['-I', '-m', 'pip', 'uninstall', '-y', '--no-input', checked.name];
+  try {
+    const res = await runEmbeddedPythonCommand(loc.pythonExecutable, loc.pythonDir, args, 60_000);
+    const ok = res.code === 0 && !res.timedOut;
+    return {
+      ok,
+      package: checked.name,
+      stdout: res.stdout,
+      stderr: res.stderr,
+      durationMs: Date.now() - started,
+      error: ok ? undefined : res.stderr.trim() || `pip uninstall exited with code ${res.code}`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      package: checked.name,
+      stdout: '',
+      stderr: msg,
+      durationMs: Date.now() - started,
+      error: msg,
     };
   }
 }

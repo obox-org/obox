@@ -1,0 +1,105 @@
+---
+name: obox-rust-extension
+description: Guide for building native Rust cdylib extensions (runtime: "rust") with obox-ext-sdk, C-ABI exports, low-RAM patterns, and 6-platform .oix GitHub Actions CI.
+---
+
+# obox Rust Native Extension Skill
+
+Use this skill when building high-performance native Rust extensions (`runtime: "rust"`) such as system indexers, search providers, parsers, or native tools.
+
+## 1. Crate Configuration (`Cargo.toml`)
+
+```toml
+[package]
+name = "my-rust-ext"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+name = "index"
+crate-type = ["cdylib"]
+
+[dependencies]
+obox-ext-sdk = { git = "https://github.com/obox-org/obox.git", package = "obox-ext-sdk" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+```
+
+## 2. Entrypoint & C-ABI Export (`src/lib.rs`)
+
+Use `obox_ext_sdk::obox_export_extension!(activate, deactivate)` to export all required C-ABI symbols (`obox_ext_abi_version`, `obox_ext_activate`, `obox_ext_invoke_command`, `obox_ext_deactivate`, `obox_ext_free_string`):
+
+```rust
+use obox_ext_sdk::{obox_export_extension, ExtensionContext, OboxApi};
+use serde_json::{json, Value};
+
+fn activate(ctx: &mut ExtensionContext, obox: &OboxApi) -> Result<Value, String> {
+    let ext_id = ctx.extension_id.clone();
+    let d = obox.commands.register_command("myExt.ping", move |args| {
+        Ok(json!({ "ok": true, "extensionId": ext_id, "args": args }))
+    });
+    ctx.subscriptions.push(d);
+    Ok(json!({ "ready": true }))
+}
+
+fn deactivate() {
+    // Stop background threads, release caches, close file handles
+}
+
+obox_export_extension!(activate, deactivate);
+```
+
+### Calling `obox.net` and `obox.ai` from Rust
+- `obox.net.fetch(...)`: Calls host proxy-aware HTTP/HTTPS/SOCKS5 network bridge (`net.fetch` host RPC).
+- `obox.ai.chat(...)`: Calls host single-turn AI chat (`ai.chat` host RPC) with optional base64 images.
+- `obox.python.matplotlib.render_png(...)`: Invokes embedded Python 3.14t `obox_py.pyd` directly in-process via `obox-ext-host`.
+
+## 3. Manifest Requirements (`manifest.json`)
+
+```json
+{
+  "id": "my-rust-ext.community",
+  "name": "%ext.name%",
+  "author": "community",
+  "publisher": "community",
+  "version": "1.0.0",
+  "description": "%ext.description%",
+  "icon": "Cpu",
+  "category": "utilities",
+  "runtime": "rust",
+  "target": "win32-x64",
+  "main": "index.dll",
+  "contributes": {
+    "commands": [{ "command": "myExt.ping", "title": "Ping" }]
+  }
+}
+```
+
+Platform binary mapping during `.oix` packaging:
+- `win32-x64`, `win32-arm64` → `main: "index.dll"` (from `index.dll`)
+- `darwin-x64`, `darwin-arm64` → `main: "index.dylib"` (from `libindex.dylib`)
+- `linux-x64`, `linux-arm64` → `main: "index.so"` (from `libindex.so`)
+
+## 4. Latency & Memory Guidelines
+
+- **Keep steady-state RSS tiny**: Use compact flat arrays, interned directory strings, or SQLite (`PRAGMA cache_size = -1024; PRAGMA mmap_size = 0;`) rather than retaining huge HashMaps in RAM.
+- **Cancel stale searches**: For search providers, maintain an `AtomicU64` sequence counter (`SEARCH_SEQ.fetch_add(1)`) and abort older scans immediately when a newer query arrives.
+- **Clean shutdown**: Signal background worker threads via `AtomicBool` in `deactivate()` and join them cleanly.
+
+## 5. 6-Platform GitHub Actions CI Matrix
+
+Always build all 6 targets for cross-platform `.oix` releases:
+- `win32-x64` (`windows-latest`, `x86_64-pc-windows-msvc`)
+- `win32-arm64` (`windows-latest`, `aarch64-pc-windows-msvc`)
+- `darwin-x64` (`macos-15`, `x86_64-apple-darwin`)
+- `darwin-arm64` (`macos-15`, `aarch64-apple-darwin`)
+- `linux-x64` (`ubuntu-latest`, `x86_64-unknown-linux-gnu`)
+- `linux-arm64` (`ubuntu-24.04-arm`, `aarch64-unknown-linux-gnu`)
+
+Always use `macos-15` (never deprecated `macos-14`) and generate `SHA256SUMS.txt` alongside `.oix` artifacts.

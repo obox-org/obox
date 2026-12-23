@@ -22,8 +22,19 @@ import {
   type SettingSchemaContribution,
   type WorkbenchSettings,
 } from '@obox/api';
+import { AiSettingsPanel } from './AiSettingsPanel';
+import { ProxySettingsPanel } from './ProxySettingsPanel';
+import { PythonPackagesPanel } from './PythonPackagesPanel';
 
-type SettingCategory = 'common' | 'appearance' | 'localization' | 'windows' | 'extensions';
+type SettingCategory =
+  | 'common'
+  | 'appearance'
+  | 'localization'
+  | 'windows'
+  | 'proxy'
+  | 'ai'
+  | 'python'
+  | 'extensions';
 
 interface SettingDescriptor {
   key: keyof WorkbenchSettings;
@@ -118,6 +129,9 @@ const SIDEBAR_CATEGORIES: { id: SettingCategory; labelKey: string }[] = [
   { id: 'appearance', labelKey: 'settings.cat.appearance' },
   { id: 'localization', labelKey: 'settings.cat.localization' },
   { id: 'windows', labelKey: 'settings.cat.windows' },
+  { id: 'proxy', labelKey: 'settings.cat.proxy' },
+  { id: 'ai', labelKey: 'settings.cat.ai' },
+  { id: 'python', labelKey: 'settings.cat.python' },
   { id: 'extensions', labelKey: 'settings.cat.extensions' },
 ];
 
@@ -567,6 +581,42 @@ export default function SettingsView() {
 
   const showSearchIndexSection = visibleIndexableProviders.length > 0;
 
+  const showProxyPanel = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      return (
+        'proxy socks5 http https ssl bypass 代理 忽略 证书 プロキシ'.includes(q) ||
+        t('settings.proxy.title').toLowerCase().includes(q) ||
+        t('settings.proxy.desc').toLowerCase().includes(q)
+      );
+    }
+    return !selectedUserExtension && activeCategory === 'proxy';
+  }, [activeCategory, search, selectedUserExtension, t]);
+
+  const showAiPanel = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      return (
+        'ai openai anthropic claude gpt model chat vision context token 模型 对话 上下文'.includes(q) ||
+        t('settings.ai.title').toLowerCase().includes(q) ||
+        t('settings.ai.desc').toLowerCase().includes(q)
+      );
+    }
+    return !selectedUserExtension && activeCategory === 'ai';
+  }, [activeCategory, search, selectedUserExtension, t]);
+
+  const showPythonPanel = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      return (
+        'python pip paramiko numpy pandas matplotlib package library 库 依赖 三方库'.includes(q) ||
+        t('settings.python.title').toLowerCase().includes(q) ||
+        t('settings.python.desc').toLowerCase().includes(q)
+      );
+    }
+    return !selectedUserExtension && activeCategory === 'python';
+  }, [activeCategory, search, selectedUserExtension, t]);
+
   const visibleSettings = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q && selectedUserExtension) {
@@ -674,6 +724,7 @@ export default function SettingsView() {
                     className="h-10 rounded-md border overflow-hidden flex flex-col"
                     style={{
                       backgroundColor: theme.tokens.bg,
+                      backgroundImage: theme.glass ? theme.tokens.glassBackdrop : undefined,
                       borderColor: theme.tokens.border,
                     }}
                   >
@@ -698,6 +749,7 @@ export default function SettingsView() {
                       {rt(theme.label)}
                     </span>
                     <span className="text-[11px] text-[var(--wb-text-muted)] shrink-0">
+                      {theme.glass ? 'Glass · ' : ''}
                       {theme.type === 'dark' ? t('common.dark') : t('common.light')}
                     </span>
                   </div>
@@ -1023,7 +1075,10 @@ export default function SettingsView() {
                 </div>
               ) : visibleSettings.length === 0 &&
                 visibleExtensionSettings.length === 0 &&
-                !showSearchIndexSection ? (
+                !showSearchIndexSection &&
+                !showProxyPanel &&
+                !showAiPanel &&
+                !showPythonPanel ? (
                 <div className="py-12 text-center text-xs text-[var(--wb-text-muted)]">
                   {!search.trim() && selectedUserExtension
                     ? t('settings.userExtensions.noSettings')
@@ -1031,6 +1086,10 @@ export default function SettingsView() {
                 </div>
               ) : (
                 <>
+                  {showProxyPanel && <ProxySettingsPanel />}
+                  {showAiPanel && <AiSettingsPanel />}
+                  {showPythonPanel && <PythonPackagesPanel />}
+
                   {showSearchIndexSection && (
                     <div className="py-5 first:pt-1 flex flex-col gap-3">
                       <div className="min-w-0">
