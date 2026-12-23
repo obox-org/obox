@@ -6,6 +6,7 @@ export interface RawExtensionScanEntry {
   entryFiles: Record<string, string>;
   i18nFiles: Record<string, string>;
   origin: 'system' | 'user';
+  entryBaseUrl?: string;
   error?: string;
 }
 
@@ -14,6 +15,8 @@ export interface ExtensionScanResponse {
   directory: string;
   /** User extensions directory (`~/obox/extensions`) */
   userDirectory: string;
+  /** Loopback HTTP base URL serving Vite-compiled extension static assets (`http://127.0.0.1:<port>/ext-web/<nonce>`) */
+  webBaseUrl?: string;
   entries: RawExtensionScanEntry[];
 }
 
@@ -84,6 +87,7 @@ export interface OboxElectronAPI {
   onLauncherAction: (callback: (payload: LauncherActionPayload) => void) => () => void;
   onLauncherShown: (callback: () => void) => () => void;
   quitApp: () => Promise<void>;
+  restartApp: () => Promise<void>;
   togglePin: () => Promise<boolean>;
   getWindowState: () => Promise<{ isMaximized: boolean; isPinned: boolean; platform: string }>;
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void;
@@ -103,6 +107,14 @@ export interface OboxElectronAPI {
   postMessageToChildWindow: (id: string, message: unknown) => Promise<boolean>;
   listChildWindows: () => Promise<string[]>;
   onChildWindowClosed: (callback: (windowId: string) => void) => () => void;
+
+  // Bottom-right Desktop Reminder / Notification Window API (`obox.window.showNotification`)
+  showNotification: (options: DesktopNotificationOptions) => Promise<{ ok: boolean; id: string }>;
+  closeNotification: (id: string) => Promise<boolean>;
+  resizeNotificationWindow: (width: number, height: number) => Promise<void>;
+  dispatchNotificationAction: (payload: DesktopNotificationActionEvent) => Promise<boolean>;
+  onNotificationUpdate: (callback: (items: DesktopNotificationItem[]) => void) => () => void;
+  onNotificationAction: (callback: (payload: DesktopNotificationActionEvent) => void) => () => void;
 
   // Dialogs, Shell, Clipboard
   showOpenDialog: (
@@ -533,6 +545,42 @@ export interface NativeExtActionOutcome {
   error?: string;
 }
 
+export type NotificationTone = 'info' | 'success' | 'warning' | 'error';
+
+export interface NotificationActionItem {
+  id: string;
+  label: string;
+  primary?: boolean;
+}
+
+export interface DesktopNotificationOptions {
+  id?: string;
+  title?: string;
+  subtitle?: string;
+  body?: string;
+  tone?: NotificationTone;
+  icon?: string;
+  actions?: NotificationActionItem[];
+  customHtml?: string;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  sticky?: boolean;
+  source?: string;
+}
+
+export interface DesktopNotificationItem extends DesktopNotificationOptions {
+  id: string;
+  createdAt: number;
+}
+
+export interface DesktopNotificationActionEvent {
+  id: string;
+  actionId: string;
+  payload?: unknown;
+  source?: string;
+}
+
 export interface OixInstallResponse {
   ok: boolean;
   canceled?: boolean;
@@ -544,6 +592,8 @@ export interface OixInstallResponse {
   manifestRaw?: string;
   entryFiles?: Record<string, string>;
   i18nFiles?: Record<string, string>;
+  isUpdate?: boolean;
+  requiresRestart?: boolean;
   error?: string;
 }
 

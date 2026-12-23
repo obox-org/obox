@@ -125,31 +125,19 @@ Every view MUST cleanly handle all four states:
 
 ---
 
-## 6. Sandboxed HTML Micro-App Theme Sync Contract
+## 6. Sandboxed HTML & Vite-Compiled Micro-App Theme Sync Contract
 
-Standalone HTML extensions (`entry: "ui/index.html"`) run inside `SandboxMicroApp` and MUST synchronize `--wb-*` tokens on load and whenever the user switches themes:
+Standalone HTML (`entry: "ui/index.html"`) and Vite-compiled (`entry: "dist/index.html"`, Vue 3 / React / Svelte) micro-apps run inside `SandboxMicroApp`. obox automatically injects `window.obox` and applies all `--wb-*` CSS variables to `:root` whenever `obox:theme` messages arrive. Extensions may also subscribe programmatically:
 
-```html
-<script>
-  window.addEventListener('message', (event) => {
-    const msg = event.data;
-    if (!msg || msg.type !== 'obox:theme') return;
-    const root = document.documentElement;
-    root.classList.toggle('dark', msg.themeType === 'dark');
-    root.dataset.themeGlass = msg.glass ? 'true' : 'false';
-    const map = {
-      bg: '--wb-bg', surface: '--wb-surface', surfaceElevated: '--wb-surface-elevated',
-      surfaceHover: '--wb-surface-hover', border: '--wb-border', borderStrong: '--wb-border-strong',
-      text: '--wb-text', textSecondary: '--wb-text-secondary', textMuted: '--wb-text-muted',
-      accent: '--wb-accent', accentHover: '--wb-accent-hover', accentFg: '--wb-accent-fg',
-      accentSoft: '--wb-accent-soft', inputBg: '--wb-input-bg',
-    };
-    for (const [k, cssVar] of Object.entries(map)) {
-      if (msg.tokens && msg.tokens[k]) root.style.setProperty(cssVar, msg.tokens[k]);
-    }
-  });
-</script>
+```js
+window.obox?.window?.onDidChangeTheme?.((theme) => {
+  document.documentElement.classList.toggle('dark', theme.themeType === 'dark');
+});
 ```
+
+### Bottom-Right Desktop Notifications (`obox.window.showNotification`)
+- **Fixed Structured Format** (default): Renders a tone-coded left accent bar (`info` / `success` / `warning` / `error`), icon, title, optional subtitle, body text, optional action buttons (`actions: [{ id, label, primary? }]`), and dismiss button anchored cleanly to the bottom-right workArea.
+- **Custom HTML Format** (`customHtml`): Renders inside a sandboxed transparent card (`width`, `height`) with `window.oboxNotification = { id, close(), emitAction(actionId, payload) }` and all `--wb-*` tokens pre-injected so custom reminders match the active workbench theme.
 
 ---
 

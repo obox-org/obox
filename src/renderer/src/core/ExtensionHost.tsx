@@ -91,6 +91,8 @@ export interface WorkbenchContextValue {
   extensionsDirectory: string;
   userExtensionsDirectory: string;
   extensionDiagnostics: ExtensionLoadDiagnostic[];
+  restartRequiredExtIds: string[];
+  restartApp: () => Promise<void>;
   rescanLocalExtensions: (silent?: boolean) => Promise<void>;
 
   activityBarItems: ActivityBarContribution[];
@@ -289,6 +291,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   // Only the workbench and launcher need all command providers. A floating app
   // needs its own activation and the installed themes, even in standalone mode.
   const windowExtensions = useMemo(() => {
+    if (windowHash === '#notification') {
+      return extState.enabledExtensions.filter(({ manifest }) =>
+        Boolean(manifest.contributes?.themes?.length),
+      );
+    }
     const appId = windowHash.startsWith('#window?')
       ? new URLSearchParams(windowHash.slice('#window?'.length)).get('appId')
       : null;
@@ -339,7 +346,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (
       typeof window !== 'undefined' &&
-      (window.location.hash === '#launcher' || window.location.hash.startsWith('#window?'))
+      (window.location.hash === '#launcher' ||
+        window.location.hash === '#notification' ||
+        window.location.hash.startsWith('#window?'))
     ) {
       return;
     }
@@ -356,7 +365,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (
       typeof window !== 'undefined' &&
-      (window.location.hash === '#launcher' || window.location.hash.startsWith('#window?'))
+      (window.location.hash === '#launcher' ||
+        window.location.hash === '#notification' ||
+        window.location.hash.startsWith('#window?'))
     ) {
       return;
     }
@@ -379,7 +390,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (
       typeof window !== 'undefined' &&
-      (window.location.hash === '#launcher' || window.location.hash.startsWith('#window?'))
+      (window.location.hash === '#launcher' ||
+        window.location.hash === '#notification' ||
+        window.location.hash.startsWith('#window?'))
     ) {
       return;
     }
@@ -504,9 +517,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     const unsubChildClosed = electronBridge.onChildWindowClosed((windowId) => {
       oboxRuntime.notifyNativeChildClosed(windowId);
     });
+    const unsubNotifAction = electronBridge.onNotificationAction((event) => {
+      oboxRuntime.notifyNotificationAction(event);
+    });
     return () => {
       disposables.forEach((d) => d.dispose());
       unsubChildClosed();
+      unsubNotifAction();
     };
   }, [electronBridge, oboxApi, oboxRuntime]);
 

@@ -1,16 +1,23 @@
 /**
- * obox — Loopback-Only Internal Host Bridge for Native Rust & Python Extensions
+ * obox — Loopback-Only Internal Host Bridge & Vite Extension Asset Server
  *
- * Binds strictly to 127.0.0.1 on an ephemeral port with a per-process cryptographic token so
- * native Rust (`obox-ext-host`) and Python (`obox_ext_sdk.py`) extensions can invoke
- * `obox.net.fetch`, `obox.net.getProxyConfig`, `obox.ai.chat`, `obox.ai.getConfig`,
- * `obox.ai.listModels`, and `obox.python.listPackages` through the main process:
- *  - Global proxy settings (HTTP/HTTPS/SOCKS5, strictSSL, bypassList) apply automatically.
- *  - `ai.apiKey` stays strictly inside the main process and is never exposed to extensions.
+ * Binds strictly to 127.0.0.1 on an ephemeral port with two scoped capabilities:
+ *  1. Native Host RPC (requires per-process `X-Obox-Bridge-Token` header):
+ *     `obox.net.fetch`, `obox.net.getProxyConfig`, `obox.ai.chat`, `obox.ai.getConfig`,
+ *     `obox.ai.listModels`, `obox.python.listPackages`, `obox.window.showNotification`,
+ *     and `obox.window.closeNotification`.
+ *  2. Extension Static Asset Server (`/ext-web/<sessionNonce>/<origin>/<folderName>/<relPath>`):
+ *     Serves Vite-compiled extension directories (`dist/index.html`, `dist/assets/*.js`,
+ *     `dist/assets/*.css`, fonts, images) with strict path confinement, blocking `data/`
+ *     access, rewriting Vite root-relative `/assets/` links automatically, and injecting
+ *     the `window.obox` sandbox bridge into `.html` documents.
  */
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
+import { injectOboxShim } from '../../shared/sandboxShim';
 import { listPythonPackages } from '../python/pyRuntime';
 import type { ElectronModule } from '../types';
 import {
@@ -21,10 +28,48 @@ import {
 } from './aiService';
 import { getProxyConfig, proxiedFetch, type NetFetchOptions } from './netProxy';
 
+export interface InternalHostBridgeOptions {
+  app?: ElectronModule['app'];
+  systemExtensionsDir?: string;
+  getUserExtensionsDir?: () => string;
+  onShowNotification?: (options: Record<string, unknown>) => Promise<{ ok: boolean; id: string }>;
+  onCloseNotification?: (id: string) => boolean;
+}
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.cjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
 let bridgeServer: http.Server | null = null;
 let bridgeToken: string | null = null;
+let extWebNonce: string | null = null;
+let bridgePort = 0;
+let bridgeOptions: InternalHostBridgeOptions = {};
 
-function readJsonBody(req: http.IncomingMessage, maxBytes = 25 * 1024 * 1024): Promise<Record<string, unknown>> {
+function readJsonBody(
+  req: http.IncomingMessage,
+  maxBytes = 25 * 1024 * 1024,
+): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -62,29 +107,228 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
   res.end(body);
 }
 
-function isAuthorized(req: http.IncomingMessage): boolean {
-  if (!bridgeToken) return false;
-  const header = req.headers['x-obox-bridge-token'];
-  const provided = typeof header === 'string' ? header : '';
-  const a = Buffer.from(provided, 'utf-8');
-  const b = Buffer.from(bridgeToken, 'utf-8');
+function safeTimingEqual(aStr: string, bStr: string): boolean {
+  const a = Buffer.from(aStr, 'utf-8');
+  const b = Buffer.from(bStr, 'utf-8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
 }
 
-export async function startInternalHostBridge(app?: ElectronModule['app']): Promise<void> {
+function isAuthorized(req: http.IncomingMessage): boolean {
+  if (!bridgeToken) return false;
+  const header = req.headers['x-obox-bridge-token'];
+  const provided = typeof header === 'string' ? header : '';
+  return safeTimingEqual(provided, bridgeToken);
+}
+
+/**
+ * Rewrites Vite's default root-relative asset paths (`src="/assets/..."`, `href="/assets/..."`,
+ * `href="/vite.svg"`) to relative `./` paths so Vite-compiled extension frontends load all JS,
+ * CSS, and media assets cleanly regardless of whether `base: './'` was set in `vite.config`.
+ */
+function rewriteViteHtmlAssets(html: string): string {
+  return html.replace(
+    /\b(src|href)=(["'])\/(?!\/|ext-web\/)([^"']*)\2/gi,
+    (_match, attr: string, quote: string, target: string) => `${attr}=${quote}./${target}${quote}`,
+  );
+}
+
+function handleExtensionWebAsset(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  pathname: string,
+): boolean {
+  if (!pathname.startsWith('/ext-web/')) return false;
+  const method = (req.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Method Not Allowed');
+    return true;
+  }
+
+  // Expected: /ext-web/<nonce>/<origin>/<folderName>/<relPath...>
+  const rawSegments = pathname.slice('/ext-web/'.length).split('/');
+  if (rawSegments.length < 4 || !extWebNonce) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
+    return true;
+  }
+
+  const [nonce, origin, encodedFolder, ...encodedRel] = rawSegments;
+  if (!safeTimingEqual(nonce, extWebNonce)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return true;
+  }
+
+  let folderName = '';
+  let relSegments: string[] = [];
+  try {
+    folderName = decodeURIComponent(encodedFolder);
+    relSegments = encodedRel.map((seg) => decodeURIComponent(seg)).filter((seg) => seg.length > 0);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return true;
+  }
+
+  if (
+    !folderName ||
+    folderName.includes('..') ||
+    folderName.includes('/') ||
+    folderName.includes('\\')
+  ) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return true;
+  }
+
+  if (relSegments.length === 0) {
+    relSegments = ['index.html'];
+  }
+  // Never expose persistent `<extensionDir>/data/` (SQLite DBs, secrets, caches) over HTTP
+  if (
+    relSegments[0].toLowerCase() === 'data' ||
+    relSegments.some((seg) => seg === '..' || seg === '.' || seg.includes('\0'))
+  ) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return true;
+  }
+
+  const baseRoot =
+    origin === 'system'
+      ? bridgeOptions.systemExtensionsDir
+      : origin === 'user'
+        ? bridgeOptions.getUserExtensionsDir?.()
+        : undefined;
+  if (!baseRoot) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
+    return true;
+  }
+
+  const resolvedBase = path.resolve(baseRoot);
+  const extDir = path.resolve(resolvedBase, folderName);
+  if (extDir === resolvedBase || !extDir.startsWith(`${resolvedBase}${path.sep}`)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return true;
+  }
+
+  let filePath = path.resolve(extDir, ...relSegments);
+  if (filePath !== extDir && !filePath.startsWith(`${extDir}${path.sep}`)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return true;
+  }
+
+  try {
+    if (!fs.existsSync(filePath)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return true;
+    }
+    let st = fs.statSync(filePath);
+    if (st.isDirectory()) {
+      const dirIndex = path.join(filePath, 'index.html');
+      if (!fs.existsSync(dirIndex) || !fs.statSync(dirIndex).isFile()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return true;
+      }
+      filePath = dirIndex;
+      st = fs.statSync(filePath);
+    }
+    if (!st.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return true;
+    }
+
+    // Verify canonical path does not escape via symlinks
+    const realExtDir = fs.realpathSync(extDir);
+    const realFilePath = fs.realpathSync(filePath);
+    if (!realFilePath.startsWith(`${realExtDir}${path.sep}`)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return true;
+    }
+
+    const ext = path.extname(realFilePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+
+    if (ext === '.html' || ext === '.htm') {
+      const rawHtml = fs.readFileSync(realFilePath, 'utf-8');
+      const finalHtml = injectOboxShim(rewriteViteHtmlAssets(rawHtml));
+      const body = Buffer.from(finalHtml, 'utf-8');
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': String(body.byteLength),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (method === 'HEAD') res.end();
+      else res.end(body);
+      return true;
+    }
+
+    const data = fs.readFileSync(realFilePath);
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Content-Length': String(data.byteLength),
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (method === 'HEAD') res.end();
+    else res.end(data);
+    return true;
+  } catch {
+    res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Internal Error');
+    return true;
+  }
+}
+
+export function getExtensionWebBaseUrl(): string | undefined {
+  if (!bridgeServer || !extWebNonce || bridgePort <= 0) return undefined;
+  return `http://127.0.0.1:${bridgePort}/ext-web/${extWebNonce}`;
+}
+
+export function updateInternalHostBridgeOptions(patch: Partial<InternalHostBridgeOptions>): void {
+  bridgeOptions = { ...bridgeOptions, ...patch };
+}
+
+export async function startInternalHostBridge(
+  options?: ElectronModule['app'] | InternalHostBridgeOptions,
+): Promise<void> {
+  if (options && 'whenReady' in options) {
+    bridgeOptions = { ...bridgeOptions, app: options };
+  } else if (options) {
+    bridgeOptions = { ...bridgeOptions, ...options };
+  }
   if (bridgeServer) return;
+
   bridgeToken = crypto.randomBytes(24).toString('hex');
+  extWebNonce = crypto.randomBytes(16).toString('hex');
 
   const server = http.createServer((req, res) => {
     void (async () => {
+      const pathname = (req.url || '/').split('?')[0];
+
+      // 1. Scoped Vite/HTML extension static assets (authenticated by unguessable 128-bit session nonce)
+      if (pathname.startsWith('/ext-web/')) {
+        handleExtensionWebAsset(req, res, pathname);
+        return;
+      }
+
+      // 2. Native Rust / Python RPC routes (authenticated by X-Obox-Bridge-Token)
       if (!isAuthorized(req)) {
         sendJson(res, 401, { ok: false, error: 'Unauthorized internal bridge request' });
         return;
       }
 
       const method = (req.method || 'GET').toUpperCase();
-      const pathname = (req.url || '/').split('?')[0];
 
       try {
         if (method === 'GET' && pathname === '/net/proxy-config') {
@@ -94,11 +338,11 @@ export async function startInternalHostBridge(app?: ElectronModule['app']): Prom
         if (method === 'POST' && pathname === '/net/fetch') {
           const body = await readJsonBody(req);
           const url = String(body.url ?? '');
-          const options =
+          const fetchOpts =
             body.options && typeof body.options === 'object'
               ? (body.options as NetFetchOptions)
               : {};
-          const result = await proxiedFetch(url, options);
+          const result = await proxiedFetch(url, fetchOpts);
           sendJson(res, 200, result);
           return;
         }
@@ -116,7 +360,9 @@ export async function startInternalHostBridge(app?: ElectronModule['app']): Prom
           const reqPayload: AiChatRequest = {
             prompt: String(body.prompt ?? ''),
             systemPrompt: typeof body.systemPrompt === 'string' ? body.systemPrompt : undefined,
-            images: Array.isArray(body.images) ? (body.images as AiChatRequest['images']) : undefined,
+            images: Array.isArray(body.images)
+              ? (body.images as AiChatRequest['images'])
+              : undefined,
             model: typeof body.model === 'string' ? body.model : undefined,
             maxTokens: typeof body.maxTokens === 'number' ? body.maxTokens : undefined,
             temperature: typeof body.temperature === 'number' ? body.temperature : undefined,
@@ -127,8 +373,27 @@ export async function startInternalHostBridge(app?: ElectronModule['app']): Prom
           return;
         }
         if (method === 'GET' && pathname === '/python/packages') {
-          const result = await listPythonPackages(app);
+          const result = await listPythonPackages(bridgeOptions.app);
           sendJson(res, 200, result);
+          return;
+        }
+        if (method === 'POST' && pathname === '/notification/show') {
+          const body = await readJsonBody(req);
+          if (bridgeOptions.onShowNotification) {
+            const result = await bridgeOptions.onShowNotification(body);
+            sendJson(res, 200, result);
+          } else {
+            sendJson(res, 200, { ok: false, id: '', error: 'Notification handler unavailable' });
+          }
+          return;
+        }
+        if (method === 'POST' && pathname === '/notification/close') {
+          const body = await readJsonBody(req);
+          const id = String(body.id ?? '');
+          const closed = bridgeOptions.onCloseNotification
+            ? bridgeOptions.onCloseNotification(id)
+            : false;
+          sendJson(res, 200, { ok: closed });
           return;
         }
 
@@ -149,6 +414,7 @@ export async function startInternalHostBridge(app?: ElectronModule['app']): Prom
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
       if (addr && typeof addr === 'object') {
+        bridgePort = addr.port;
         process.env.OBOX_HOST_BRIDGE_URL = `http://127.0.0.1:${addr.port}`;
         process.env.OBOX_HOST_BRIDGE_TOKEN = bridgeToken ?? '';
       }
@@ -169,6 +435,9 @@ export function disposeInternalHostBridge(): void {
     bridgeServer = null;
   }
   bridgeToken = null;
+  extWebNonce = null;
+  bridgePort = 0;
+  bridgeOptions = {};
   delete process.env.OBOX_HOST_BRIDGE_URL;
   delete process.env.OBOX_HOST_BRIDGE_TOKEN;
 }

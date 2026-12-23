@@ -55,10 +55,10 @@ export function buildExtensionContext(params: {
   const extensionName = manifest.extensionName ?? manifest.folderName ?? manifest.id;
   const extensionPath = manifest.installPath ?? `./extensions/${manifest.folderName ?? extensionName}`;
   const extensionUri = Uri.file(extensionPath);
-  const globalStoragePath = `~/obox/storage/${manifest.id}`;
-  const globalStorageUri = Uri.file(globalStoragePath);
-  const logPath = `~/obox/logs/${manifest.id}`;
-  const logUri = Uri.file(logPath);
+  const globalStorageUri = Uri.joinPath(extensionUri, 'data');
+  const globalStoragePath = globalStorageUri.fsPath;
+  const logUri = Uri.joinPath(globalStorageUri, 'logs');
+  const logPath = logUri.fsPath;
 
   const fallbackInfo: ExtensionInfo = {
     id: manifest.id,

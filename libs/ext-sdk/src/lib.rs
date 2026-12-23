@@ -1241,6 +1241,46 @@ pub struct OpenNewWindowOptions {
     pub html: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationAction {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowNotificationOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<NotificationAction>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_html: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sticky: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct OboxWindowHandle {
     pub id: String,
@@ -1574,6 +1614,31 @@ impl WindowApi {
         host_rpc("window.closeWindow", json!({ "windowId": window_id }))?;
         self.on_did_close_window.fire(&window_id.to_string());
         Ok(())
+    }
+
+    /// Shows a bottom-right desktop notification (fixed structured format or custom HTML UI).
+    pub fn show_notification(&self, options: &ShowNotificationOptions) -> Result<String, String> {
+        let payload = serde_json::to_value(options).map_err(|e| e.to_string())?;
+        let resp = host_rpc("window.showNotification", payload)?;
+        if resp.get("ok").and_then(Value::as_bool) == Some(false) {
+            return Err(resp
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("Failed to show desktop notification")
+                .to_string());
+        }
+        Ok(resp
+            .get("id")
+            .and_then(Value::as_str)
+            .map(String::from)
+            .or_else(|| options.id.clone())
+            .unwrap_or_default())
+    }
+
+    /// Closes an active bottom-right desktop notification by ID.
+    pub fn close_notification(&self, id: &str) -> Result<bool, String> {
+        let resp = host_rpc("window.closeNotification", json!({ "id": id }))?;
+        Ok(resp.get("ok").and_then(Value::as_bool).unwrap_or(true))
     }
 }
 

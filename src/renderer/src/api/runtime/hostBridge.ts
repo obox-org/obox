@@ -9,6 +9,7 @@ import type {
   WorkbenchSettings,
 } from '../../core/types';
 import type {
+  DesktopNotificationActionEvent,
   DynamicStatusBarRecord,
   ExtensionContext,
   ExtensionInfo,
@@ -98,5 +99,6 @@ export interface OboxRuntimeController {
   fireAppsChanged: () => void;
   fireWindowStateChanged: (state: WindowState) => void;
   notifyNativeChildClosed: (windowId: string) => void;
+  notifyNotificationAction: (event: DesktopNotificationActionEvent) => void;
   getOutputChannels: () => OutputChannel[];
 }

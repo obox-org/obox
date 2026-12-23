@@ -5,6 +5,7 @@ import { ActivityBar } from './components/ActivityBar';
 
 const ExtensionDebugPanel = lazy(() => import('./components/ExtensionDebugPanel'));
 import { CommandPalette } from './components/CommandPalette';
+import { NotificationCenterWindow } from './components/NotificationCenterWindow';
 import { OboxApiOverlays } from './components/OboxApiOverlays';
 import { QuickLauncherBar } from './components/QuickLauncherBar';
 import { SandboxMicroApp } from './components/SandboxMicroApp';
@@ -180,6 +181,7 @@ function OboxWorkbenchShell() {
 
   const routeMode = useMemo(() => {
     if (locationHash === '#launcher') return { type: 'launcher' as const };
+    if (locationHash === '#notification') return { type: 'notification' as const };
     if (locationHash.startsWith('#window?')) {
       const params = new URLSearchParams(locationHash.slice('#window?'.length));
       const appId = params.get('appId');
@@ -198,6 +200,10 @@ function OboxWorkbenchShell() {
 
   if (routeMode.type === 'launcher') {
     return <QuickLauncherBar standalone />;
+  }
+
+  if (routeMode.type === 'notification') {
+    return <NotificationCenterWindow mode="window" />;
   }
 
   if (routeMode.type === 'child') {
@@ -341,6 +347,9 @@ function OboxWorkbenchShell() {
           ))}
         </div>
       )}
+
+      {/* Web preview bottom-right desktop notifications overlay */}
+      {!electronBridge.isElectron && <NotificationCenterWindow mode="overlay" />}
     </div>
   );
 }

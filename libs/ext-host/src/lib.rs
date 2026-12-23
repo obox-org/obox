@@ -269,11 +269,42 @@ fn resolve_ext_db_path(state: &ActiveCallState, params: &Value) -> Result<PathBu
     } else {
         return Err("Extension directory is not configured for local SQLite storage".to_string());
     };
-    let db_name = params
-        .get("dbName")
-        .and_then(Value::as_str)
-        .unwrap_or("data.db");
-    Ok(PathBuf::from(base_str).join(sanitize_db_filename(db_name)))
+    let db_name = sanitize_db_filename(
+        params
+            .get("dbName")
+            .and_then(Value::as_str)
+            .unwrap_or("data.db"),
+    );
+    let base_dir = PathBuf::from(base_str);
+    let already_data_dir = base_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().eq_ignore_ascii_case("data"))
+        .unwrap_or(false);
+    let data_dir = if already_data_dir {
+        base_dir.clone()
+    } else {
+        base_dir.join("data")
+    };
+    let _ = fs::create_dir_all(&data_dir);
+    let db_path = data_dir.join(&db_name);
+
+    // Auto-migrate legacy `<extensionDir>/<dbName>` -> `<extensionDir>/data/<dbName>`
+    if !already_data_dir {
+        let legacy_path = base_dir.join(&db_name);
+        if legacy_path.exists() && !db_path.exists() {
+            if fs::rename(&legacy_path, &db_path).is_ok() {
+                for suffix in ["-wal", "-shm"] {
+                    let legacy_sidecar = PathBuf::from(format!("{}{}", legacy_path.display(), suffix));
+                    let next_sidecar = PathBuf::from(format!("{}{}", db_path.display(), suffix));
+                    if legacy_sidecar.exists() && !next_sidecar.exists() {
+                        let _ = fs::rename(&legacy_sidecar, &next_sidecar);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(db_path)
 }
 
 fn fuzzy_score(query_lower: &str, haystack_lower: &str) -> Option<f64> {
@@ -973,12 +1004,34 @@ unsafe extern "C" fn host_call_trampoline(
             }
             "python.listPackages" => call_internal_host_bridge("GET", "/python/packages", None),
 
-            // ---------------- Network (Auto-Proxied) & Single-Turn AI ----------------
+            // ---------------- Network (Auto-Proxied), Single-Turn AI & Desktop Notifications ----------------
             "net.fetch" => call_internal_host_bridge("POST", "/net/fetch", Some(&params)),
             "net.getProxyConfig" => call_internal_host_bridge("GET", "/net/proxy-config", None),
             "ai.chat" => call_internal_host_bridge("POST", "/ai/chat", Some(&params)),
             "ai.getConfig" => call_internal_host_bridge("GET", "/ai/config", None),
             "ai.listModels" => call_internal_host_bridge("GET", "/ai/models", None),
+            "window.showNotification" => {
+                if std::env::var("OBOX_HOST_BRIDGE_URL").is_ok() {
+                    call_internal_host_bridge("POST", "/notification/show", Some(&params))
+                } else {
+                    state.host_calls.push(NativeHostCall {
+                        method: method.clone(),
+                        params_json: params_str.clone(),
+                    });
+                    json!({ "ok": true, "id": params.get("id").cloned().unwrap_or_else(|| json!("")) })
+                }
+            }
+            "window.closeNotification" => {
+                if std::env::var("OBOX_HOST_BRIDGE_URL").is_ok() {
+                    call_internal_host_bridge("POST", "/notification/close", Some(&params))
+                } else {
+                    state.host_calls.push(NativeHostCall {
+                        method: method.clone(),
+                        params_json: params_str.clone(),
+                    });
+                    json!({ "ok": true })
+                }
+            }
 
             // ---------------- Debug Runtime Metrics ----------------
             "debug.getRuntimeMetrics" => json!({

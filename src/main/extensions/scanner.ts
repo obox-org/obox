@@ -113,19 +113,33 @@ export function scanExtensionsDirectoryOnDisk(
       const resolvedExtDir = path.resolve(extensionDir);
       for (const appDef of parsed?.contributes?.apps ?? []) {
         if (typeof appDef.entry === 'string' && appDef.entry.trim()) {
-          const resolvedEntry = path.resolve(resolvedExtDir, appDef.entry);
-          if (
-            resolvedEntry.startsWith(`${resolvedExtDir}${path.sep}`) &&
-            fs.existsSync(resolvedEntry) &&
-            fs.statSync(resolvedEntry).isFile()
-          ) {
-            entryFiles[appDef.entry] = fs.readFileSync(resolvedEntry, 'utf-8');
+          const cleanedEntry = appDef.entry.trim().replace(/^\.\//, '').replace(/\/+$/, '');
+          const resolvedEntry = path.resolve(resolvedExtDir, cleanedEntry);
+          if (resolvedEntry.startsWith(`${resolvedExtDir}${path.sep}`) && fs.existsSync(resolvedEntry)) {
+            const st = fs.statSync(resolvedEntry);
+            if (st.isFile()) {
+              entryFiles[cleanedEntry] = fs.readFileSync(resolvedEntry, 'utf-8');
+            } else if (st.isDirectory()) {
+              const dirIndex = path.join(resolvedEntry, 'index.html');
+              if (fs.existsSync(dirIndex) && fs.statSync(dirIndex).isFile()) {
+                entryFiles[`${cleanedEntry}/index.html`] = fs.readFileSync(dirIndex, 'utf-8');
+              }
+            }
           }
         }
       }
 
+      const defaultDistIndex = path.join(resolvedExtDir, 'dist', 'index.html');
+      if (
+        !entryFiles['dist/index.html'] &&
+        fs.existsSync(defaultDistIndex) &&
+        fs.statSync(defaultDistIndex).isFile()
+      ) {
+        entryFiles['dist/index.html'] = fs.readFileSync(defaultDistIndex, 'utf-8');
+      }
+
       const defaultIndex = path.join(resolvedExtDir, 'index.html');
-      if (!entryFiles['index.html'] && fs.existsSync(defaultIndex)) {
+      if (!entryFiles['index.html'] && fs.existsSync(defaultIndex) && fs.statSync(defaultIndex).isFile()) {
         entryFiles['index.html'] = fs.readFileSync(defaultIndex, 'utf-8');
       }
 

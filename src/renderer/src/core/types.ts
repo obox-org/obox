@@ -67,6 +67,8 @@ export interface AppContribution {
   entry?: string;
   component?: ComponentType<MicroAppProps>;
   remoteUrl?: string;
+  /** Loopback HTTP URL serving Vite-compiled extension bundles (dist/index.html + assets) */
+  localBundleUrl?: string;
   inlineHtml?: string;
   i18nBundles?: Partial<Record<LocaleCode, Record<string, string>>>;
   /** Automatically attached by the host from the owning extension */
@@ -243,6 +245,8 @@ export interface ExtensionManifest {
   system?: boolean;
   /** Core system extensions (`apps`, `extensions`, `settings`) cannot be disabled/uninstalled */
   locked?: boolean;
+  /** True when installing/updating this extension requires restarting obox */
+  requiresRestart?: boolean;
   /** Extension-scoped i18n bundles loaded from `i18n/<locale>.json` */
   i18nBundles?: Partial<Record<LocaleCode, Record<string, string>>>;
   contributes: ExtensionContributes;

@@ -4,6 +4,7 @@ import {
   FileArchive,
   PackagePlus,
   RefreshCw,
+  RotateCw,
   Search,
   ShieldAlert,
   Trash2,
@@ -23,6 +24,8 @@ export default function ExtensionsView() {
     extensionsDirectory,
     userExtensionsDirectory,
     extensionDiagnostics,
+    restartRequiredExtIds,
+    restartApp,
     rescanLocalExtensions,
     electronBridge,
     openApp,
@@ -41,9 +44,10 @@ export default function ExtensionsView() {
 
   const [isDragging, setIsDragging] = useState(false);
   const [oixStatus, setOixStatus] = useState<{
-    tone: 'error' | 'success';
+    tone: 'error' | 'success' | 'warning';
     message: string;
     extensionId?: string;
+    requiresRestart?: boolean;
   } | null>(null);
   const oixInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -83,9 +87,12 @@ export default function ExtensionsView() {
       });
     } else {
       setOixStatus({
-        tone: 'success',
-        message: t('ext.oix.installedSuccess', { name: res.extensionId ?? file.name }),
+        tone: res.requiresRestart ? 'warning' : 'success',
+        message: res.requiresRestart
+          ? t('ext.oix.installedRestartRequired', { name: res.extensionId ?? file.name })
+          : t('ext.oix.installedSuccess', { name: res.extensionId ?? file.name }),
         extensionId: res.extensionId,
+        requiresRestart: res.requiresRestart,
       });
       if (res.extensionId) {
         setSelectedId(res.extensionId);
@@ -105,9 +112,12 @@ export default function ExtensionsView() {
         });
       } else {
         setOixStatus({
-          tone: 'success',
-          message: t('ext.oix.installedSuccess', { name: res.extensionId ?? '' }),
+          tone: res.requiresRestart ? 'warning' : 'success',
+          message: res.requiresRestart
+            ? t('ext.oix.installedRestartRequired', { name: res.extensionId ?? '' })
+            : t('ext.oix.installedSuccess', { name: res.extensionId ?? '' }),
           extensionId: res.extensionId,
+          requiresRestart: res.requiresRestart,
         });
         if (res.extensionId) {
           setSelectedId(res.extensionId);
@@ -122,9 +132,21 @@ export default function ExtensionsView() {
     <div className="h-full flex bg-[var(--wb-bg)] text-[var(--wb-text)] overflow-hidden">
       <aside className="w-80 lg:w-96 shrink-0 flex flex-col border-r border-[var(--wb-border)] bg-[var(--wb-sidebar)]">
         <div className="p-4 border-b border-[var(--wb-border)] flex flex-col gap-3">
-          <div>
-            <h1 className="text-base font-semibold tracking-tight">{t('ext.title')}</h1>
-            <p className="text-xs text-[var(--wb-text-muted)] mt-0.5">{t('ext.subtitle')}</p>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h1 className="text-base font-semibold tracking-tight">{t('ext.title')}</h1>
+              <p className="text-xs text-[var(--wb-text-muted)] mt-0.5">{t('ext.subtitle')}</p>
+            </div>
+            {restartRequiredExtIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void restartApp()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-amber-500 text-neutral-950 hover:bg-amber-400 transition-colors shrink-0 cursor-pointer"
+              >
+                <RotateCw className="w-3 h-3" />
+                {t('ext.restartApp')}
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[var(--wb-bg)] border border-[var(--wb-border)]">
@@ -262,6 +284,7 @@ export default function ExtensionsView() {
             getKey={(rec) => rec.manifest.id}
             renderItem={(rec) => {
               const active = selectedRecord?.manifest.id === rec.manifest.id;
+              const needsRestart = restartRequiredExtIds.includes(rec.manifest.id);
               return (
                 <button
                   type="button"
@@ -285,39 +308,44 @@ export default function ExtensionsView() {
                     <p className="text-[11px] text-[var(--wb-text-secondary)] line-clamp-1 mt-0.5">
                       {rt(rec.manifest.description)}
                     </p>
-                    <div className="text-[11px] text-[var(--wb-text-muted)] mt-1 flex items-center gap-1.5 font-mono truncate">
-                      <span className="truncate">
-                        {rec.manifest.system ? t('ext.systemLabel') : t('ext.userLabel')}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">
-                        {rec.manifest.runtime === 'rust'
-                          ? t('ext.runtime.rust')
-                          : rec.manifest.runtime === 'python'
-                            ? t('ext.runtime.python')
-                            : t('ext.runtime.js')}
-                      </span>
-                      {rec.manifest.target && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate">{rec.manifest.target}</span>
-                        </>
-                      )}
-                      <span aria-hidden="true">·</span>
+                    <div className="text-[11px] text-[var(--wb-text-muted)] mt-1 flex items-center justify-between gap-2 font-mono">
+                      <div className="min-w-0 flex items-center gap-1.5 truncate">
+                        <span className="truncate">
+                          {rec.manifest.system ? t('ext.systemLabel') : t('ext.userLabel')}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate">
+                          {rec.manifest.runtime === 'rust'
+                            ? t('ext.runtime.rust')
+                            : rec.manifest.runtime === 'python'
+                              ? t('ext.runtime.python')
+                              : t('ext.runtime.js')}
+                        </span>
+                        {rec.manifest.target && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{rec.manifest.target}</span>
+                          </>
+                        )}
+                      </div>
                       <span
-                        className={
-                          rec.manifest.locked
-                            ? 'text-[var(--wb-text-secondary)]'
-                            : rec.enabled
-                              ? 'text-emerald-500'
-                              : 'text-[var(--wb-text-muted)]'
-                        }
+                        className={`shrink-0 ml-auto font-sans font-medium ${
+                          needsRestart
+                            ? 'text-amber-500'
+                            : rec.manifest.locked
+                              ? 'text-[var(--wb-text-secondary)]'
+                              : rec.enabled
+                                ? 'text-emerald-500'
+                                : 'text-[var(--wb-text-muted)]'
+                        }`}
                       >
-                        {rec.manifest.locked
-                          ? t('ext.coreLocked')
-                          : rec.enabled
-                            ? t('ext.enabledState')
-                            : t('ext.disabledState')}
+                        {needsRestart
+                          ? t('ext.restartRequired')
+                          : rec.manifest.locked
+                            ? t('ext.coreLocked')
+                            : rec.enabled
+                              ? t('ext.enabledState')
+                              : t('ext.disabledState')}
                       </span>
                     </div>
                   </div>
@@ -386,29 +414,45 @@ export default function ExtensionsView() {
                 className={`px-4 py-3 rounded-lg border text-xs flex items-center justify-between gap-3 ${
                   oixStatus.tone === 'error'
                     ? 'border-red-500/40 bg-red-500/10 text-red-400'
-                    : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : oixStatus.tone === 'warning'
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-400'
+                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
                   {oixStatus.tone === 'error' ? (
                     <AlertCircle className="w-4 h-4 shrink-0" />
+                  ) : oixStatus.tone === 'warning' ? (
+                    <RotateCw className="w-4 h-4 shrink-0" />
                   ) : (
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                   )}
                   <span className="break-all">{oixStatus.message}</span>
                 </div>
-                {oixStatus.tone === 'success' && oixStatus.extensionId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(oixStatus.extensionId!);
-                      setTab('installed');
-                    }}
-                    className="px-3 py-1 rounded-md border border-emerald-500/40 hover:bg-emerald-500/20 text-xs font-medium shrink-0 cursor-pointer"
-                  >
-                    {isZh ? '查看扩展' : 'Inspect'}
-                  </button>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {oixStatus.requiresRestart && (
+                    <button
+                      type="button"
+                      onClick={() => void restartApp()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-amber-500 text-neutral-950 hover:bg-amber-400 text-xs font-semibold cursor-pointer"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                      {t('ext.restartApp')}
+                    </button>
+                  )}
+                  {oixStatus.tone !== 'error' && oixStatus.extensionId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(oixStatus.extensionId!);
+                        setTab('installed');
+                      }}
+                      className="px-3 py-1 rounded-md border border-current/35 hover:bg-white/10 text-xs font-medium cursor-pointer"
+                    >
+                      {isZh ? '查看扩展' : 'Inspect'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -449,6 +493,22 @@ npm run pack:oix -- <extensionName>`}
           </div>
         ) : selectedRecord ? (
           <div className="max-w-4xl mx-auto p-6 flex flex-col gap-6">
+            {restartRequiredExtIds.length > 0 && (
+              <div className="px-4 py-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <RotateCw className="w-4 h-4 shrink-0" />
+                  <span>{t('ext.restartBanner', { count: restartRequiredExtIds.length })}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void restartApp()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 text-neutral-950 hover:bg-amber-400 text-xs font-semibold shrink-0 cursor-pointer"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  {t('ext.restartApp')}
+                </button>
+              </div>
+            )}
             <div className="flex items-start justify-between gap-4 pb-5 border-b border-[var(--wb-border)] flex-wrap">
               <div className="flex items-start gap-4 min-w-0">
                 <div className="w-14 h-14 rounded-xl bg-[var(--wb-surface)] border border-[var(--wb-border)] flex items-center justify-center text-[var(--wb-accent)] shrink-0">
@@ -499,6 +559,16 @@ npm run pack:oix -- <extensionName>`}
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
+                {restartRequiredExtIds.includes(selectedRecord.manifest.id) && (
+                  <button
+                    type="button"
+                    onClick={() => void restartApp()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-amber-500 text-neutral-950 hover:bg-amber-400 transition-colors cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    {t('ext.restartApp')}
+                  </button>
+                )}
                 {selectedRecord.manifest.locked ? (
                   <span className="text-xs text-[var(--wb-text-muted)] px-3 py-1.5 border border-[var(--wb-border)] rounded-md">
                     {t('ext.coreLocked')}

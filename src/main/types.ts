@@ -10,6 +10,7 @@ export interface ElectronBrowserWindow {
   close: () => void;
   destroy: () => void;
   show: () => void;
+  showInactive?: () => void;
   hide: () => void;
   isVisible: () => boolean;
   focus: () => void;
@@ -81,6 +82,7 @@ export interface ElectronModule {
     };
     on: (event: string, listener: (...args: unknown[]) => void) => void;
     quit: () => void;
+    relaunch?: (options?: { args?: string[]; execPath?: string }) => void;
     exit?: (exitCode?: number) => void;
     requestSingleInstanceLock?: () => boolean;
     setAppUserModelId?: (id: string) => void;
@@ -162,7 +164,44 @@ export interface RawScannedExtensionEntry {
   entryFiles: Record<string, string>;
   i18nFiles: Record<string, string>;
   origin: 'system' | 'user';
+  entryBaseUrl?: string;
   error?: string;
+}
+
+export type NotificationTone = 'info' | 'success' | 'warning' | 'error';
+
+export interface NotificationActionItem {
+  id: string;
+  label: string;
+  primary?: boolean;
+}
+
+export interface DesktopNotificationOptions {
+  id?: string;
+  title?: string;
+  subtitle?: string;
+  body?: string;
+  tone?: NotificationTone;
+  icon?: string;
+  actions?: NotificationActionItem[];
+  customHtml?: string;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  sticky?: boolean;
+  source?: string;
+}
+
+export interface DesktopNotificationItem extends DesktopNotificationOptions {
+  id: string;
+  createdAt: number;
+}
+
+export interface DesktopNotificationActionEvent {
+  id: string;
+  actionId: string;
+  payload?: unknown;
+  source?: string;
 }
 
 export interface ChildWindowOpenOptions {

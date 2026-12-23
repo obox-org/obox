@@ -202,6 +202,17 @@ function replayNativeHostCalls(
         void oboxApi.window.showErrorMessage(String(params.message ?? ''), ...items);
         break;
       }
+      case 'window.showNotification': {
+        void oboxApi.window.showNotification(
+          params as unknown as Parameters<OboxAPI['window']['showNotification']>[0],
+        );
+        break;
+      }
+      case 'window.closeNotification': {
+        const id = String(params.id ?? '');
+        if (id) void oboxApi.window.closeNotification(id);
+        break;
+      }
       case 'window.setStatusBarMessage': {
         const text = String(params.text ?? '');
         const timeout =

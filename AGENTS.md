@@ -19,9 +19,9 @@ This file defines the architectural boundaries, memory/performance invariants, s
 
 | Layer | Path | Responsibility |
 | :--- | :--- | :--- |
-| **Electron Main** | `src/main/` | Process lifecycle, single-instance lock, system tray, quick launcher (`#launcher`), child/floating windows, IPC handlers (`src/main/ipc/`), native Rust N-API loader (`src/main/native/`), embedded Python 3.14t + `pip` manager (`src/main/python/`), proxy engine (`src/main/system/netProxy.ts`), and single-turn AI service (`src/main/system/aiService.ts`). |
+| **Electron Main** | `src/main/` | Process lifecycle, single-instance lock, system tray, quick launcher (`#launcher`), bottom-right desktop notification window (`#notification`), child/floating windows, IPC handlers (`src/main/ipc/`), native Rust N-API loader (`src/main/native/`), embedded Python 3.14t + `pip` manager (`src/main/python/`), proxy engine (`src/main/system/netProxy.ts`), single-turn AI service (`src/main/system/aiService.ts`), and loopback host bridge + Vite extension static asset server (`src/main/system/internalBridge.ts`). |
 | **Preload Bridge** | `src/preload/` | Context-isolated `window.electronAPI` bridge (`sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`). |
-| **Renderer & SDK** | `src/renderer/src/` | Workbench shell, `ExtensionHost`, theme engine (`core/themes.ts`), i18n (`core/i18n.ts`), sandboxed micro-app iframe RPC (`components/sandboxRpc.ts`), and `@obox/api` (`src/renderer/src/api/`). |
+| **Renderer & SDK** | `src/renderer/src/` | Workbench shell, `ExtensionHost`, theme engine (`core/themes.ts`), i18n (`core/i18n.ts`), sandboxed HTML & Vite micro-app iframe RPC (`components/SandboxMicroApp.tsx`, `components/sandboxRpc.ts`), bottom-right notification renderer (`components/NotificationCenterWindow.tsx`), and `@obox/api` (`src/renderer/src/api/`). |
 | **Rust Native Core** | `libs/` | `obox-napi` (N-API host addon), `obox-ext-host` (C-ABI native extension loader), `obox-ext-sdk` (Rust extension SDK), `obox-tasks`, `obox-render`, `obox-py` (PyO3 `.pyd`/`.so` bridge), and `obox-wasm`. |
 | **Python Runtime & SDK** | `python/` | Embedded Python 3.14t (`python/3.14t/`, preloaded with `pip`, `paramiko`, `numpy`, `pandas`, `matplotlib`) and `python/obox_ext_sdk.py` (Python extension SDK with full `@obox/api` parity). |
 | **Agent Skills** | `.agents/skills/` | Task-specific skill playbooks for building JS/TS, Rust, Python, Theme, and UI-compliant obox extensions. |
@@ -36,7 +36,10 @@ This file defines the architectural boundaries, memory/performance invariants, s
   - **List Virtualization**: Any list exceeding ~40 rows MUST use `VirtualList` (from `@obox/api`) or equivalent windowing.
   - **On-Demand Media**: Images/canvases MUST load lazily and release offscreen buffers (`LazyImage`, `useOffscreenCanvasRelease`).
   - **Bounded State & Cleanup**: Cap caches/log rings; always dispose timers, `EventEmitter` subscriptions, `ResizeObserver`, and `window` listeners on unmount / `deactivate()`.
-- **Transparent Quick Launcher**: `#launcher` uses `transparent: true`, `frame: false`, and `color-scheme: normal` so rounded corners render cleanly without opaque rectangular edge fills.
+- **Transparent Quick Launcher & Notification Window**: `#launcher` and `#notification` use `transparent: true`, `frame: false`, and never toggle `setResizable()` at runtime so rounded corners render cleanly without opaque rectangular edge fills.
+- **Extension Persistent Data Directory (`<extensionDir>/data/`)**: All extension runtime data — SQLite3 databases (`obox.db`), caches, and logs — MUST live under `<extensionDir>/data/`. Updating or reinstalling an `.oix` package MUST NEVER delete `<extensionDir>/data/` (both JS `oixInstaller.ts` and Rust `libs/oix` preserve `data/` and skip any archive entries inside `data/`).
+- **Vite-Compiled Extension Frontends**: Extensions may compile Vue 3 / React / Svelte frontends with Vite into `dist/` (`entry: "dist/index.html"` or `"dist"`). `internalBridge.ts` serves `dist/assets/*.js`, `*.css`, fonts, and images over loopback HTTP with strict `realpath` confinement (blocking `data/`), rewrites root-relative `/assets/` links automatically, and injects `window.obox` + `--wb-*` theme variables.
+- **Extension Install Restart Detection**: When installing or updating an extension that requires a restart (active native `rust`/`python` upgrade or `manifest.requiresRestart === true`), the Extensions UI displays a prominent "Restart App" action backed by `app.relaunch()`.
 
 ---
 

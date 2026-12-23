@@ -12,6 +12,7 @@ Use this skill when creating a new obox extension, adding commands/apps/search p
 - Every user extension MUST have a unique `author` **other than `"obox"`** (e.g. `"community"`, `"acme"`, or your GitHub handle).
 - Canonical extension ID format: `{extensionName}.{author}` (e.g. `json-lens.community`).
 - Installed path at runtime: `~/obox/extensions/{extensionName}.{author}/`.
+- **Persistent Data Directory (`<extensionDir>/data/`)**: All SQLite3 databases (`obox.db`), caches, and logs MUST be stored inside `<extensionDir>/data/` (`context.globalStoragePath`). obox guarantees `<extensionDir>/data/` is **never deleted** when updating or reinstalling an `.oix` package.
 - Never place user extensions inside the core `obox` repository's `./extensions/` directory — host each user extension in its own repository and ship `.oix` archives.
 
 ## 2. Manifest Schema (`manifest.json`)
@@ -63,10 +64,11 @@ Use this skill when creating a new obox extension, adding commands/apps/search p
 - `views` — Embedded workbench views
 - `commands` — Command palette & programmatic commands
 - `statusBar` — Bottom status bar items
-- `apps` — Micro-frontend apps (`entry: "ui/index.html"` or React component)
+- `apps` — Micro-frontend apps (`entry: "ui/index.html"`, Vite-compiled `entry: "dist/index.html"` / `"dist"`, or React component). When compiled with Vite (recommended `base: './'`), obox automatically serves all `dist/assets/*.js`, `*.css`, fonts, and images and injects `window.obox` + `--wb-*` theme variables.
 - `themes` — Color themes (`ThemeContribution[]`)
 - `settings` — Declarative setting schemas surfaced automatically under Settings → Extensions → Your Extension
 - `searchProviders` — Unified search bar & Quick Launcher providers
+- Optional manifest flag: `"requiresRestart": true` displays a prominent "Restart App" button in the Extensions view after install/update (native `rust`/`python` extension updates trigger this automatically).
 
 ## 3. Lifecycle Contract (`extensions.js`)
 
@@ -97,12 +99,12 @@ export function deactivate() {
 | Namespace | Key Methods | Notes |
 | :--- | :--- | :--- |
 | `obox.commands` | `registerCommand`, `executeCommand`, `getCommands` | All commands return `Disposable` on registration. |
-| `obox.window` | `showInformationMessage`, `showWarningMessage`, `showErrorMessage`, `showInputBox`, `showQuickPick`, `openWindow`, `createStatusBarItem`, `createOutputChannel`, `createWebviewPanel` | Reuse window `id` in `openWindow` to avoid duplicate windows. |
+| `obox.window` | `showInformationMessage`, `showWarningMessage`, `showErrorMessage`, `showNotification`, `closeNotification`, `onDidNotificationAction`, `showInputBox`, `showQuickPick`, `openWindow`, `createStatusBarItem`, `createOutputChannel`, `createWebviewPanel` | `showNotification` displays bottom-right desktop reminders in fixed structured format (`title`, `subtitle`, `body`, `tone`, `actions`) OR custom UI (`customHtml`, `width`, `height`). |
 | `obox.workspace` | `getConfiguration(section)`, `fs.readFile/writeFile/stat/readDirectory/createDirectory/delete`, `onDidChangeConfiguration` | Settings sync automatically across windows. |
 | `obox.net` | `fetch(url, options)`, `getProxyConfig()` | **Automatically applies obox Proxy settings** (`http`, `https`, `socks5`, `strictSSL`, `bypassList`). Always prefer `obox.net.fetch` over raw `fetch` for external endpoints. |
 | `obox.ai` | `chat(options)`, `getConfig()`, `listModels()` | **Single-turn only** (no multi-turn history). Supports `prompt`, `systemPrompt`, `images` (base64 data URLs or `{ base64, mediaType }`), `model`, `maxTokens`, `temperature`. Uses configured OpenAI/Anthropic provider & Proxy automatically without exposing raw `apiKey`. |
 | `obox.python` | `exec(code, opts)`, `getRuntimeInfo()`, `listPackages()`, `installPackage(spec)`, `matplotlib.renderPng/renderToCanvas/webaggCommand` | Runs in embedded Python 3.14t (`pip`, `paramiko`, `numpy`, `pandas`, `matplotlib`). |
-| `obox.db` | `open`, `exec`, `run`, `query`, `get`, `close` | Auto-scoped local SQLite3 database inside the extension directory. |
+| `obox.db` | `open`, `exec`, `run`, `query`, `get`, `close` | Auto-scoped local SQLite3 database inside `<extensionDir>/data/` (preserved across extension updates). |
 | `obox.search` | `registerSearchProvider`, `getProviders` | Integrates directly into TitleBar Search & Quick Launcher. |
 | `obox.env` | `language`, `platform`, `clipboard`, `openExternal`, `openPath`, `showItemInFolder`, `launchMstsc` | OS & environment helpers. |
 | `obox.themes` | `getAll`, `getActiveTheme`, `setTheme`, `onDidChangeTheme` | Theme inspection & switching. |
@@ -110,9 +112,9 @@ export function deactivate() {
 | `obox.native` | `getInfo`, `tasks.*`, `render.*`, `compute.*` | Rust N-API background tasks, offscreen RGBA rendering & WASM compute. |
 | `obox.debug` | `log`, `openDevTools`, `toggleDevTools`, `getProcessMetrics` | Diagnostics & Chrome DevTools control. |
 
-### Sandboxed HTML Micro-Apps (`window.obox`)
-Inside `ui/index.html`, obox injects `window.obox` automatically via `sandboxRpc.ts`. Supported namespaces include:
-`window.obox.commands`, `window.obox.window`, `window.obox.env`, `window.obox.db`, `window.obox.python`, `window.obox.net`, `window.obox.ai`, and `window.obox.workspace`.
+### Sandboxed HTML & Vite Micro-Apps (`window.obox`)
+Inside `ui/index.html` or Vite-compiled `dist/index.html`, obox injects `window.obox` automatically. Supported namespaces include:
+`window.obox.commands`, `window.obox.window` (including `showNotification`, `closeNotification`, `onDidNotificationAction`, `onDidChangeTheme`), `window.obox.env`, `window.obox.db`, `window.obox.python`, `window.obox.net`, `window.obox.ai`, and `window.obox.workspace`.
 
 ## 5. Packaging as `.oix`
 

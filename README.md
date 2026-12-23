@@ -42,9 +42,16 @@
 - 官方仿 **iOS 27 拟态玻璃（Liquid Glass）** 主题扩展已在独立仓库发布：
   - **[`obox-org/theme-ios27-glass`](https://github.com/obox-org/theme-ios27-glass/releases)**（包含浅色与深色两套拟态玻璃主题，下载 `v1.0.0` `.oix` 即可安装）
 
-### 6. 极致内存控制与三端扩展生态
+### 6. 扩展运行时增强：数据目录保护、重启提示、右下角提醒与 Vite 前端
+- **扩展数据目录保护 (`<extensionDir>/data/`)**：扩展的 SQLite3 数据库、缓存与日志统一存放在扩展目录内的 `data/` 子目录；升级或重新安装 `.oix` 扩展时严格保留 `data/` 目录不被删除。
+- **安装重启状态检测**：安装或更新需要重启生效的扩展（如已加载的 Rust/Python 原生扩展更新或声明 `requiresRestart: true`）时，扩展管理界面自动在列表与详情页显示「重启应用」按钮并支持一键重启；列表中的「已启用」状态统一右对齐展示。
+- **右下角桌面提醒 API (`obox.window.showNotification`)**：支持透明无边框桌面右下角弹窗提醒，既支持**固定结构化格式**（标题、副标题、正文、语气色条、操作按钮），也支持**自定义 HTML 界面**（`customHtml` + `window.oboxNotification` 交互桥），已在 `@obox/api`、HTML/Vite 沙箱、Rust SDK 与 Python SDK 全量支持。
+- **Vite 编译前端支持**：微应用扩展可直接用 Vue 3 / React / Svelte + Vite 编译输出 `dist/`（`entry: "dist/index.html"`），加载时由本机环回静态资源服务自动加载 `dist/assets/*.js`、`*.css` 等全部静态资源，并自动注入 `window.obox` 与 `--wb-*` 主题变量。
+
+### 7. 极致内存控制与三端扩展生态
 - 严格限制 V8 堆内存上限、启用独立窗口复用、离屏图片/Canvas 释放、状态缓存裁剪与长列表虚拟化。
-- 独立无边框透明快捷搜索窗（`#launcher`），支持可插拔搜索提供者扩展：
+- 独立无边框透明快捷搜索窗（`#launcher`），支持可插拔搜索提供者与微应用扩展：
+  - 待办微应用（Rust + Vue 3 + Vite + SQLite3）：[`obox-org/todo`](https://github.com/obox-org/todo/releases)
   - 文件搜索：[`obox-org/file-search`](https://github.com/obox-org/file-search/releases)
   - 应用查找：[`obox-org/app-search`](https://github.com/obox-org/app-search/releases)
   - Matplotlib 示例扩展：[`matplotlib-examples-node`](https://github.com/obox-org/matplotlib-examples-node) / [`matplotlib-examples-py`](https://github.com/obox-org/matplotlib-examples-py) / [`matplotlib-examples-rust`](https://github.com/obox-org/matplotlib-examples-rust)

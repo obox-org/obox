@@ -150,6 +150,7 @@ export function parseExtensionManifest(
     extensionDir?: string;
     entryFiles?: Record<string, string>;
     i18nFiles?: Record<string, string>;
+    entryBaseUrl?: string;
     defaultSource?: ExtensionSource;
   } = {},
 ): ExtensionManifest {
@@ -158,6 +159,7 @@ export function parseExtensionManifest(
     extensionDir,
     entryFiles = {},
     i18nFiles,
+    entryBaseUrl,
     defaultSource = 'dynamic',
   } = options;
   const raw = JSON.parse(manifestRaw) as Record<string, unknown>;
@@ -284,24 +286,59 @@ export function parseExtensionManifest(
         })
     : [];
 
-  // 4. Micro-Frontend Apps (React module entry OR sandboxed HTML/remoteUrl)
+  // 4. Micro-Frontend Apps (React module entry OR Vite-compiled dist / sandboxed HTML / remoteUrl)
   const apps: AppContribution[] = Array.isArray(rawContributes.apps)
     ? rawContributes.apps
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
         .map((item, idx): AppContribution => {
           const entry = typeof item.entry === 'string' ? item.entry : undefined;
-          const entryClean = entry?.replace(/^\.\//, '');
+          const entryClean = entry?.replace(/^\.\//, '').replace(/\/+$/, '');
           const isReactModule = Boolean(entryClean && entryClean.endsWith('.tsx'));
           const component = isReactModule
             ? resolveExtensionAppComponent(resolvedFolder, entryClean) ??
               installedComponent<MicroAppProps>(id, entryClean, entryFiles)
             : undefined;
+
+          // Support both file entries (`dist/index.html`, `index.html`) and directory entries (`dist`, `dist/`)
+          const normalizedHtmlEntry = !isReactModule && entryClean
+            ? /\.(html?|xhtml)$/i.test(entryClean)
+              ? entryClean
+              : `${entryClean}/index.html`
+            : undefined;
+
           const resolvedHtml =
             !isReactModule
-              ? (entryClean && entryFiles[entryClean]) ||
+              ? (normalizedHtmlEntry && entryFiles[normalizedHtmlEntry]) ||
+                (entryClean && entryFiles[entryClean]) ||
                 (typeof item.inlineHtml === 'string' ? item.inlineHtml : undefined) ||
+                entryFiles['dist/index.html'] ||
                 entryFiles['index.html']
               : undefined;
+
+          // Resolve localBundleUrl when running in Electron with the loopback extension asset server.
+          // Vite-compiled bundles (e.g. `dist/index.html` with `<script type="module" src="./assets/...">`
+          // and `<link rel="stylesheet" href="./assets/...">`) load all JS/CSS/fonts/images automatically.
+          const remoteUrl = typeof item.remoteUrl === 'string' ? item.remoteUrl : undefined;
+          let localBundleUrl: string | undefined;
+          if (!isReactModule && !remoteUrl && entryBaseUrl) {
+            const candidateEntry =
+              normalizedHtmlEntry && entryFiles[normalizedHtmlEntry]
+                ? normalizedHtmlEntry
+                : normalizedHtmlEntry && entryClean
+                  ? normalizedHtmlEntry
+                  : entryFiles['dist/index.html']
+                    ? 'dist/index.html'
+                    : entryFiles['index.html']
+                      ? 'index.html'
+                      : undefined;
+            if (candidateEntry) {
+              const encodedRel = candidateEntry
+                .split('/')
+                .map((seg) => encodeURIComponent(seg))
+                .join('/');
+              localBundleUrl = `${entryBaseUrl.replace(/\/+$/, '')}/${encodedRel}`;
+            }
+          }
 
           return {
             id: typeof item.id === 'string' ? item.id : `${id}.app.${idx}`,
@@ -324,7 +361,8 @@ export function parseExtensionManifest(
                 : { width: 760, height: 520 },
             entry,
             component,
-            remoteUrl: typeof item.remoteUrl === 'string' ? item.remoteUrl : undefined,
+            remoteUrl,
+            localBundleUrl,
             inlineHtml: resolvedHtml,
             i18nBundles: Object.keys(i18nBundles).length > 0 ? i18nBundles : undefined,
             extensionId: id,
@@ -483,6 +521,7 @@ export function parseExtensionManifest(
     installPath,
     system: isSystem,
     locked,
+    requiresRestart: raw.requiresRestart === true ? true : undefined,
     i18nBundles: Object.keys(i18nBundles).length > 0 ? i18nBundles : undefined,
     contributes: {
       activityBar: activityBar.length > 0 ? activityBar : undefined,
@@ -519,6 +558,7 @@ export function parseScannedExtensions(entries: RawExtensionScanEntry[]): Parsed
         extensionDir: entry.extensionDir,
         entryFiles: entry.entryFiles,
         i18nFiles: entry.i18nFiles,
+        entryBaseUrl: entry.entryBaseUrl,
         defaultSource: entry.origin === 'system' ? 'system' : 'dynamic',
       });
       manifests.push(manifest);

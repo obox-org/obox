@@ -86,16 +86,32 @@ fn load_html_entries(extension_dir: &Path, parsed: &Value) -> HashMap<String, St
             let Some(entry_rel) = app_def.get("entry").and_then(|e| e.as_str()) else {
                 continue;
             };
-            let trimmed = entry_rel.trim();
+            let trimmed = entry_rel.trim().trim_start_matches("./").trim_end_matches('/');
             if trimmed.is_empty() {
                 continue;
             }
             if let Some(resolved_entry) = safe_resolve_child(extension_dir, trimmed) {
                 if resolved_entry.is_file() {
                     if let Ok(content) = fs::read_to_string(&resolved_entry) {
-                        entry_files.insert(entry_rel.to_string(), content);
+                        entry_files.insert(trimmed.to_string(), content);
+                    }
+                } else if resolved_entry.is_dir() {
+                    let dir_index = resolved_entry.join("index.html");
+                    if dir_index.is_file() {
+                        if let Ok(content) = fs::read_to_string(&dir_index) {
+                            entry_files.insert(format!("{trimmed}/index.html"), content);
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    if !entry_files.contains_key("dist/index.html") {
+        let default_dist_index = extension_dir.join("dist").join("index.html");
+        if default_dist_index.is_file() {
+            if let Ok(content) = fs::read_to_string(&default_dist_index) {
+                entry_files.insert("dist/index.html".to_string(), content);
             }
         }
     }

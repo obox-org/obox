@@ -63,6 +63,18 @@ export function SandboxMicroApp({
     return () => window.removeEventListener('message', onMessage);
   }, [app.extensionId, app.id, obox]);
 
+  // Forward bottom-right notification action events to the extension micro-frontend
+  useEffect(() => {
+    const disp = obox.window.onDidNotificationAction((event) => {
+      const contentWindow = iframeRef.current?.contentWindow;
+      if (!contentWindow) return;
+      const extId = app.extensionId || app.id;
+      if (event.source && event.source !== extId) return;
+      contentWindow.postMessage({ type: 'obox:notification:action', event }, '*');
+    });
+    return () => disp.dispose();
+  }, [app.extensionId, app.id, obox]);
+
   // Release sandboxed iframe DOM, canvases, decoded images, and JS heap promptly on unmount/switch
   useEffect(() => {
     const iframeEl = iframeRef.current;
@@ -75,9 +87,22 @@ export function SandboxMicroApp({
         // Ignore cross-origin or detached iframe cleanup error
       }
     };
-  }, [app.id, enhancedHtml, app.remoteUrl]);
+  }, [app.id, app.localBundleUrl, enhancedHtml, app.remoteUrl]);
 
   const title = typeof app.name === 'string' ? app.name : app.id;
+
+  if (app.localBundleUrl) {
+    return (
+      <iframe
+        ref={iframeRef}
+        title={title}
+        src={app.localBundleUrl}
+        sandbox="allow-scripts allow-same-origin allow-forms"
+        onLoad={syncHostContext}
+        className="w-full h-full border-0 bg-[var(--wb-bg)]"
+      />
+    );
+  }
 
   if (enhancedHtml) {
     return (

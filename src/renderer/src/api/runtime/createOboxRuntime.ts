@@ -91,6 +91,7 @@ export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
     fireAppsChanged: appsNs.fireAppsChanged,
     fireWindowStateChanged: windowNs.fireWindowStateChanged,
     notifyNativeChildClosed: windowNs.notifyNativeChildClosed,
+    notifyNotificationAction: windowNs.notifyNotificationAction,
     getOutputChannels: windowNs.getOutputChannels,
   };
 }

@@ -45,6 +45,7 @@ const api = {
     return () => ipcRenderer.removeListener('launcher:shown', handler);
   },
   quitApp: () => ipcRenderer.invoke('app:quit'),
+  restartApp: () => ipcRenderer.invoke('app:restart'),
   togglePin: () => ipcRenderer.invoke('window:toggle-pin'),
   getWindowState: () => ipcRenderer.invoke('window:get-state'),
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => {
@@ -67,6 +68,26 @@ const api = {
     const handler = (_event: unknown, windowId: unknown) => callback(String(windowId));
     ipcRenderer.on('window:child-closed', handler);
     return () => ipcRenderer.removeListener('window:child-closed', handler);
+  },
+
+  // Bottom-right Desktop Reminder / Notification Window API (`obox.window.showNotification`)
+  showNotification: (options: Record<string, unknown>) =>
+    ipcRenderer.invoke('notification:show', options ?? {}),
+  closeNotification: (id: string) => ipcRenderer.invoke('notification:close', id),
+  resizeNotificationWindow: (width: number, height: number) =>
+    ipcRenderer.invoke('notification:resize', { width, height }),
+  dispatchNotificationAction: (payload: Record<string, unknown>) =>
+    ipcRenderer.invoke('notification:dispatch-action', payload),
+  onNotificationUpdate: (callback: (items: unknown[]) => void) => {
+    const handler = (_event: unknown, items: unknown) =>
+      callback(Array.isArray(items) ? items : []);
+    ipcRenderer.on('notification:update', handler);
+    return () => ipcRenderer.removeListener('notification:update', handler);
+  },
+  onNotificationAction: (callback: (payload: unknown) => void) => {
+    const handler = (_event: unknown, payload: unknown) => callback(payload);
+    ipcRenderer.on('notification:action', handler);
+    return () => ipcRenderer.removeListener('notification:action', handler);
   },
 
   // Dialogs, Shell, Clipboard

@@ -50,6 +50,18 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
     return result;
   });
 
+  const finalizeOixResult = async (result: Awaited<ReturnType<typeof installOixFileFromDiskAsync>>) => {
+    if (!result.ok) return result;
+    const extId = result.extensionId || result.folderName || '';
+    const wasLoadedNative = Boolean(extId && deps.nativeExtManager.isLoaded(extId));
+    const requiresRestart = Boolean(result.requiresRestart || wasLoadedNative);
+    await notifyExtensionsChanged();
+    return {
+      ...result,
+      requiresRestart,
+    };
+  };
+
   ipcMain.handle('extensions:pick-and-install-oix', async () => {
     const res = await dialog.showOpenDialog({
       title: '从 .oix 文件安装用户扩展',
@@ -60,8 +72,7 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
       return { ok: false, canceled: true };
     }
     const result = await installOixFileFromDiskAsync(deps.getUserExtensionsDir(), res.filePaths[0]);
-    if (result.ok) await notifyExtensionsChanged();
-    return result;
+    return finalizeOixResult(result);
   });
 
   ipcMain.handle('extensions:install-oix-buffer', async (_event, rawPayload) => {
@@ -72,8 +83,7 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
       fileName,
       toUint8Array(payload.bytes),
     );
-    if (result.ok) await notifyExtensionsChanged();
-    return result;
+    return finalizeOixResult(result);
   });
 
   ipcMain.handle('extensions:uninstall-user-extension', async (_event, rawFolder) => {

@@ -1,6 +1,9 @@
 import type {
   AiChatRequest,
   AiConfig,
+  DesktopNotificationActionEvent,
+  DesktopNotificationItem,
+  DesktopNotificationOptions,
   NetFetchOptions,
   OboxElectronAPI,
   ProxyConfig,
@@ -19,6 +22,28 @@ function createWebWindowFallback() {
   let isPinned = false;
   const maxListeners = new Set<(maximized: boolean) => void>();
   const childClosedListeners = new Set<(windowId: string) => void>();
+  const notificationItems: DesktopNotificationItem[] = [];
+  const notificationTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const notificationUpdateListeners = new Set<(items: DesktopNotificationItem[]) => void>();
+  const notificationActionListeners = new Set<(event: DesktopNotificationActionEvent) => void>();
+
+  const emitNotifications = () => {
+    const snapshot = [...notificationItems];
+    notificationUpdateListeners.forEach((cb) => cb(snapshot));
+  };
+
+  const closeNotificationById = (id: string): boolean => {
+    const timer = notificationTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      notificationTimers.delete(id);
+    }
+    const idx = notificationItems.findIndex((item) => item.id === id);
+    if (idx === -1) return false;
+    notificationItems.splice(idx, 1);
+    emitNotifications();
+    return true;
+  };
 
   return {
     minimize: async () => {},
@@ -37,6 +62,9 @@ function createWebWindowFallback() {
     onLauncherAction: () => () => {},
     onLauncherShown: () => () => {},
     quitApp: async () => {},
+    restartApp: async () => {
+      if (typeof window !== 'undefined') window.location.reload();
+    },
     togglePin: async () => {
       isPinned = !isPinned;
       return isPinned;
@@ -62,6 +90,59 @@ function createWebWindowFallback() {
     onChildWindowClosed: (cb: (windowId: string) => void) => {
       childClosedListeners.add(cb);
       return () => childClosedListeners.delete(cb);
+    },
+    showNotification: async (options: DesktopNotificationOptions) => {
+      const id =
+        options.id && options.id.trim()
+          ? options.id.trim()
+          : `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const existingIdx = notificationItems.findIndex((item) => item.id === id);
+      const item: DesktopNotificationItem = {
+        ...options,
+        id,
+        createdAt: Date.now(),
+      };
+      if (existingIdx >= 0) {
+        notificationItems[existingIdx] = item;
+      } else {
+        notificationItems.push(item);
+        if (notificationItems.length > 5) {
+          const evicted = notificationItems.shift();
+          if (evicted) {
+            const oldTimer = notificationTimers.get(evicted.id);
+            if (oldTimer) {
+              clearTimeout(oldTimer);
+              notificationTimers.delete(evicted.id);
+            }
+          }
+        }
+      }
+      const prevTimer = notificationTimers.get(id);
+      if (prevTimer) clearTimeout(prevTimer);
+      const durationMs = options.sticky ? 0 : (options.durationMs ?? 6000);
+      if (durationMs > 0) {
+        notificationTimers.set(
+          id,
+          setTimeout(() => closeNotificationById(id), durationMs),
+        );
+      }
+      emitNotifications();
+      return { ok: true, id };
+    },
+    closeNotification: async (id: string) => closeNotificationById(id),
+    resizeNotificationWindow: async () => {},
+    dispatchNotificationAction: async (payload: DesktopNotificationActionEvent) => {
+      notificationActionListeners.forEach((cb) => cb(payload));
+      return true;
+    },
+    onNotificationUpdate: (cb: (items: DesktopNotificationItem[]) => void) => {
+      notificationUpdateListeners.add(cb);
+      cb([...notificationItems]);
+      return () => notificationUpdateListeners.delete(cb);
+    },
+    onNotificationAction: (cb: (payload: DesktopNotificationActionEvent) => void) => {
+      notificationActionListeners.add(cb);
+      return () => notificationActionListeners.delete(cb);
     },
   };
 }

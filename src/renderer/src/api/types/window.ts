@@ -148,10 +148,44 @@ export interface OboxWindowHandle {
   readonly onDidClose: Event<void>;
 }
 
+export type NotificationTone = 'info' | 'success' | 'warning' | 'error';
+
+export interface NotificationActionItem {
+  id: string;
+  label: string;
+  primary?: boolean;
+}
+
+export interface DesktopNotificationOptions {
+  id?: string;
+  title?: string;
+  subtitle?: string;
+  body?: string;
+  tone?: NotificationTone;
+  icon?: string;
+  actions?: NotificationActionItem[];
+  customHtml?: string;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  sticky?: boolean;
+  source?: string;
+}
+
+export interface DesktopNotificationActionEvent {
+  id: string;
+  actionId: string;
+  payload?: unknown;
+  source?: string;
+}
+
 export interface OboxWindowAPI {
   showInformationMessage<T extends string>(message: string, ...items: T[]): Promise<T | undefined>;
   showWarningMessage<T extends string>(message: string, ...items: T[]): Promise<T | undefined>;
   showErrorMessage<T extends string>(message: string, ...items: T[]): Promise<T | undefined>;
+  showNotification(options: DesktopNotificationOptions): Promise<{ ok: boolean; id: string }>;
+  closeNotification(id: string): Promise<boolean>;
+  readonly onDidNotificationAction: Event<DesktopNotificationActionEvent>;
   setStatusBarMessage(text: string, hideAfterTimeout?: number): DisposableLike;
 
   showQuickPick<T extends QuickPickItem | string>(

@@ -6,6 +6,7 @@ import type { createChildWindowManager } from '../windows/childWindowManager';
 export interface ExtensionScanBundle {
   directory: string;
   userDirectory: string;
+  webBaseUrl?: string;
   entries: unknown[];
 }
 
@@ -26,6 +27,16 @@ export interface RegisterIpcDeps {
   onResizeLauncher: (height: number) => void;
   onUpdateWindowPreferences: (prefs: Partial<WindowPreferences>) => void;
   onQuitApp: () => void;
+  onRestartApp: () => void;
+  onShowNotification: (options: Record<string, unknown>) => Promise<{ ok: boolean; id: string }>;
+  onCloseNotification: (id: string) => boolean;
+  onResizeNotificationWindow: (width: number, height: number) => void;
+  onDispatchNotificationAction: (payload: {
+    id: string;
+    actionId: string;
+    payload?: unknown;
+    source?: string;
+  }) => void;
   systemExtensionsDir: string;
   getUserExtensionsDir: () => string;
   setUserExtensionsDir: (dir: string) => void;

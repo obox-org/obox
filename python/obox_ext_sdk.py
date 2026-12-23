@@ -970,9 +970,32 @@ class WindowAPI:
         self._bridge.record_call("window.closeWindow", {"windowId": str(window_id)})
         self._close_window_emitter.fire(str(window_id))
 
+    def show_notification(self, options: dict[str, Any]) -> dict[str, Any]:
+        payload = dict(options or {})
+        if "custom_html" in payload and "customHtml" not in payload:
+            payload["customHtml"] = payload.pop("custom_html")
+        if "duration_ms" in payload and "durationMs" not in payload:
+            payload["durationMs"] = payload.pop("duration_ms")
+        res = _call_internal_host_bridge("POST", "/notification/show", payload)
+        if res is not None:
+            return res
+        notif_id = str(payload.get("id") or self._bridge.next_id("notif"))
+        payload["id"] = notif_id
+        self._bridge.record_call("window.showNotification", payload)
+        return {"ok": True, "id": notif_id}
+
+    def close_notification(self, notification_id: str) -> bool:
+        res = _call_internal_host_bridge("POST", "/notification/close", {"id": str(notification_id)})
+        if res is not None:
+            return bool(res.get("ok", True))
+        self._bridge.record_call("window.closeNotification", {"id": str(notification_id)})
+        return True
+
     showInformationMessage = show_information_message
     showWarningMessage = show_warning_message
     showErrorMessage = show_error_message
+    showNotification = show_notification
+    closeNotification = close_notification
     setStatusBarMessage = set_status_bar_message
     showQuickPick = show_quick_pick
     showInputBox = show_input_box
@@ -2375,7 +2398,27 @@ class DbAPI:
                 base_dir = os.path.join(user_ext, extension_id)
         if not base_dir:
             raise RuntimeError("Extension directory is not configured for local SQLite storage")
-        return os.path.join(base_dir, _sanitize_db_name(db_name))
+        safe_name = _sanitize_db_name(db_name)
+        already_data = os.path.basename(os.path.normpath(base_dir)).lower() == "data"
+        data_dir = base_dir if already_data else os.path.join(base_dir, "data")
+        os.makedirs(data_dir, exist_ok=True)
+        db_path = os.path.join(data_dir, safe_name)
+        if not already_data:
+            legacy_path = os.path.join(base_dir, safe_name)
+            if os.path.exists(legacy_path) and not os.path.exists(db_path):
+                try:
+                    os.replace(legacy_path, db_path)
+                    for suffix in ("-wal", "-shm"):
+                        legacy_sc = legacy_path + suffix
+                        next_sc = db_path + suffix
+                        if os.path.exists(legacy_sc) and not os.path.exists(next_sc):
+                            try:
+                                os.replace(legacy_sc, next_sc)
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
+        return db_path
 
     def open(self, extension_id: str, db_name: str = "data.db") -> OboxDatabaseHandle:
         safe_name = _sanitize_db_name(db_name)

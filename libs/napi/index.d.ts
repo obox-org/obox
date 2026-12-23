@@ -26,6 +26,8 @@ export interface NativeOixInstallResult {
   manifestRaw?: string;
   entryFiles: Record<string, string>;
   i18nFiles: Record<string, string>;
+  isUpdate?: boolean;
+  requiresRestart?: boolean;
   error?: string;
 }
 

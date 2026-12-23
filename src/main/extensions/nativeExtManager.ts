@@ -335,5 +335,23 @@ export function createNativeExtensionManager(deps: {
     }
   };
 
-  return { activate, invokeCommand, deactivate, releaseOwner, dispose };
+  const isLoaded = (extensionId: string): boolean => {
+    const normalized = String(extensionId || '').trim().toLowerCase();
+    if (!normalized) return false;
+    for (const entry of activeEntries.values()) {
+      if (entry.extensionId.toLowerCase() === normalized) return true;
+    }
+    const native = getOboxNativeAddon();
+    if (native && typeof native.listLoadedRustExtensions === 'function') {
+      try {
+        const loaded = native.listLoadedRustExtensions();
+        if (loaded.some((id) => id.toLowerCase() === normalized)) return true;
+      } catch {
+        // Ignore query error
+      }
+    }
+    return false;
+  };
+
+  return { activate, invokeCommand, deactivate, releaseOwner, dispose, isLoaded };
 }

@@ -19,6 +19,8 @@ pub struct OixInstallOutcome {
     pub manifest_raw: Option<String>,
     pub entry_files: HashMap<String, String>,
     pub i18n_files: HashMap<String, String>,
+    pub is_update: bool,
+    pub requires_restart: bool,
     pub error: Option<String>,
 }
 
@@ -34,6 +36,8 @@ impl OixInstallOutcome {
             manifest_raw: None,
             entry_files: HashMap::new(),
             i18n_files: HashMap::new(),
+            is_update: false,
+            requires_restart: false,
             error: Some(msg.into()),
         }
     }
@@ -80,6 +84,8 @@ struct ValidatedManifest {
     extension_name: String,
     author: String,
     installed_folder_name: String,
+    runtime: String,
+    manifest_requires_restart: bool,
 }
 
 fn is_forbidden_system_manifest(obj: &Map<String, Value>, raw_id: &str, raw_author: &str) -> bool {
@@ -270,12 +276,24 @@ fn validate_user_manifest(manifest_raw: &str) -> Result<ValidatedManifest, Strin
         ));
     }
 
+    let runtime = obj
+        .get("runtime")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_else(|| "js".to_string());
+    let manifest_requires_restart = obj
+        .get("requiresRestart")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
     let installed_folder_name = format!("{extension_name}.{author}");
     Ok(ValidatedManifest {
         extension_id: installed_folder_name.clone(),
         extension_name,
         author,
         installed_folder_name,
+        runtime,
+        manifest_requires_restart,
     })
 }
 
@@ -332,6 +350,29 @@ fn locate_manifest(files: &HashMap<String, Vec<u8>>) -> Option<(String, &[u8])> 
     None
 }
 
+fn is_preserved_data_rel_path(rel_path: &str) -> bool {
+    let first = rel_path.split('/').next().unwrap_or("");
+    first.eq_ignore_ascii_case("data")
+}
+
+fn clean_extension_dir_preserving_data(target_dir: &Path) -> Result<(), String> {
+    let entries = fs::read_dir(target_dir)
+        .map_err(|e| format!("无法读取已有扩展目录：{e}"))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().eq_ignore_ascii_case("data") {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            let _ = fs::remove_dir_all(&path);
+        } else {
+            let _ = fs::remove_file(&path);
+        }
+    }
+    Ok(())
+}
+
 fn extract_files_to_dir(
     target_dir: &Path,
     files: &HashMap<String, Vec<u8>>,
@@ -346,6 +387,10 @@ fn extract_files_to_dir(
         }
         let rel_path = &archive_path[root_prefix.len()..];
         if rel_path.is_empty() {
+            continue;
+        }
+        // Never allow an archive to overwrite or touch the persistent extension data/ directory
+        if is_preserved_data_rel_path(rel_path) {
             continue;
         }
 
@@ -412,20 +457,31 @@ pub fn install_oix_bytes(
         return OixInstallOutcome::fail("非法安装路径，已拒绝写入。");
     };
 
-    if target_dir.exists() {
-        let _ = fs::remove_dir_all(&target_dir);
+    let is_update = target_dir.exists();
+    if is_update {
+        if let Err(e) = clean_extension_dir_preserving_data(&target_dir) {
+            return OixInstallOutcome::fail(e);
+        }
     }
     if let Err(e) = fs::create_dir_all(&target_dir) {
         return OixInstallOutcome::fail(format!("无法创建目标扩展目录：{e}"));
+    }
+    if let Err(e) = fs::create_dir_all(target_dir.join("data")) {
+        return OixInstallOutcome::fail(format!("无法创建扩展数据目录：{e}"));
     }
 
     let (entry_files, i18n_files) = match extract_files_to_dir(&target_dir, &normalized_files, &root_prefix) {
         Ok(extracted) => extracted,
         Err(msg) => {
-            let _ = fs::remove_dir_all(&target_dir);
+            if !is_update {
+                let _ = fs::remove_dir_all(&target_dir);
+            }
             return OixInstallOutcome::fail(msg);
         }
     };
+
+    let requires_restart = validated.manifest_requires_restart
+        || (is_update && (validated.runtime == "rust" || validated.runtime == "python"));
 
     OixInstallOutcome {
         ok: true,
@@ -437,6 +493,8 @@ pub fn install_oix_bytes(
         manifest_raw: Some(manifest_raw),
         entry_files,
         i18n_files,
+        is_update,
+        requires_restart,
         error: None,
     }
 }

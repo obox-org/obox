@@ -18,12 +18,28 @@ export type { RegisteredAppItem, RegisteredViewItem };
 
 const STORAGE_EXT_STATE_KEY = 'obox.extensions.state.v1';
 const STORAGE_OIX_EXTS_KEY = 'obox.extensions.oix.v1';
+const SESSION_RESTART_REQUIRED_KEY = 'obox.extensions.restartRequired.v1';
 
 export interface OixInstallActionResult {
   ok: boolean;
   canceled?: boolean;
   extensionId?: string;
+  isUpdate?: boolean;
+  requiresRestart?: boolean;
   error?: string;
+}
+
+function loadRestartRequiredIds(): string[] {
+  try {
+    const raw = sessionStorage.getItem(SESSION_RESTART_REQUIRED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 function loadStoredExtFlags(): PersistedExtFlags {
@@ -78,6 +94,17 @@ export function useExtensionsState(deps: {
   const [extensionsDirectory, setExtensionsDirectory] = useState('./extensions');
   const [userExtensionsDirectory, setUserExtensionsDirectory] = useState('~/obox/extensions');
   const [extensionDiagnostics, setExtensionDiagnostics] = useState<ExtensionLoadDiagnostic[]>([]);
+  const [restartRequiredExtIds, setRestartRequiredExtIds] = useState<string[]>(
+    loadRestartRequiredIds,
+  );
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SESSION_RESTART_REQUIRED_KEY, JSON.stringify(restartRequiredExtIds));
+    } catch {
+      // Ignore sessionStorage error
+    }
+  }, [restartRequiredExtIds]);
 
   useEffect(() => {
     try {
@@ -258,6 +285,8 @@ export function useExtensionsState(deps: {
       manifestRaw: string;
       entryFiles?: Record<string, string>;
       i18nFiles?: Record<string, string>;
+      isUpdate?: boolean;
+      requiresRestart?: boolean;
     }): OixInstallActionResult => {
       const manifest = parseExtensionManifest(payload.manifestRaw, {
         ...payload,
@@ -268,6 +297,12 @@ export function useExtensionsState(deps: {
         notify(error, 'error');
         return { ok: false, error };
       }
+      const alreadyInstalled = extensions.some((rec) => rec.manifest.id === manifest.id && rec.installed);
+      const isUpdate = Boolean(payload.isUpdate || alreadyInstalled);
+      const isNativeRuntime = manifest.runtime === 'rust' || manifest.runtime === 'python';
+      const requiresRestart = Boolean(
+        payload.requiresRestart || manifest.requiresRestart || (isUpdate && isNativeRuntime),
+      );
       if (!electronBridge.isElectron) {
         setOixManifests((prev) => [manifest, ...prev.filter((item) => item.id !== manifest.id)]);
       }
@@ -280,10 +315,17 @@ export function useExtensionsState(deps: {
         }
         return next;
       });
-      notify(t('ext.oix.installedSuccess', { name: rt(manifest.name) }), 'success');
-      return { ok: true, extensionId: manifest.id };
+      if (requiresRestart) {
+        setRestartRequiredExtIds((prev) =>
+          prev.includes(manifest.id) ? prev : [...prev, manifest.id],
+        );
+        notify(t('ext.oix.installedRestartRequired', { name: rt(manifest.name) }), 'warning');
+      } else {
+        notify(t('ext.oix.installedSuccess', { name: rt(manifest.name) }), 'success');
+      }
+      return { ok: true, extensionId: manifest.id, isUpdate, requiresRestart };
     },
-    [electronBridge.isElectron, notify, rt, t],
+    [electronBridge.isElectron, extensions, notify, rt, t],
   );
 
   const installOixFile = useCallback(
@@ -306,6 +348,8 @@ export function useExtensionsState(deps: {
           manifestRaw: res.manifestRaw,
           entryFiles: res.entryFiles,
           i18nFiles: res.i18nFiles,
+          isUpdate: res.isUpdate,
+          requiresRestart: res.requiresRestart,
         });
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
@@ -330,8 +374,20 @@ export function useExtensionsState(deps: {
       manifestRaw: res.manifestRaw,
       entryFiles: res.entryFiles,
       i18nFiles: res.i18nFiles,
+      isUpdate: res.isUpdate,
+      requiresRestart: res.requiresRestart,
     });
   }, [electronBridge, notify, registerInstalledOixManifest, t]);
+
+  const restartApp = useCallback(async () => {
+    try {
+      sessionStorage.removeItem(SESSION_RESTART_REQUIRED_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    setRestartRequiredExtIds([]);
+    await electronBridge.restartApp();
+  }, [electronBridge]);
 
   const uninstallExtension = useCallback(
     async (extId: string) => {
@@ -358,6 +414,7 @@ export function useExtensionsState(deps: {
         }
         return next;
       });
+      setRestartRequiredExtIds((prev) => prev.filter((id) => id !== extId));
       notify(t('ext.toast.uninstalled', { name: rt(target.manifest.name) }), 'info');
     },
     [electronBridge, extensions, notify, rt, t],
@@ -369,6 +426,8 @@ export function useExtensionsState(deps: {
     extensionsDirectory,
     userExtensionsDirectory,
     extensionDiagnostics,
+    restartRequiredExtIds,
+    restartApp,
     rescanLocalExtensions,
     toggleExtensionEnabled,
     installOixFile,

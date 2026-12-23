@@ -44,6 +44,7 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
     });
   });
   ipcMain.handle('app:quit', () => deps.onQuitApp());
+  ipcMain.handle('app:restart', () => deps.onRestartApp());
 
   ipcMain.handle('window:resize-launcher', (_event, rawHeight) => {
     const height = Number(rawHeight);
@@ -109,7 +110,42 @@ function registerChildWindowHandlers(deps: RegisterIpcDeps): void {
   ipcMain.handle('window:list-children', () => childManager.list());
 }
 
+function registerNotificationHandlers(deps: RegisterIpcDeps): void {
+  const { ipcMain } = deps;
+  ipcMain.handle('notification:show', async (_event, rawOptions) =>
+    deps.onShowNotification(asRecord<Record<string, unknown>>(rawOptions)),
+  );
+  ipcMain.handle('notification:close', (_event, rawId) =>
+    deps.onCloseNotification(String(rawId || '')),
+  );
+  ipcMain.handle('notification:resize', (_event, rawSize) => {
+    const size = asRecord<{ width?: number; height?: number }>(rawSize);
+    const width = Number(size.width);
+    const height = Number(size.height);
+    if (!Number.isNaN(width) && !Number.isNaN(height) && width > 0 && height > 0) {
+      deps.onResizeNotificationWindow(width, height);
+    }
+  });
+  ipcMain.handle('notification:dispatch-action', (_event, rawPayload) => {
+    const payload = asRecord<{
+      id?: string;
+      actionId?: string;
+      payload?: unknown;
+      source?: string;
+    }>(rawPayload);
+    if (!payload.id || !payload.actionId) return false;
+    deps.onDispatchNotificationAction({
+      id: String(payload.id),
+      actionId: String(payload.actionId),
+      payload: payload.payload,
+      source: typeof payload.source === 'string' ? payload.source : undefined,
+    });
+    return true;
+  });
+}
+
 export function registerWindowIpcHandlers(deps: RegisterIpcDeps): void {
   registerMainWindowHandlers(deps);
   registerChildWindowHandlers(deps);
+  registerNotificationHandlers(deps);
 }

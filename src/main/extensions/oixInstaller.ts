@@ -15,6 +15,8 @@ export interface OixInstallResult {
   manifestRaw?: string;
   entryFiles?: Record<string, string>;
   i18nFiles?: Record<string, string>;
+  isUpdate?: boolean;
+  requiresRestart?: boolean;
   error?: string;
 }
 
@@ -38,6 +40,8 @@ function validateUserExtensionManifest(manifestRaw: string):
       extensionName: string;
       author: string;
       installedFolderName: string;
+      runtime: string;
+      manifestRequiresRestart: boolean;
     }
   | { ok: false; error: string } {
   let parsed: Record<string, unknown>;
@@ -132,6 +136,8 @@ function validateUserExtensionManifest(manifestRaw: string):
     extensionName,
     author,
     installedFolderName,
+    runtime: runtimeRaw || 'js',
+    manifestRequiresRestart: parsed.requiresRestart === true,
   };
 }
 
@@ -290,7 +296,14 @@ export function installOixBufferToDisk(
     return { ok: false, error: validation.error };
   }
 
-  const { extensionId, extensionName, author, installedFolderName } = validation;
+  const {
+    extensionId,
+    extensionName,
+    author,
+    installedFolderName,
+    runtime,
+    manifestRequiresRestart,
+  } = validation;
   const resolvedBaseDir = path.resolve(userExtensionsDir);
   const targetDir = path.resolve(resolvedBaseDir, installedFolderName);
 
@@ -298,10 +311,18 @@ export function installOixBufferToDisk(
     return { ok: false, error: '非法安装路径，已拒绝写入。' };
   }
 
-  // Clean previous installation of the same user extension and write all archive files safely
+  // Update in place while strictly preserving `<targetDir>/data` (SQLite databases, caches, logs)
   fs.mkdirSync(resolvedBaseDir, { recursive: true });
-  fs.rmSync(targetDir, { recursive: true, force: true });
-  fs.mkdirSync(targetDir, { recursive: true });
+  const isUpdate = fs.existsSync(targetDir);
+  if (isUpdate) {
+    for (const entry of fs.readdirSync(targetDir)) {
+      if (entry.toLowerCase() === 'data') continue;
+      fs.rmSync(path.join(targetDir, entry), { recursive: true, force: true });
+    }
+  } else {
+    fs.mkdirSync(targetDir, { recursive: true });
+  }
+  fs.mkdirSync(path.join(targetDir, 'data'), { recursive: true });
 
   const entryFiles: Record<string, string> = {};
   const i18nFiles: Record<string, string> = {};
@@ -311,10 +332,16 @@ export function installOixBufferToDisk(
     const relPath = rootPrefix ? archivePath.slice(rootPrefix.length) : archivePath;
     if (!relPath) continue;
 
+    // Never allow archive entries to overwrite or wipe the extension's persistent data/ folder
+    const topSegment = relPath.split('/')[0] || '';
+    if (topSegment.toLowerCase() === 'data') continue;
+
     const destPath = path.resolve(targetDir, relPath);
     if (!destPath.startsWith(`${targetDir}${path.sep}`)) {
-      // Zip-Slip guard: clean up and abort
-      fs.rmSync(targetDir, { recursive: true, force: true });
+      // Zip-Slip guard: clean up only newly created directories (preserve existing data/ on update)
+      if (!isUpdate) {
+        fs.rmSync(targetDir, { recursive: true, force: true });
+      }
       return { ok: false, error: `检测到不安全的压缩包路径（${relPath}），已中止安装。` };
     }
 
@@ -335,6 +362,9 @@ export function installOixBufferToDisk(
     }
   }
 
+  const requiresRestart =
+    manifestRequiresRestart || (isUpdate && (runtime === 'rust' || runtime === 'python'));
+
   return {
     ok: true,
     installedDir: targetDir,
@@ -345,6 +375,8 @@ export function installOixBufferToDisk(
     manifestRaw,
     entryFiles,
     i18nFiles,
+    isUpdate,
+    requiresRestart,
   };
 }
 

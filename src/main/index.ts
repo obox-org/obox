@@ -21,9 +21,19 @@ import {
 import { registerAllIpcHandlers, type ExtensionScanBundle } from './ipc/registerIpc';
 import { getOboxNativeAddon } from './native/oboxNative';
 import { disposePythonRuntime } from './python/pyRuntime';
-import { disposeInternalHostBridge, startInternalHostBridge } from './system/internalBridge';
+import {
+  disposeInternalHostBridge,
+  getExtensionWebBaseUrl,
+  startInternalHostBridge,
+  updateInternalHostBridgeOptions,
+} from './system/internalBridge';
 import { createTrayManager } from './tray/trayManager';
-import type { ElectronBrowserWindow, ElectronModule, WindowPreferences } from './types';
+import type {
+  DesktopNotificationOptions,
+  ElectronBrowserWindow,
+  ElectronModule,
+  WindowPreferences,
+} from './types';
 import {
   createChildWindowManager,
   isSafeExternalUrl,
@@ -31,6 +41,7 @@ import {
   type StandaloneFloatingWindowPayload,
 } from './windows/childWindowManager';
 import { createLauncherWindowManager } from './windows/launcherWindowManager';
+import { createNotificationWindowManager } from './windows/notificationWindowManager';
 
 export { scanExtensionsDirectoryOnDisk } from './extensions/scanner';
 export type { RawScannedExtensionEntry } from './types';
@@ -398,11 +409,20 @@ async function scanAllExtensionDirs(
   ]);
   // System directory must strictly yield system extensions (author === "obox");
   // user extensions (e.g. file-search) only load after being installed into ~/obox/extensions.
-  const systemEntries = rawSystemEntries.filter((entry) => entry.origin === 'system');
+  const webBaseUrl = getExtensionWebBaseUrl();
+  const attachBaseUrl = <T extends { origin: 'system' | 'user'; folderName: string }>(entry: T) =>
+    webBaseUrl
+      ? { ...entry, entryBaseUrl: `${webBaseUrl}/${entry.origin}/${encodeURIComponent(entry.folderName)}` }
+      : entry;
+  const systemEntries = rawSystemEntries
+    .filter((entry) => entry.origin === 'system')
+    .map(attachBaseUrl);
+  const mappedUserEntries = userEntries.map(attachBaseUrl);
   return {
     directory: systemDir,
     userDirectory: userDir,
-    entries: [...systemEntries, ...userEntries],
+    webBaseUrl,
+    entries: [...systemEntries, ...mappedUserEntries],
   };
 }
 
@@ -488,8 +508,29 @@ async function bootstrapFloatingWindowProcess(
     childManager.broadcastToFloatingProcesses(channel, payload);
   };
 
+  const notificationManager = createNotificationWindowManager({
+    app,
+    BrowserWindow,
+    screen: electron.screen,
+    preloadPath,
+    rendererHtmlPath,
+    appIcon: icons.appIconImage ?? icons.appIconPath,
+    onDispatchAction: (event) => broadcastToAllWindows('notification:action', event),
+    onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
+  });
+
+  updateInternalHostBridgeOptions({
+    app,
+    systemExtensionsDir,
+    getUserExtensionsDir: () => activeUserExtensionsDir,
+    onShowNotification: (opts) =>
+      notificationManager.show(opts as unknown as DesktopNotificationOptions),
+    onCloseNotification: (id) => notificationManager.close(id),
+  });
+
   const cleanupAndQuit = () => {
     memoryReclaim.dispose();
+    notificationManager.destroy();
     childManager.destroyAll();
     sqliteManager.dispose();
     nativeExtManager.dispose();
@@ -526,6 +567,13 @@ async function bootstrapFloatingWindowProcess(
     onResizeLauncher: () => {},
     onUpdateWindowPreferences: () => {},
     onQuitApp: cleanupAndQuit,
+    onRestartApp: () => {
+      cleanupAndQuit();
+    },
+    onShowNotification: (opts) => notificationManager.show(opts),
+    onCloseNotification: (id) => notificationManager.close(id),
+    onResizeNotificationWindow: (w, h) => notificationManager.resize(w, h),
+    onDispatchNotificationAction: (event) => notificationManager.dispatchAction(event),
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
     setUserExtensionsDir: (dir: string) => {
@@ -737,6 +785,26 @@ export async function bootstrapOboxMain(): Promise<void> {
     childManager.broadcastToFloatingProcesses(channel, payload);
   };
 
+  const notificationManager = createNotificationWindowManager({
+    app,
+    BrowserWindow,
+    screen,
+    preloadPath,
+    rendererHtmlPath,
+    appIcon: icons.appIconImage ?? icons.appIconPath,
+    onDispatchAction: (event) => broadcastToAllWindows('notification:action', event),
+    onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
+  });
+
+  updateInternalHostBridgeOptions({
+    app,
+    systemExtensionsDir,
+    getUserExtensionsDir: () => activeUserExtensionsDir,
+    onShowNotification: (opts) =>
+      notificationManager.show(opts as unknown as DesktopNotificationOptions),
+    onCloseNotification: (id) => notificationManager.close(id),
+  });
+
   const watchExtensionsDir = (dir: string) => {
     activeWatcher?.close();
     activeWatcher = createDirectoryWatcher(dir, () => {
@@ -751,6 +819,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     if (cleanedUp) return;
     cleanedUp = true;
     memoryReclaim.dispose();
+    notificationManager.destroy();
     childManager.destroyAll();
     sqliteManager.dispose();
     nativeExtManager.dispose();
@@ -779,6 +848,26 @@ export async function bootstrapOboxMain(): Promise<void> {
       if (typeof (forceExitTimer as { unref?: () => void }).unref === 'function') {
         (forceExitTimer as { unref: () => void }).unref();
       }
+    }
+  };
+
+  const restartApp = () => {
+    if (isQuitting) return;
+    isQuitting = true;
+    cleanupResources();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.destroy();
+      mainWindow = null;
+    }
+    try {
+      app.relaunch?.();
+    } catch (err) {
+      console.error('[obox:main] Failed to schedule app relaunch:', err);
+    }
+    if (typeof app.exit === 'function') {
+      app.exit(0);
+    } else {
+      app.quit();
     }
   };
 
@@ -884,6 +973,11 @@ export async function bootstrapOboxMain(): Promise<void> {
     onResizeLauncher: (height) => launcherManager.resize(height),
     onUpdateWindowPreferences: updateWindowPreferences,
     onQuitApp: quitApp,
+    onRestartApp: restartApp,
+    onShowNotification: (opts) => notificationManager.show(opts),
+    onCloseNotification: (id) => notificationManager.close(id),
+    onResizeNotificationWindow: (w, h) => notificationManager.resize(w, h),
+    onDispatchNotificationAction: (event) => notificationManager.dispatchAction(event),
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
     setUserExtensionsDir: (dir: string) => {

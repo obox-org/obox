@@ -39,6 +39,8 @@ pub struct JsOixInstallResult {
     pub entry_files: HashMap<String, String>,
     #[napi(js_name = "i18nFiles")]
     pub i18n_files: HashMap<String, String>,
+    pub is_update: bool,
+    pub requires_restart: bool,
     pub error: Option<String>,
 }
 
@@ -193,6 +195,8 @@ fn map_oix_outcome(outcome: obox_oix::OixInstallOutcome) -> JsOixInstallResult {
         manifest_raw: outcome.manifest_raw,
         entry_files: outcome.entry_files,
         i18n_files: outcome.i18n_files,
+        is_update: outcome.is_update,
+        requires_restart: outcome.requires_restart,
         error: outcome.error,
     }
 }

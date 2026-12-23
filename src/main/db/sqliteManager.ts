@@ -137,11 +137,42 @@ export function createExtensionSqliteManager(deps: {
       }
     }
 
-    fs.mkdirSync(targetExtDir, { recursive: true });
-    const dbPath = path.resolve(targetExtDir, dbName);
-    if (!isWithinDir(targetExtDir, dbPath) || !isWithinDir(confiningBase, dbPath)) {
-      throw new Error('Blocked database file path escaping extension directory.');
+    const dataDir = path.resolve(targetExtDir, 'data');
+    if (!isWithinDir(targetExtDir, dataDir) || !isWithinDir(confiningBase, dataDir)) {
+      throw new Error('Blocked database data directory escaping extension directory.');
     }
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    const dbPath = path.resolve(dataDir, dbName);
+    if (!isWithinDir(dataDir, dbPath) || !isWithinDir(confiningBase, dbPath)) {
+      throw new Error('Blocked database file path escaping extension data directory.');
+    }
+
+    // Auto-migrate legacy `<extensionDir>/<dbName>` into `<extensionDir>/data/<dbName>` once
+    const legacyDbPath = path.resolve(targetExtDir, dbName);
+    if (
+      isWithinDir(targetExtDir, legacyDbPath) &&
+      fs.existsSync(legacyDbPath) &&
+      !fs.existsSync(dbPath)
+    ) {
+      try {
+        fs.renameSync(legacyDbPath, dbPath);
+        for (const suffix of ['-wal', '-shm']) {
+          const legacySidecar = `${legacyDbPath}${suffix}`;
+          const nextSidecar = `${dbPath}${suffix}`;
+          if (fs.existsSync(legacySidecar) && !fs.existsSync(nextSidecar)) {
+            try {
+              fs.renameSync(legacySidecar, nextSidecar);
+            } catch {
+              // Ignore sidecar migration errors
+            }
+          }
+        }
+      } catch {
+        // Ignore migration failure if file is locked; next open will use dataDir
+      }
+    }
+
     return dbPath;
   };
 

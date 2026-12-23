@@ -8,6 +8,8 @@ import {
   StatusBarAlignment,
   type CancellationToken,
   type ColorTheme,
+  type DesktopNotificationActionEvent,
+  type DesktopNotificationOptions,
   type DisposableLike,
   type OboxWindowAPI,
   type OboxWindowHandle,
@@ -79,6 +81,7 @@ export function createWindowNamespace(host: OboxHostBridge) {
   const winStateEmitter = new EventEmitter<WindowState>();
   const winOpenEmitter = new EventEmitter<OboxWindowHandle>();
   const winCloseEmitter = new EventEmitter<string>();
+  const notifActionEmitter = new EventEmitter<DesktopNotificationActionEvent>();
   let statusCounter = 0;
 
   const openWindow = async (options: OpenNewWindowOptions): Promise<OboxWindowHandle> => {
@@ -115,6 +118,10 @@ export function createWindowNamespace(host: OboxHostBridge) {
       host.showMessage('warning', msg, items) as Promise<(typeof items)[number] | undefined>,
     showErrorMessage: (msg, ...items) =>
       host.showMessage('error', msg, items) as Promise<(typeof items)[number] | undefined>,
+    showNotification: (options: DesktopNotificationOptions) =>
+      host.electronBridge.showNotification(options),
+    closeNotification: (id: string) => host.electronBridge.closeNotification(id),
+    onDidNotificationAction: notifActionEmitter.event,
     setStatusBarMessage(text: string, hideAfterTimeout?: number): DisposableLike {
       const id = `obox.status.msg.${++statusCounter}`;
       host.upsertStatusBarItem({ id, alignment: 'left', priority: -100, text, visible: true });
@@ -172,6 +179,9 @@ export function createWindowNamespace(host: OboxHostBridge) {
         entry.closeEmitter.dispose();
       }
       winCloseEmitter.fire(windowId);
+    },
+    notifyNotificationAction(event: DesktopNotificationActionEvent) {
+      notifActionEmitter.fire(event);
     },
   };
 }
