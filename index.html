@@ -22,6 +22,14 @@
         document.documentElement.style.background = 'transparent';
         document.documentElement.style.backgroundColor = 'rgba(0, 0, 0, 0)';
         document.documentElement.style.colorScheme = 'normal';
+      } else if (window.location.hash.indexOf('#window?') === 0) {
+        try {
+          var _qs = new URLSearchParams(window.location.hash.slice(8));
+          var _winTitle = _qs.get('title');
+          if (_winTitle && _winTitle.trim()) {
+            document.title = _winTitle.trim();
+          }
+        } catch (_) {}
       }
     </script>
   </head>

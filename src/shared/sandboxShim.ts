@@ -256,7 +256,7 @@ export const SANDBOX_OBOX_SHIM = `<script>
         var ev = queue.shift();
         if (!ev && pendingMotion) { ev = pendingMotion; pendingMotion = null; }
         if (!ev) { inFlight = false; return; }
-        call('python.matplotlib.webaggCommand', [{ op: 'event', event: ev }])
+        call('python.matplotlib.webaggCommand', [{ op: 'event', event: ev }], 90000)
           .then(function(res) { return (!disposed && res && res.ok) ? applyMplResponse(s, res) : null; })
           .catch(function() {})
           .then(function() { next(); });
@@ -402,8 +402,8 @@ export const SANDBOX_OBOX_SHIM = `<script>
       installPackage: function(pkgSpec) { return call('python.installPackage', [pkgSpec]); },
       uninstallPackage: function(pkgName) { return call('python.uninstallPackage', [pkgName]); },
       matplotlib: {
-        webaggCommand: function(command) { return call('python.matplotlib.webaggCommand', [command]); },
-        renderPng: function(options) { return call('python.matplotlib.renderPng', [options]); },
+        webaggCommand: function(command) { return call('python.matplotlib.webaggCommand', [command], 90000); },
+        renderPng: function(options) { return call('python.matplotlib.renderPng', [options], 90000); },
         renderToCanvas: function(options) {
           var opts = options || {};
           var dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -413,7 +413,7 @@ export const SANDBOX_OBOX_SHIM = `<script>
             code: String(opts.code || ''),
             theme: opts.theme || { classic: true },
             dpr: dpr
-          }]).then(function(res) {
+          }], 90000).then(function(res) {
             if (!res || !res.ok) {
               return {
                 ok: false,
@@ -437,19 +437,19 @@ export const SANDBOX_OBOX_SHIM = `<script>
           });
         },
         toolbarAction: function(action) {
-          return call('python.matplotlib.webaggCommand', [{ op: 'toolbar', action: action }])
+          return call('python.matplotlib.webaggCommand', [{ op: 'toolbar', action: action }], 90000)
             .then(function(res) { return applyMplResponse(activeMplSurface, res); });
         },
         getToolbarState: function() {
-          return call('python.matplotlib.webaggCommand', [{ op: 'get_state' }])
+          return call('python.matplotlib.webaggCommand', [{ op: 'get_state' }], 90000)
             .then(function(res) { return applyMplResponse(activeMplSurface, res); });
         },
         adjustSubplots: function(params) {
-          return call('python.matplotlib.webaggCommand', [{ op: 'subplots', params: params }])
+          return call('python.matplotlib.webaggCommand', [{ op: 'subplots', params: params }], 90000)
             .then(function(res) { return applyMplResponse(activeMplSurface, res); });
         },
         toggleGrid: function(enabled) {
-          return call('python.matplotlib.webaggCommand', [{ op: 'grid', enabled: Boolean(enabled) }])
+          return call('python.matplotlib.webaggCommand', [{ op: 'grid', enabled: Boolean(enabled) }], 90000)
             .then(function(res) { return applyMplResponse(activeMplSurface, res); });
         },
         exportPngBase64: function(dpi) { return call('python.matplotlib.exportPngBase64', [dpi || 200]); },

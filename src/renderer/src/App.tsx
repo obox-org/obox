@@ -21,15 +21,33 @@ import { WorkbenchIcon } from './core/iconRegistry';
  * Standalone top-level window view when Electron opens an independent floating window process
  * (`--obox-floating-window` -> `#window?appId=...`).
  */
-function ChildAppWindowShell({ appId }: { appId: string }) {
+function ChildAppWindowShell({
+  appId,
+  windowId,
+  initialTitle,
+}: {
+  appId: string;
+  windowId?: string;
+  initialTitle?: string;
+}) {
   const { registeredApps, activeTheme, locale, electronBridge, getExtensionContext, rt, t } =
     useWorkbench();
   const entry = registeredApps.find((item) => item.app.id === appId);
   const app = entry?.app;
   const extContext = entry ? getExtensionContext(entry.extensionId) : null;
+  const windowTitle = (app ? rt(app.name) : initialTitle) || appId;
 
   const [isMaximized, setIsMaximized] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
+
+  useEffect(() => {
+    document.title = windowTitle;
+    if (windowId && electronBridge.isElectron) {
+      void electronBridge
+        .updateChildWindow({ id: windowId, title: windowTitle })
+        .catch(() => {});
+    }
+  }, [electronBridge, windowId, windowTitle]);
 
   useEffect(() => {
     void electronBridge
@@ -62,7 +80,7 @@ function ChildAppWindowShell({ appId }: { appId: string }) {
           {app && (
             <WorkbenchIcon name={app.icon} className="w-4 h-4 text-[var(--wb-accent)] shrink-0" />
           )}
-          <span className="text-xs font-semibold truncate">{app ? rt(app.name) : appId}</span>
+          <span className="text-xs font-semibold truncate">{windowTitle}</span>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0 electron-no-drag">
@@ -121,7 +139,7 @@ function ChildAppWindowShell({ appId }: { appId: string }) {
               <Suspense
                 fallback={
                   <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
-                    Loading {appId}...
+                    Loading {windowTitle}...
                   </div>
                 }
               >
@@ -142,7 +160,7 @@ function ChildAppWindowShell({ appId }: { appId: string }) {
           )
         ) : (
           <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
-            Loading {appId}...
+            Loading {windowTitle}...
           </div>
         )}
       </main>
@@ -185,7 +203,14 @@ function OboxWorkbenchShell() {
     if (locationHash.startsWith('#window?')) {
       const params = new URLSearchParams(locationHash.slice('#window?'.length));
       const appId = params.get('appId');
-      if (appId) return { type: 'child' as const, appId };
+      if (appId) {
+        return {
+          type: 'child' as const,
+          appId,
+          windowId: params.get('windowId') || undefined,
+          initialTitle: params.get('title') || undefined,
+        };
+      }
     }
     return { type: 'main' as const };
   }, [locationHash]);
@@ -207,7 +232,13 @@ function OboxWorkbenchShell() {
   }
 
   if (routeMode.type === 'child') {
-    return <ChildAppWindowShell appId={routeMode.appId} />;
+    return (
+      <ChildAppWindowShell
+        appId={routeMode.appId}
+        windowId={routeMode.windowId}
+        initialTitle={routeMode.initialTitle}
+      />
+    );
   }
 
   // Web preview: clicking Close hides the full workbench to Tray (and shows Quick Launcher if enabled)

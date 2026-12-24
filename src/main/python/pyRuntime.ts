@@ -325,6 +325,11 @@ function ensureFallbackWorker(loc: ReturnType<typeof locateEmbeddedPython>): Chi
     }
   });
 
+  child.stderr.setEncoding('utf-8');
+  child.stderr.on('data', () => {
+    // Drain stderr continuously so CPython 3.14t GIL / Matplotlib font warnings never fill the pipe buffer
+  });
+
   child.on('exit', (code) => {
     workerProcess = null;
     rejectAllPendingWorkerRequests(`Embedded Python worker exited (code ${code ?? 'unknown'})`);
@@ -483,7 +488,7 @@ export async function invokeMatplotlibWebAgg(
 ): Promise<MainPyWebAggResponse> {
   const loc = locateEmbeddedPython(app);
   try {
-    const raw = await callRustPydMiddleware(loc, 'webagg', { command }, 60000);
+    const raw = await callRustPydMiddleware(loc, 'webagg', { command }, 90000);
     return raw as unknown as MainPyWebAggResponse;
   } catch (err) {
     return {

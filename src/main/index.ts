@@ -585,8 +585,15 @@ async function bootstrapFloatingWindowProcess(
     sqliteManager,
   });
 
+  let desiredFloatingTitle = (floatingOpts.title || floatingOpts.appId || 'obox').trim();
+  const isDefaultFloatingShellTitle = (rawTitle: unknown) => {
+    if (typeof rawTitle !== 'string') return true;
+    const trimmed = rawTitle.trim();
+    return !trimmed || trimmed === 'obox' || trimmed.startsWith('obox —') || trimmed.startsWith('obox -');
+  };
+
   floatingWin = new BrowserWindow({
-    title: floatingOpts.title || 'obox',
+    title: desiredFloatingTitle,
     width: floatingOpts.width ?? 860,
     height: floatingOpts.height ?? 600,
     minWidth: floatingOpts.minWidth ?? 400,
@@ -615,6 +622,18 @@ async function bootstrapFloatingWindowProcess(
     },
   });
 
+  floatingWin.on('page-title-updated', (rawEvent: unknown, rawTitle: unknown) => {
+    if (
+      desiredFloatingTitle &&
+      !isDefaultFloatingShellTitle(desiredFloatingTitle) &&
+      isDefaultFloatingShellTitle(rawTitle)
+    ) {
+      (rawEvent as { preventDefault?: () => void })?.preventDefault?.();
+      floatingWin?.setTitle(desiredFloatingTitle);
+    } else if (typeof rawTitle === 'string' && rawTitle.trim() && !isDefaultFloatingShellTitle(rawTitle)) {
+      desiredFloatingTitle = rawTitle.trim();
+    }
+  });
   floatingWin.on('maximize', () => floatingWin?.webContents.send('window:maximize-changed', true));
   floatingWin.on('unmaximize', () =>
     floatingWin?.webContents.send('window:maximize-changed', false),
@@ -639,7 +658,9 @@ async function bootstrapFloatingWindowProcess(
       standaloneProcess: '1',
     });
     if (floatingOpts.appId) qs.set('appId', floatingOpts.appId);
-    if (floatingOpts.title) qs.set('title', floatingOpts.title);
+    if (desiredFloatingTitle && !isDefaultFloatingShellTitle(desiredFloatingTitle)) {
+      qs.set('title', desiredFloatingTitle);
+    }
     if (floatingOpts.themeId) qs.set('theme', floatingOpts.themeId);
     if (floatingOpts.locale) qs.set('locale', floatingOpts.locale);
     if (typeof floatingOpts.fontSize === 'number') {
@@ -651,6 +672,10 @@ async function bootstrapFloatingWindowProcess(
     } else {
       await floatingWin.loadFile(rendererHtmlPath, { hash });
     }
+  }
+
+  if (floatingWin && !floatingWin.isDestroyed() && !isDefaultFloatingShellTitle(desiredFloatingTitle)) {
+    floatingWin.setTitle(desiredFloatingTitle);
   }
 
   // Handle optional control messages from the spawning obox process (focus / close / update / broadcast)
@@ -672,7 +697,10 @@ async function bootstrapFloatingWindowProcess(
     } else if (msg.type === 'close') {
       floatingWin.close();
     } else if (msg.type === 'update' && msg.payload) {
-      if (typeof msg.payload.title === 'string') floatingWin.setTitle(msg.payload.title);
+      if (typeof msg.payload.title === 'string' && msg.payload.title.trim()) {
+        desiredFloatingTitle = msg.payload.title.trim();
+        floatingWin.setTitle(desiredFloatingTitle);
+      }
       if (typeof msg.payload.alwaysOnTop === 'boolean') {
         floatingWin.setAlwaysOnTop(msg.payload.alwaysOnTop);
       }

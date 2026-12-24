@@ -83,6 +83,13 @@ const POOL_IDLE_DESTROY_MS = 20_000;
 interface RecyclableChildBinding {
   windowId: string | null;
   recyclable: boolean;
+  title: string;
+}
+
+function isDefaultShellTitle(rawTitle: unknown): boolean {
+  if (typeof rawTitle !== 'string') return true;
+  const trimmed = rawTitle.trim();
+  return !trimmed || trimmed === 'obox' || trimmed.startsWith('obox —') || trimmed.startsWith('obox -');
 }
 
 export function createChildWindowManager(deps: {
@@ -186,10 +193,12 @@ export function createChildWindowManager(deps: {
     pooledWindow = null;
     cancelPoolIdleTimer();
 
+    const nextTitle = (opts.title || opts.appId || 'obox').trim();
     const binding = windowBindings.get(win);
     if (binding) {
       binding.windowId = windowId;
       binding.recyclable = true;
+      binding.title = nextTitle;
     }
 
     const width = opts.width ?? 860;
@@ -197,7 +206,7 @@ export function createChildWindowManager(deps: {
     const minWidth = opts.minWidth ?? 360;
     const minHeight = opts.minHeight ?? 240;
 
-    win.setTitle(opts.title || 'obox');
+    win.setTitle(nextTitle);
     win.setResizable?.(opts.resizable ?? true);
     win.setMinimumSize?.(minWidth, minHeight);
     if (typeof opts.x === 'number' && typeof opts.y === 'number') {
@@ -265,11 +274,18 @@ export function createChildWindowManager(deps: {
 
       const existing = childWindows.get(windowId);
       if (existing && !existing.isDestroyed()) {
+        if (opts.title && opts.title.trim()) {
+          const existingBinding = windowBindings.get(existing);
+          if (existingBinding) existingBinding.title = opts.title.trim();
+          existing.setTitle(opts.title.trim());
+        }
         if (existing.isMinimized?.()) existing.restore?.();
         if (!existing.isVisible()) existing.show();
         existing.focus();
         return { ok: true, id: windowId, reused: true };
       }
+
+      const desiredTitle = (opts.title || opts.appId || 'obox').trim();
 
       const canRecycle = !opts.modal && !opts.frame && !opts.url && !opts.html;
       let child = canRecycle ? takePooledWindow(windowId, opts) : null;
@@ -278,7 +294,7 @@ export function createChildWindowManager(deps: {
       if (!child) {
         const mainWindow = deps.getMainWindow();
         child = new deps.BrowserWindow({
-          title: opts.title || 'obox',
+          title: desiredTitle,
           width: opts.width ?? 860,
           height: opts.height ?? 600,
           minWidth: opts.minWidth ?? 360,
@@ -308,11 +324,20 @@ export function createChildWindowManager(deps: {
         const binding: RecyclableChildBinding = {
           windowId,
           recyclable: canRecycle,
+          title: desiredTitle,
         };
         windowBindings.set(child, binding);
         childWindows.set(windowId, child);
 
         const winRef = child;
+        winRef.on('page-title-updated', (rawEvent: unknown, rawTitle: unknown) => {
+          if (binding.title && !isDefaultShellTitle(binding.title) && isDefaultShellTitle(rawTitle)) {
+            (rawEvent as { preventDefault?: () => void })?.preventDefault?.();
+            winRef.setTitle(binding.title);
+          } else if (typeof rawTitle === 'string' && rawTitle.trim() && !isDefaultShellTitle(rawTitle)) {
+            binding.title = rawTitle.trim();
+          }
+        });
         winRef.on('maximize', () => {
           if (binding.windowId) winRef.webContents.send('window:maximize-changed', true);
         });
@@ -347,6 +372,7 @@ export function createChildWindowManager(deps: {
       } else {
         const qs = new URLSearchParams({ windowId });
         if (opts.appId) qs.set('appId', opts.appId);
+        if (desiredTitle && !isDefaultShellTitle(desiredTitle)) qs.set('title', desiredTitle);
         if (opts.themeId) qs.set('theme', opts.themeId);
         if (opts.locale) qs.set('locale', opts.locale);
         if (typeof opts.fontSize === 'number') qs.set('fontSize', String(opts.fontSize));
@@ -356,6 +382,10 @@ export function createChildWindowManager(deps: {
         } else {
           await child.loadFile(path.resolve(deps.rendererHtmlPath), { hash });
         }
+      }
+
+      if (!child.isDestroyed() && desiredTitle && !isDefaultShellTitle(desiredTitle)) {
+        child.setTitle(desiredTitle);
       }
 
       if (fromPool && !child.isDestroyed()) {
@@ -415,7 +445,12 @@ export function createChildWindowManager(deps: {
       }
       const win = childWindows.get(targetId);
       if (!win || win.isDestroyed()) return false;
-      if (typeof payload.title === 'string') win.setTitle(payload.title);
+      if (typeof payload.title === 'string' && payload.title.trim()) {
+        const trimmedTitle = payload.title.trim();
+        const binding = windowBindings.get(win);
+        if (binding) binding.title = trimmedTitle;
+        win.setTitle(trimmedTitle);
+      }
       if (typeof payload.alwaysOnTop === 'boolean') win.setAlwaysOnTop(payload.alwaysOnTop);
       if (payload.action === 'minimize') win.minimize();
       if (payload.action === 'maximize') win.maximize();

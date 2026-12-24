@@ -1,7 +1,7 @@
 use std::ffi::{c_void, CStr, CString};
 use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock};
 
 #[cfg(windows)]
 mod dynlib {
@@ -132,11 +132,6 @@ struct LoadedPyBridge {
     free_fn: FreeStringFn,
 }
 
-static PY_BRIDGE: OnceLock<Mutex<Option<LoadedPyBridge>>> = OnceLock::new();
-
-fn bridge_slot() -> &'static Mutex<Option<LoadedPyBridge>> {
-    PY_BRIDGE.get_or_init(|| Mutex::new(None))
-}
 
 fn preload_embedded_python_libs(embed_dir: &Path) -> Vec<dynlib::NativeLibrary> {
     let mut loaded = Vec::new();
@@ -232,17 +227,37 @@ unsafe fn read_and_free(ptr: *mut c_char, free_fn: FreeStringFn) -> String {
     out
 }
 
-pub fn exec_via_pyd(
+enum PyWorkerRequest {
+    Exec {
+        embed_dir: String,
+        pyd_path: String,
+        code: String,
+        globals_json: Option<String>,
+        reply: mpsc::Sender<Result<String, String>>,
+    },
+    RuntimeInfo {
+        embed_dir: String,
+        pyd_path: String,
+        reply: mpsc::Sender<Result<String, String>>,
+    },
+    WebAgg {
+        embed_dir: String,
+        pyd_path: String,
+        cmd_json: String,
+        reply: mpsc::Sender<Result<String, String>>,
+    },
+}
+
+static PY_WORKER: OnceLock<Result<Mutex<mpsc::Sender<PyWorkerRequest>>, String>> = OnceLock::new();
+
+fn run_exec_on_worker(
+    loaded: &mut Option<LoadedPyBridge>,
     embed_dir: &str,
     pyd_path: &str,
     code: &str,
     globals_json: Option<&str>,
 ) -> Result<String, String> {
-    let mut guard = bridge_slot()
-        .lock()
-        .map_err(|_| "Python middleware lock poisoned".to_string())?;
-    let bridge = ensure_loaded(&mut guard, Path::new(embed_dir), Path::new(pyd_path))?;
-
+    let bridge = ensure_loaded(loaded, Path::new(embed_dir), Path::new(pyd_path))?;
     let c_embed = CString::new(embed_dir).map_err(|e| e.to_string())?;
     let c_code = CString::new(code).map_err(|e| e.to_string())?;
     let c_globals = match globals_json {
@@ -262,12 +277,12 @@ pub fn exec_via_pyd(
     Ok(out)
 }
 
-pub fn runtime_info_via_pyd(embed_dir: &str, pyd_path: &str) -> Result<String, String> {
-    let mut guard = bridge_slot()
-        .lock()
-        .map_err(|_| "Python middleware lock poisoned".to_string())?;
-    let bridge = ensure_loaded(&mut guard, Path::new(embed_dir), Path::new(pyd_path))?;
-
+fn run_runtime_info_on_worker(
+    loaded: &mut Option<LoadedPyBridge>,
+    embed_dir: &str,
+    pyd_path: &str,
+) -> Result<String, String> {
+    let bridge = ensure_loaded(loaded, Path::new(embed_dir), Path::new(pyd_path))?;
     let c_embed = CString::new(embed_dir).map_err(|e| e.to_string())?;
     let out = unsafe {
         let ptr = (bridge.runtime_info_fn)(c_embed.as_ptr());
@@ -276,12 +291,13 @@ pub fn runtime_info_via_pyd(embed_dir: &str, pyd_path: &str) -> Result<String, S
     Ok(out)
 }
 
-pub fn webagg_via_pyd(embed_dir: &str, pyd_path: &str, cmd_json: &str) -> Result<String, String> {
-    let mut guard = bridge_slot()
-        .lock()
-        .map_err(|_| "Python middleware lock poisoned".to_string())?;
-    let bridge = ensure_loaded(&mut guard, Path::new(embed_dir), Path::new(pyd_path))?;
-
+fn run_webagg_on_worker(
+    loaded: &mut Option<LoadedPyBridge>,
+    embed_dir: &str,
+    pyd_path: &str,
+    cmd_json: &str,
+) -> Result<String, String> {
+    let bridge = ensure_loaded(loaded, Path::new(embed_dir), Path::new(pyd_path))?;
     let c_embed = CString::new(embed_dir).map_err(|e| e.to_string())?;
     let c_cmd = CString::new(cmd_json).map_err(|e| e.to_string())?;
     let out = unsafe {
@@ -289,4 +305,114 @@ pub fn webagg_via_pyd(embed_dir: &str, pyd_path: &str, cmd_json: &str) -> Result
         read_and_free(ptr, bridge.free_fn)
     };
     Ok(out)
+}
+
+fn worker_sender() -> Result<mpsc::Sender<PyWorkerRequest>, String> {
+    let res = PY_WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<PyWorkerRequest>();
+        std::thread::Builder::new()
+            .name("obox-py-worker".to_string())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let mut loaded: Option<LoadedPyBridge> = None;
+                while let Ok(req) = rx.recv() {
+                    match req {
+                        PyWorkerRequest::Exec {
+                            embed_dir,
+                            pyd_path,
+                            code,
+                            globals_json,
+                            reply,
+                        } => {
+                            let res = run_exec_on_worker(
+                                &mut loaded,
+                                &embed_dir,
+                                &pyd_path,
+                                &code,
+                                globals_json.as_deref(),
+                            );
+                            let _ = reply.send(res);
+                        }
+                        PyWorkerRequest::RuntimeInfo {
+                            embed_dir,
+                            pyd_path,
+                            reply,
+                        } => {
+                            let res = run_runtime_info_on_worker(&mut loaded, &embed_dir, &pyd_path);
+                            let _ = reply.send(res);
+                        }
+                        PyWorkerRequest::WebAgg {
+                            embed_dir,
+                            pyd_path,
+                            cmd_json,
+                            reply,
+                        } => {
+                            let res =
+                                run_webagg_on_worker(&mut loaded, &embed_dir, &pyd_path, &cmd_json);
+                            let _ = reply.send(res);
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("Failed to spawn obox-py worker thread: {e}"))?;
+        Ok(Mutex::new(tx))
+    });
+
+    match res {
+        Ok(lock) => lock
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| "obox-py worker channel lock poisoned".to_string()),
+        Err(err) => Err(err.clone()),
+    }
+}
+
+pub fn exec_via_pyd(
+    embed_dir: &str,
+    pyd_path: &str,
+    code: &str,
+    globals_json: Option<&str>,
+) -> Result<String, String> {
+    let tx = worker_sender()?;
+    let (reply_tx, reply_rx) = mpsc::channel();
+    tx.send(PyWorkerRequest::Exec {
+        embed_dir: embed_dir.to_string(),
+        pyd_path: pyd_path.to_string(),
+        code: code.to_string(),
+        globals_json: globals_json.map(|s| s.to_string()),
+        reply: reply_tx,
+    })
+    .map_err(|_| "obox-py worker thread is no longer running".to_string())?;
+    reply_rx
+        .recv()
+        .map_err(|_| "obox-py worker thread terminated while executing Python code".to_string())?
+}
+
+pub fn runtime_info_via_pyd(embed_dir: &str, pyd_path: &str) -> Result<String, String> {
+    let tx = worker_sender()?;
+    let (reply_tx, reply_rx) = mpsc::channel();
+    tx.send(PyWorkerRequest::RuntimeInfo {
+        embed_dir: embed_dir.to_string(),
+        pyd_path: pyd_path.to_string(),
+        reply: reply_tx,
+    })
+    .map_err(|_| "obox-py worker thread is no longer running".to_string())?;
+    reply_rx
+        .recv()
+        .map_err(|_| "obox-py worker thread terminated while probing runtime info".to_string())?
+}
+
+pub fn webagg_via_pyd(embed_dir: &str, pyd_path: &str, cmd_json: &str) -> Result<String, String> {
+    let tx = worker_sender()?;
+    let (reply_tx, reply_rx) = mpsc::channel();
+    tx.send(PyWorkerRequest::WebAgg {
+        embed_dir: embed_dir.to_string(),
+        pyd_path: pyd_path.to_string(),
+        cmd_json: cmd_json.to_string(),
+        reply: reply_tx,
+    })
+    .map_err(|_| "obox-py worker thread is no longer running".to_string())?;
+    reply_rx
+        .recv()
+        .map_err(|_| "obox-py worker thread terminated while handling WebAgg command".to_string())?
 }

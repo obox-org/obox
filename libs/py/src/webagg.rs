@@ -128,17 +128,66 @@ def _canvas_metrics(canvas):
     return css_w, css_h, dpr
 
 
+def _sanitize_mpl_color(raw, fallback):
+    if raw is None:
+        return fallback
+    s = str(raw).strip()
+    if not s:
+        return fallback
+    low = s.lower()
+    if low in ("transparent", "none"):
+        return fallback
+    if low.startswith("rgb(") or low.startswith("rgba("):
+        try:
+            inner = s[s.index("(") + 1 : s.rindex(")")]
+            parts = [p.strip() for p in inner.split(",")]
+            if len(parts) >= 3:
+                r = max(0, min(255, int(round(float(parts[0])))))
+                g = max(0, min(255, int(round(float(parts[1])))))
+                b = max(0, min(255, int(round(float(parts[2])))))
+                return f"#{r:02x}{g:02x}{b:02x}"
+        except Exception:
+            return fallback
+    try:
+        from matplotlib import colors as _mcolors
+        if _mcolors.is_color_like(s):
+            return s
+    except Exception:
+        pass
+    if s.startswith("#") and len(s) in (4, 5, 7, 9):
+        return s
+    return fallback
+
+
+def _set_canvas_dpr(canvas, dpr):
+    for attr in ("set_device_pixel_ratio", "_set_device_pixel_ratio"):
+        fn = getattr(canvas, attr, None)
+        if callable(fn):
+            try:
+                fn(float(dpr))
+                return
+            except Exception:
+                pass
+
+
 def _apply_theme(theme):
     plt.rcdefaults()
+    plt.rcParams["figure.max_open_warning"] = 0
     if not isinstance(theme, dict) or theme.get("classic"):
         return
 
     dark = bool(theme.get("dark", True))
-    bg = str(theme.get("bg", "#121417" if dark else "#ffffff"))
-    surface = str(theme.get("surface", "#181b20" if dark else "#f8fafc"))
-    text = str(theme.get("text", "#e5e7eb" if dark else "#111827"))
-    muted = str(theme.get("muted", "#9ca3af" if dark else "#6b7280"))
-    border = str(theme.get("border", "#2f3542" if dark else "#d1d5db"))
+    default_bg = "#121417" if dark else "#ffffff"
+    default_surface = "#181b20" if dark else "#f8fafc"
+    default_text = "#e5e7eb" if dark else "#111827"
+    default_muted = "#9ca3af" if dark else "#6b7280"
+    default_border = "#2f3542" if dark else "#d1d5db"
+
+    bg = _sanitize_mpl_color(theme.get("bg"), default_bg)
+    surface = _sanitize_mpl_color(theme.get("surface"), default_surface)
+    text = _sanitize_mpl_color(theme.get("text"), default_text)
+    muted = _sanitize_mpl_color(theme.get("muted"), default_muted)
+    border = _sanitize_mpl_color(theme.get("border"), default_border)
 
     plt.rcParams.update(
         {
@@ -287,11 +336,7 @@ def _handle_render(cmd):
         fig_num = fignums[-1]
         fig = plt.figure(fig_num)
         canvas = FigureCanvasWebAggCore(fig)
-        if hasattr(canvas, "set_device_pixel_ratio"):
-            try:
-                canvas.set_device_pixel_ratio(dpr)
-            except Exception:
-                pass
+        _set_canvas_dpr(canvas, dpr)
         manager = FigureManagerWebAgg(canvas, fig_num)
         ws = _OboxWebAggSocket()
         manager.add_web_socket(ws)
@@ -343,14 +388,13 @@ def _handle_event(cmd):
 
     ev_type = event.get("type")
     if ev_type == "resize":
-        # WebAgg expects width/height in CSS pixels and optionally device_pixel_ratio
-        if "dpr" in event and hasattr(canvas, "set_device_pixel_ratio"):
-            try:
-                canvas.set_device_pixel_ratio(float(event["dpr"]))
-            except Exception:
-                pass
+        if "dpr" in event:
+            _set_canvas_dpr(canvas, event["dpr"])
 
-    manager.handle_json(event)
+    try:
+        manager.handle_json(event)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "messages": []}
     force_frame = ev_type in ("refresh", "resize", "scroll")
     messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame)
     css_w, css_h, dpr = _canvas_metrics(canvas)

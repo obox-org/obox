@@ -348,6 +348,11 @@ export class PythonExtensionHost {
       }
     });
 
+    child.stderr.setEncoding('utf-8');
+    child.stderr.on('data', () => {
+      // Continuously drain stderr so Python 3.14t / Matplotlib warnings never stall the OS pipe
+    });
+
     child.on('exit', () => {
       for (const [id, req] of this.pending.entries()) {
         clearTimeout(req.timer);

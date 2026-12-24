@@ -112,6 +112,11 @@ pub fn init_embedded_python_from_pth(embed_dir: &Path) -> Result<PthConfig, Stri
                     };
                     return Err(msg);
                 }
+
+                // Detach the initializing thread state and release the GIL so subsequent
+                // `Python::attach()` calls from any worker thread never deadlock when
+                // C-extensions (such as Matplotlib/PIL/kiwisolver) enable the GIL at runtime.
+                let _ = ffi::PyEval_SaveThread();
             }
 
             Ok(pth)
