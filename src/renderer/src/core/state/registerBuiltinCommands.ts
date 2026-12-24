@@ -9,6 +9,7 @@ export interface BuiltinCommandTargets {
   setTheme: (themeId: string) => void;
   rescanLocalExtensions: () => Promise<void>;
   showCommandPalette: () => void;
+  showQuickLauncher: () => void;
   openDebugPanel: (extensionId?: string) => void;
   reloadExtension: (extensionId: string) => Promise<boolean>;
 }
@@ -41,6 +42,9 @@ export function registerBuiltinCommands(
     oboxApi.commands.registerCommand('obox.openSettings', (section?: unknown) => {
       getTargets().openSettingsSection(typeof section === 'string' ? section : 'common');
     }),
+    oboxApi.commands.registerCommand('obox.openKeybindings', () => {
+      getTargets().openSettingsSection('keybindings');
+    }),
     oboxApi.commands.registerCommand('obox.cycleLocale', () => {
       getTargets().cycleLocale();
     }),
@@ -52,6 +56,9 @@ export function registerBuiltinCommands(
     }),
     oboxApi.commands.registerCommand('obox.showCommandPalette', () => {
       getTargets().showCommandPalette();
+    }),
+    oboxApi.commands.registerCommand('obox.showQuickLauncher', () => {
+      getTargets().showQuickLauncher();
     }),
     // Extension Debugging Commands
     oboxApi.commands.registerCommand('obox.debug.openPanel', (extensionId?: unknown) => {

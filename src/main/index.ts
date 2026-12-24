@@ -27,6 +27,7 @@ import {
   startInternalHostBridge,
   updateInternalHostBridgeOptions,
 } from './system/internalBridge';
+import { createGlobalShortcutManager } from './system/shortcutManager';
 import { createWebServerManager } from './system/webServer';
 import { createTrayManager } from './tray/trayManager';
 import type {
@@ -547,6 +548,9 @@ async function bootstrapFloatingWindowProcess(
     dialog,
     shell,
     clipboard,
+    nativeImage: electron.nativeImage,
+    desktopCapturer: electron.desktopCapturer,
+    screen: electron.screen,
     getMainWindow: () => floatingWin,
     broadcastToAllWindows,
     childManager,
@@ -865,6 +869,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     if (cleanedUp) return;
     cleanedUp = true;
     memoryReclaim.dispose();
+    shortcutManager.dispose();
     webServerManager.dispose();
     notificationManager.destroy();
     childManager.destroyAll();
@@ -978,14 +983,52 @@ export async function bootstrapOboxMain(): Promise<void> {
     mainWindow.focus();
   };
 
+  const shortcutManager = createGlobalShortcutManager({
+    globalShortcut: electron.globalShortcut,
+    onTrigger: (reg) => {
+      if (reg.command === 'obox.showQuickLauncher') {
+        void enterLauncherMode();
+        return;
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.webContents.send('shortcuts:triggered', {
+            id: reg.id,
+            accelerator: reg.accelerator,
+            command: reg.command,
+            args: reg.args ?? [],
+          });
+        } catch {
+          // Ignore send error while closing
+        }
+      }
+    },
+  });
+
   const trayManager = createTrayManager({
+    app,
+    BrowserWindow,
+    screen,
     Tray,
     Menu,
+    preloadPath,
+    rendererHtmlPath,
     trayIcon: icons.trayIconImage ?? icons.trayIconPath,
+    appIcon: icons.appIconImage ?? icons.appIconPath,
     quickLauncherEnabled: windowPreferences.quickLauncherEnabled,
     onOpenMainWindow: showMainWindow,
     onShowLauncher: () => void enterLauncherMode(),
     onQuitApp: quitApp,
+    onInvokeCommand: (payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.webContents.send('tray-menu:command', payload);
+        } catch {
+          // Ignore send error
+        }
+      }
+    },
+    onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
   });
 
   const updateWindowPreferences = (patch: Partial<WindowPreferences>) => {
@@ -1010,6 +1053,9 @@ export async function bootstrapOboxMain(): Promise<void> {
     dialog,
     shell,
     clipboard,
+    nativeImage: electron.nativeImage,
+    desktopCapturer: electron.desktopCapturer,
+    screen,
     getMainWindow: () => mainWindow,
     broadcastToAllWindows,
     childManager,
@@ -1025,6 +1071,13 @@ export async function bootstrapOboxMain(): Promise<void> {
     onCloseNotification: (id) => notificationManager.close(id),
     onResizeNotificationWindow: (w, h) => notificationManager.resize(w, h),
     onDispatchNotificationAction: (event) => notificationManager.dispatchAction(event),
+    onSyncGlobalShortcuts: (regs) => shortcutManager.sync(regs),
+    onSyncTrayMenuItems: (items) => trayManager.setExtensionItems(items),
+    onSyncTrayMenuAppearance: (opts) => trayManager.setAppearance(opts),
+    onGetTrayMenuState: () => trayManager.getMenuState(),
+    onResizeTrayMenu: (w, h) => trayManager.resizeMenu(w, h),
+    onTriggerTrayMenuItem: (id) => trayManager.triggerItem(id),
+    onHideTrayMenu: () => trayManager.hideMenu(),
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
     setUserExtensionsDir: (dir: string) => {

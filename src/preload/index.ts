@@ -101,6 +101,11 @@ const api = {
     ipcRenderer.invoke('shell:show-in-folder', targetPath),
   readClipboardText: () => ipcRenderer.invoke('clipboard:read-text'),
   writeClipboardText: (text: string) => ipcRenderer.invoke('clipboard:write-text', text),
+  writeClipboardImage: (dataUrl: string) => ipcRenderer.invoke('clipboard:write-image', dataUrl),
+  listCaptureSources: (options?: Record<string, unknown>) =>
+    ipcRenderer.invoke('env:list-capture-sources', options ?? {}),
+  captureScreen: (options?: Record<string, unknown>) =>
+    ipcRenderer.invoke('env:capture-screen', options ?? {}),
   launchMstsc: (options: Record<string, unknown>) =>
     ipcRenderer.invoke('system:launch-mstsc', options),
 
@@ -108,6 +113,8 @@ const api = {
   fsReadFile: (filePath: string) => ipcRenderer.invoke('fs:read-file', filePath),
   fsWriteFile: (filePath: string, content: string) =>
     ipcRenderer.invoke('fs:write-file', filePath, content),
+  fsWriteBase64File: (filePath: string, base64: string) =>
+    ipcRenderer.invoke('fs:write-base64-file', filePath, base64),
   fsStat: (filePath: string) => ipcRenderer.invoke('fs:stat', filePath),
   fsReadDirectory: (dirPath: string) => ipcRenderer.invoke('fs:read-directory', dirPath),
   fsCreateDirectory: (dirPath: string) => ipcRenderer.invoke('fs:create-directory', dirPath),
@@ -241,6 +248,34 @@ const api = {
     };
     ipcRenderer.on('web-server:setting-updated', handler);
     return () => ipcRenderer.removeListener('web-server:setting-updated', handler);
+  },
+
+  // Global Shortcuts & Custom-Drawn System Tray Context Menu
+  syncGlobalShortcuts: (registrations: Array<Record<string, unknown>>) =>
+    ipcRenderer.invoke('shortcuts:sync-global', registrations),
+  onGlobalShortcutTriggered: (callback: (payload: unknown) => void) => {
+    const handler = (_event: unknown, payload: unknown) => callback(payload);
+    ipcRenderer.on('shortcuts:triggered', handler);
+    return () => ipcRenderer.removeListener('shortcuts:triggered', handler);
+  },
+  syncTrayMenuItems: (items: Array<Record<string, unknown>>) =>
+    ipcRenderer.invoke('tray-menu:sync-items', items),
+  syncTrayMenuAppearance: (opts: { locale?: string; themeId?: string }) =>
+    ipcRenderer.invoke('tray-menu:sync-appearance', opts),
+  getTrayMenuState: () => ipcRenderer.invoke('tray-menu:get-state'),
+  resizeTrayMenu: (width: number, height: number) =>
+    ipcRenderer.invoke('tray-menu:resize', { width, height }),
+  triggerTrayMenuItem: (id: string) => ipcRenderer.invoke('tray-menu:trigger', id),
+  hideTrayMenu: () => ipcRenderer.invoke('tray-menu:hide'),
+  onTrayMenuUpdate: (callback: (state: unknown) => void) => {
+    const handler = (_event: unknown, state: unknown) => callback(state);
+    ipcRenderer.on('tray-menu:update', handler);
+    return () => ipcRenderer.removeListener('tray-menu:update', handler);
+  },
+  onTrayMenuCommand: (callback: (payload: unknown) => void) => {
+    const handler = (_event: unknown, payload: unknown) => callback(payload);
+    ipcRenderer.on('tray-menu:command', handler);
+    return () => ipcRenderer.removeListener('tray-menu:command', handler);
   },
 };
 

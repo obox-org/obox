@@ -7,12 +7,14 @@ import type {
   OboxDebugAPI,
   OboxEnvAPI,
   OboxExtensionsAPI,
+  OboxKeybindingsAPI,
   OboxL10nAPI,
   OboxNativeAPI,
   OboxNetAPI,
   OboxPythonAPI,
   OboxSearchAPI,
   OboxThemesAPI,
+  OboxTrayAPI,
   OboxWindowAPI,
   OboxWorkspaceAPI,
 } from '../types';
@@ -69,6 +71,8 @@ export const l10n: OboxL10nAPI = createNamespaceProxy('l10n');
 export const apps: OboxAppsAPI = createNamespaceProxy('apps');
 export const themes: OboxThemesAPI = createNamespaceProxy('themes');
 export const search: OboxSearchAPI = createNamespaceProxy('search');
+export const keybindings: OboxKeybindingsAPI = createNamespaceProxy('keybindings');
+export const tray: OboxTrayAPI = createNamespaceProxy('tray');
 export const python: OboxPythonAPI = createNamespaceProxy('python');
 export const net: OboxNetAPI = createNamespaceProxy('net');
 export const ai: OboxAiAPI = createNamespaceProxy('ai');

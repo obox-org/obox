@@ -37,8 +37,11 @@ export function applyThemeToDocument(theme: ThemeContribution, fontSize: number)
   const isTransparentOverlayWindow =
     root.classList.contains('launcher-window') ||
     root.classList.contains('notification-window') ||
+    root.classList.contains('tray-menu-window') ||
     (typeof window !== 'undefined' &&
-      (window.location.hash === '#launcher' || window.location.hash === '#notification'));
+      (window.location.hash === '#launcher' ||
+        window.location.hash === '#notification' ||
+        window.location.hash === '#tray-menu'));
   root.style.colorScheme = isTransparentOverlayWindow ? 'normal' : theme.type;
 
   const t = theme.tokens;

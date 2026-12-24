@@ -520,6 +520,10 @@ pub struct ContextSnapshot {
     #[serde(default)]
     pub search_providers: Vec<Value>,
     #[serde(default)]
+    pub keybindings: Vec<Value>,
+    #[serde(default)]
+    pub tray_menu_items: Vec<Value>,
+    #[serde(default)]
     pub window_state: Value,
     #[serde(default)]
     pub default_settings: HashMap<String, Value>,
@@ -1986,6 +1990,11 @@ impl ClipboardApi {
         host_rpc("env.clipboard.writeText", json!({ "value": value }))?;
         Ok(())
     }
+
+    pub fn write_image(&self, data_url: &str) -> Result<(), String> {
+        host_rpc("env.clipboard.writeImage", json!({ "dataUrl": data_url }))?;
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -3010,7 +3019,143 @@ impl DbApi {
 }
 
 // ============================================================================
-// Top-level `OboxApi` (100% parity with all 13 @obox/api namespaces)
+// 13. Keybindings Namespace (`obox.keybindings`)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct KeybindingRegistration {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<Value>,
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
+    /// `"internal"` (default) or `"global"`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<Value>>,
+}
+
+#[derive(Clone, Default)]
+pub struct KeybindingsApi {
+    keybindings_snapshot: Vec<Value>,
+    pub on_did_change: EventEmitter<()>,
+}
+
+impl KeybindingsApi {
+    pub fn register(&self, binding: &KeybindingRegistration) -> Result<Disposable, String> {
+        let mut payload = serde_json::to_value(binding).map_err(|e| e.to_string())?;
+        let id = binding
+            .id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| next_handle_id("kb"));
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("id".to_string(), Value::String(id.clone()));
+            if !obj.contains_key("scope") {
+                obj.insert("scope".to_string(), Value::String("internal".to_string()));
+            }
+        }
+        host_rpc("keybindings.register", payload)?;
+        self.on_did_change.fire(&());
+        let id_owned = id.clone();
+        Ok(Disposable::with_callback("keybinding", id, move || {
+            let _ = host_rpc("keybindings.unregister", json!({ "id": id_owned }));
+        }))
+    }
+
+    pub fn unregister(&self, id: &str) -> Result<bool, String> {
+        let resp = host_rpc("keybindings.unregister", json!({ "id": id }))?;
+        self.on_did_change.fire(&());
+        Ok(resp.get("ok").and_then(Value::as_bool).unwrap_or(true))
+    }
+
+    pub fn list(&self) -> Vec<Value> {
+        if let Ok(resp) = host_rpc("keybindings.list", json!({})) {
+            if let Some(arr) = resp.get("keybindings").and_then(Value::as_array) {
+                return arr.clone();
+            }
+        }
+        self.keybindings_snapshot.clone()
+    }
+}
+
+// ============================================================================
+// 14. Tray Menu Namespace (`obox.tray`)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayMenuItemRegistration {
+    pub id: String,
+    pub label: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separator_before: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separator_after: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danger: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_html: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+#[derive(Clone, Default)]
+pub struct TrayApi {
+    items_snapshot: Vec<Value>,
+    pub on_did_change: EventEmitter<()>,
+}
+
+impl TrayApi {
+    pub fn register_menu_item(
+        &self,
+        item: &TrayMenuItemRegistration,
+    ) -> Result<Disposable, String> {
+        let payload = serde_json::to_value(item).map_err(|e| e.to_string())?;
+        host_rpc("tray.registerMenuItem", payload)?;
+        self.on_did_change.fire(&());
+        let id_owned = item.id.clone();
+        Ok(Disposable::with_callback(
+            "trayMenuItem",
+            item.id.clone(),
+            move || {
+                let _ = host_rpc("tray.unregisterMenuItem", json!({ "id": id_owned }));
+            },
+        ))
+    }
+
+    pub fn unregister_menu_item(&self, id: &str) -> Result<bool, String> {
+        let resp = host_rpc("tray.unregisterMenuItem", json!({ "id": id }))?;
+        self.on_did_change.fire(&());
+        Ok(resp.get("ok").and_then(Value::as_bool).unwrap_or(true))
+    }
+
+    pub fn list_menu_items(&self) -> Vec<Value> {
+        if let Ok(resp) = host_rpc("tray.listMenuItems", json!({})) {
+            if let Some(arr) = resp.get("items").and_then(Value::as_array) {
+                return arr.clone();
+            }
+        }
+        self.items_snapshot.clone()
+    }
+}
+
+// ============================================================================
+// Top-level `OboxApi` (100% parity with all @obox/api namespaces)
 // ============================================================================
 
 #[derive(Clone)]
@@ -3025,6 +3170,8 @@ pub struct OboxApi {
     pub apps: AppsApi,
     pub themes: ThemesApi,
     pub search: SearchApi,
+    pub keybindings: KeybindingsApi,
+    pub tray: TrayApi,
     pub python: PythonApi,
     pub net: NetApi,
     pub ai: AiApi,
@@ -3136,6 +3283,14 @@ impl OboxApi {
             search: SearchApi {
                 providers_snapshot: snap.search_providers.clone(),
                 on_did_change_providers: EventEmitter::new(),
+            },
+            keybindings: KeybindingsApi {
+                keybindings_snapshot: snap.keybindings.clone(),
+                on_did_change: EventEmitter::new(),
+            },
+            tray: TrayApi {
+                items_snapshot: snap.tray_menu_items.clone(),
+                on_did_change: EventEmitter::new(),
             },
             python: PythonApi::default(),
             net: NetApi,

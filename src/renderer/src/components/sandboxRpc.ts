@@ -1,5 +1,6 @@
 import type {
   AiChatRequest,
+  CaptureScreenOptions,
   DesktopNotificationOptions,
   InputBoxOptions,
   MplRenderPngOptions,
@@ -14,8 +15,15 @@ import type {
   PyRunFileOptions,
   QuickPickItem,
   QuickPickOptions,
+  SaveDialogOptions,
 } from '../api/types';
-import type { AppContribution, LocaleCode, ThemeContribution } from '../core/types';
+import type {
+  AppContribution,
+  KeybindingContribution,
+  LocaleCode,
+  ThemeContribution,
+  TrayMenuContribution,
+} from '../core/types';
 export { injectOboxShim } from '../../../shared/sandboxShim';
 
 export function postSandboxHostContext(
@@ -86,6 +94,8 @@ async function handleWindowRpc(
     }
     case 'window.closeNotification':
       return obox.window.closeNotification(String(args[0] ?? ''));
+    case 'window.showSaveDialog':
+      return obox.window.showSaveDialog(args[0] as SaveDialogOptions | undefined);
     default:
       throw new Error(`Unknown obox RPC method: ${method}`);
   }
@@ -219,6 +229,18 @@ export async function dispatchSandboxRpc(
       return true;
     case 'env.clipboard.readText':
       return obox.env.clipboard.readText();
+    case 'env.clipboard.writeImage':
+      return obox.env.clipboard.writeImage(String(args[0] ?? ''));
+    case 'env.listCaptureSources':
+      return obox.env.listCaptureSources(
+        args[0] as
+          | { includeWindows?: boolean; thumbnailWidth?: number; thumbnailHeight?: number }
+          | undefined,
+      );
+    case 'env.captureScreen':
+      return obox.env.captureScreen(args[0] as CaptureScreenOptions | undefined);
+    case 'env.saveBase64File':
+      return obox.env.saveBase64File(String(args[0] ?? ''), String(args[1] ?? ''));
     case 'env.openExternal':
       return obox.env.openExternal(String(args[0] ?? ''));
     case 'env.openPath':
@@ -233,6 +255,32 @@ export async function dispatchSandboxRpc(
         isElectron: obox.env.isElectron,
         language: obox.env.language,
       };
+    case 'keybindings.list':
+      return obox.keybindings.list();
+    case 'keybindings.getConflicts':
+      return obox.keybindings.getConflicts();
+    case 'keybindings.register': {
+      const payload = (args[0] ?? {}) as KeybindingContribution;
+      obox.keybindings.register({
+        ...payload,
+        extensionId: payload.extensionId || context?.extensionId,
+      });
+      return true;
+    }
+    case 'keybindings.unregister':
+      return obox.keybindings.unregister(String(args[0] ?? ''));
+    case 'tray.listMenuItems':
+      return obox.tray.listMenuItems();
+    case 'tray.registerMenuItem': {
+      const payload = (args[0] ?? {}) as TrayMenuContribution;
+      obox.tray.registerMenuItem({
+        ...payload,
+        extensionId: payload.extensionId || context?.extensionId,
+      });
+      return true;
+    }
+    case 'tray.unregisterMenuItem':
+      return obox.tray.unregisterMenuItem(String(args[0] ?? ''));
     case 'net.fetch':
       return obox.net.fetch(String(args[0] ?? ''), args[1] as NetFetchOptions | undefined);
     case 'net.getProxyConfig':

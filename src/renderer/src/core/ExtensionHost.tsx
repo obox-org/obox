@@ -34,18 +34,23 @@ import {
   type RegisteredAppItem,
   type RegisteredViewItem,
 } from './state/useExtensionsState';
+import { useKeybindingsState } from './state/useKeybindingsState';
 import { useOverlaysState } from './state/useOverlaysState';
 import { DEFAULT_SETTINGS, useSettingsState } from './state/useSettingsState';
+import { useTrayMenuState } from './state/useTrayMenuState';
 import { useWindowState } from './state/useWindowState';
 import { FALLBACK_THEME, applyThemeToDocument } from './themes';
+import type { TrayMenuItemIpcPayload } from '../../../preload/index.d';
 import type {
   ActivityBarContribution,
   AppLaunchMode,
   CommandContribution,
   ExtensionRecord,
+  KeybindingScope,
   LocaleCode,
   LocalizedText,
   OpenWindowInstance,
+  ResolvedKeybinding,
   SearchProviderContribution,
   SettingSchemaContribution,
   StatusBarContribution,
@@ -105,6 +110,14 @@ export interface WorkbenchContextValue {
   activeTheme: ThemeContribution;
   extensionSettingSchemas: SettingSchemaContribution[];
   registeredSearchProviders: SearchProviderContribution[];
+  resolvedKeybindings: ResolvedKeybinding[];
+  updateKeybinding: (id: string, key: string, scope?: KeybindingScope) => void;
+  updateKeybindingScope: (id: string, scope: KeybindingScope) => void;
+  clearKeybinding: (id: string) => void;
+  resetKeybinding: (id: string) => void;
+  resetAllKeybindings: () => void;
+  setRecordingKeybinding: (active: boolean) => void;
+  registeredTrayMenuItems: TrayMenuItemIpcPayload[];
 
   openWindows: OpenWindowInstance[];
   customWindows: CustomWindowRecord[];
@@ -188,6 +201,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setActiveView: (viewId: string) => void;
     openSettingsSection: (section: string) => void;
     cycleLocale: () => void;
+    resolvedKeybindings: ResolvedKeybinding[];
   }>({
     settings: settingsState.settings,
     locale: settingsState.locale,
@@ -217,6 +231,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setActiveView,
     openSettingsSection,
     cycleLocale: settingsState.cycleLocale,
+    resolvedKeybindings: [],
   });
 
   const runtimeRef = useRef<OboxRuntimeController | null>(null);
@@ -272,6 +287,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         if (extId) setDebugTargetExtId(extId);
         setDebugPanelOpen(open);
       },
+      getResolvedKeybindings: () => bridgeRef.current.resolvedKeybindings,
     });
     bindGlobalOboxAPI(runtimeRef.current.api);
   }
@@ -291,7 +307,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   // Only the workbench and launcher need all command providers. A floating app
   // needs its own activation and the installed themes, even in standalone mode.
   const windowExtensions = useMemo(() => {
-    if (windowHash === '#notification') {
+    if (windowHash === '#notification' || windowHash === '#tray-menu') {
       return extState.enabledExtensions.filter(({ manifest }) =>
         Boolean(manifest.contributes?.themes?.length),
       );
@@ -348,6 +364,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       typeof window !== 'undefined' &&
       (window.location.hash === '#launcher' ||
         window.location.hash === '#notification' ||
+        window.location.hash === '#tray-menu' ||
         window.location.hash.startsWith('#window?'))
     ) {
       return;
@@ -367,6 +384,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       typeof window !== 'undefined' &&
       (window.location.hash === '#launcher' ||
         window.location.hash === '#notification' ||
+        window.location.hash === '#tray-menu' ||
         window.location.hash.startsWith('#window?'))
     ) {
       return;
@@ -392,6 +410,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       typeof window !== 'undefined' &&
       (window.location.hash === '#launcher' ||
         window.location.hash === '#notification' ||
+        window.location.hash === '#tray-menu' ||
         window.location.hash.startsWith('#window?'))
     ) {
       return;
@@ -422,13 +441,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCommandPaletteOpen((open) => !open);
-      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        setDebugPanelOpen((open) => !open);
-      } else if (e.key === 'Escape' && commandPaletteOpen) {
+      if (e.key === 'Escape' && commandPaletteOpen) {
         setCommandPaletteOpen(false);
       } else if (e.key === 'Escape' && debugPanelOpen) {
         setDebugPanelOpen(false);
@@ -458,6 +471,26 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     [openSettingsSection, overlays.notify, settingsState.cycleLocale, winState.openApp],
   );
 
+  const keybindingsState = useKeybindingsState({
+    oboxApi,
+    electronBridge,
+    extensions: extState.extensions,
+    registeredCommands: contributions.registeredCommands,
+    manifestKeybindings: contributions.manifestKeybindings,
+    t: settingsState.t,
+    rt: settingsState.rt,
+  });
+
+  const trayMenuState = useTrayMenuState({
+    oboxApi,
+    electronBridge,
+    manifestTrayMenus: contributions.manifestTrayMenus,
+    resolvedKeybindings: keybindingsState.resolvedKeybindings,
+    locale: settingsState.locale,
+    activeThemeId: activeTheme.id,
+    rt: settingsState.rt,
+  });
+
   bridgeRef.current = {
     settings: settingsState.settings,
     locale: settingsState.locale,
@@ -476,6 +509,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setActiveView,
     openSettingsSection,
     cycleLocale: settingsState.cycleLocale,
+    resolvedKeybindings: keybindingsState.resolvedKeybindings,
   };
 
   const [runtimeSearchVersion, setRuntimeSearchVersion] = useState(0);
@@ -507,10 +541,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       cycleLocale: bridgeRef.current.cycleLocale,
       setTheme: (themeId) => bridgeRef.current.updateSetting('workbench.colorTheme', themeId),
       rescanLocalExtensions: bridgeRef.current.rescanLocalExtensions,
-      showCommandPalette: () => setCommandPaletteOpen(true),
+      showCommandPalette: () => setCommandPaletteOpen((open) => !open),
+      showQuickLauncher: () => {
+        void electronBridge.showLauncher();
+      },
       openDebugPanel: (extId) => {
         if (extId) setDebugTargetExtId(extId);
-        setDebugPanelOpen(true);
+        setDebugPanelOpen((open) => !open);
       },
       reloadExtension: (extId) => reloadExtRef.current(extId),
     }));
@@ -563,6 +600,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     ...extState,
     ...contributions,
     registeredSearchProviders,
+    ...keybindingsState,
+    registeredTrayMenuItems: trayMenuState.registeredTrayMenuItems,
     activeTheme,
     ...winState,
     dynamicStatusBarItems: overlays.dynamicStatusBarItems,

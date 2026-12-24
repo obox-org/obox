@@ -55,18 +55,28 @@ export interface ElectronNativeImage {
     quality?: 'good' | 'better' | 'best';
   }) => ElectronNativeImage;
   setTemplateImage?: (option: boolean) => void;
+  toDataURL?: () => string;
+  getSize?: () => { width: number; height: number };
 }
 
 export interface ElectronTray {
   setToolTip: (toolTip: string) => void;
   setContextMenu: (menu: unknown) => void;
-  on: (event: string, listener: () => void) => void;
+  getBounds?: () => { x: number; y: number; width: number; height: number };
+  on: (event: string, listener: (...args: unknown[]) => void) => void;
   destroy: () => void;
 }
 
 export interface ElectronProcessMetric {
   pid: number;
   type: string;
+}
+
+export interface ElectronDisplayInfo {
+  id?: number;
+  bounds?: { x: number; y: number; width: number; height: number };
+  workArea: { x: number; y: number; width: number; height: number };
+  scaleFactor?: number;
 }
 
 export interface ElectronModule {
@@ -107,12 +117,30 @@ export interface ElectronModule {
     createFromDataURL: (dataUrl: string) => ElectronNativeImage;
   };
   screen: {
-    getPrimaryDisplay: () => {
-      workArea: { x: number; y: number; width: number; height: number };
-    };
-    getAllDisplays?: () => Array<{
-      workArea: { x: number; y: number; width: number; height: number };
-    }>;
+    getPrimaryDisplay: () => ElectronDisplayInfo;
+    getAllDisplays?: () => ElectronDisplayInfo[];
+    getCursorScreenPoint?: () => { x: number; y: number };
+    getDisplayNearestPoint?: (point: { x: number; y: number }) => ElectronDisplayInfo;
+  };
+  globalShortcut?: {
+    register: (accelerator: string, callback: () => void) => boolean;
+    unregister: (accelerator: string) => void;
+    unregisterAll: () => void;
+    isRegistered: (accelerator: string) => boolean;
+  };
+  desktopCapturer?: {
+    getSources: (options: {
+      types: Array<'screen' | 'window'>;
+      thumbnailSize?: { width: number; height: number };
+      fetchWindowIcons?: boolean;
+    }) => Promise<
+      Array<{
+        id: string;
+        name: string;
+        display_id?: string;
+        thumbnail: ElectronNativeImage;
+      }>
+    >;
   };
   dialog: {
     showOpenDialog: (
@@ -130,6 +158,7 @@ export interface ElectronModule {
   clipboard: {
     readText: () => string;
     writeText: (text: string) => void;
+    writeImage?: (image: ElectronNativeImage) => void;
   };
   ipcMain: {
     handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => void;

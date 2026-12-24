@@ -645,6 +645,12 @@ unsafe extern "C" fn host_call_trampoline(
             "search.getProviders" => {
                 json!({ "ok": true, "providers": state.snapshot.search_providers })
             }
+            "keybindings.list" => {
+                json!({ "ok": true, "keybindings": state.snapshot.keybindings })
+            }
+            "tray.listMenuItems" => {
+                json!({ "ok": true, "items": state.snapshot.tray_menu_items })
+            }
             "window.getOpenWindows" => {
                 json!({ "ok": true, "windows": state.snapshot.open_windows })
             }

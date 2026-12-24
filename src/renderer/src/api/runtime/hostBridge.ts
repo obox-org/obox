@@ -5,6 +5,7 @@ import type {
   ExtensionManifest,
   LocaleCode,
   LocalizedText,
+  ResolvedKeybinding,
   ThemeContribution,
   WorkbenchSettings,
 } from '../../core/types';
@@ -84,6 +85,7 @@ export interface OboxHostBridge {
   ) => { activationMs?: number; lastError?: string } | undefined;
   reloadExtension: (extensionId: string) => Promise<boolean>;
   setDebugPanelState: (open: boolean, extensionId?: string) => void;
+  getResolvedKeybindings?: () => ResolvedKeybinding[];
 }
 
 export interface OboxRuntimeController {

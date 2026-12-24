@@ -7,7 +7,9 @@ import { loadExtensionLifecycleScript } from '../lifecycleScriptLoader';
 import type {
   AppLaunchMode,
   ExtensionRecord,
+  KeybindingContribution,
   SearchProviderContribution,
+  TrayMenuContribution,
   WorkbenchSettings,
   WorkbenchToast,
 } from '../types';
@@ -27,6 +29,8 @@ interface NativeReplayHandles {
   outputChannels: Map<string, ReturnType<OboxAPI['window']['createOutputChannel']>>;
   webviewPanels: Map<string, ReturnType<OboxAPI['window']['createWebviewPanel']>>;
   searchDisposables: Map<string, { dispose: () => void }>;
+  keybindingDisposables: Map<string, { dispose: () => void }>;
+  trayDisposables: Map<string, { dispose: () => void }>;
 }
 
 function createNativeReplayHandles(): NativeReplayHandles {
@@ -35,6 +39,8 @@ function createNativeReplayHandles(): NativeReplayHandles {
     outputChannels: new Map(),
     webviewPanels: new Map(),
     searchDisposables: new Map(),
+    keybindingDisposables: new Map(),
+    trayDisposables: new Map(),
   };
 }
 
@@ -71,6 +77,22 @@ function disposeNativeReplayHandles(handles: NativeReplayHandles): void {
     }
   }
   handles.searchDisposables.clear();
+  for (const disp of handles.keybindingDisposables.values()) {
+    try {
+      disp.dispose();
+    } catch {
+      // ignore
+    }
+  }
+  handles.keybindingDisposables.clear();
+  for (const disp of handles.trayDisposables.values()) {
+    try {
+      disp.dispose();
+    } catch {
+      // ignore
+    }
+  }
+  handles.trayDisposables.clear();
 }
 
 function buildNativeContextSnapshot(
@@ -150,6 +172,8 @@ function buildNativeContextSnapshot(
     extensions,
     commands: [],
     searchProviders: oboxApi.search.getProviders(),
+    keybindings: oboxApi.keybindings.list(),
+    trayMenuItems: oboxApi.tray.listMenuItems(),
     windowState: oboxApi.window.state,
     defaultSettings: {},
     openWindows,
@@ -458,6 +482,9 @@ function replayNativeHostCalls(
       case 'env.clipboard.writeText':
         void oboxApi.env.clipboard.writeText(String(params.value ?? ''));
         break;
+      case 'env.clipboard.writeImage':
+        void oboxApi.env.clipboard.writeImage(String(params.dataUrl ?? params.value ?? ''));
+        break;
       case 'env.openExternal':
         void oboxApi.env.openExternal(String(params.url ?? ''));
         break;
@@ -531,6 +558,78 @@ function replayNativeHostCalls(
         const id = String(params.id ?? '');
         handles.searchDisposables.get(id)?.dispose();
         handles.searchDisposables.delete(id);
+        break;
+      }
+
+      // ---------------- Keybindings ----------------
+      case 'keybindings.register': {
+        const command = String(params.command ?? '');
+        const key = String(params.key ?? '');
+        const id = String(params.id ?? `${extId}:${command}`);
+        if (command) {
+          handles.keybindingDisposables.get(id)?.dispose();
+          const binding: KeybindingContribution = {
+            id,
+            command,
+            title:
+              typeof params.title === 'string' || (params.title && typeof params.title === 'object')
+                ? (params.title as KeybindingContribution['title'])
+                : undefined,
+            key,
+            mac: typeof params.mac === 'string' ? params.mac : undefined,
+            scope: params.scope === 'global' ? 'global' : 'internal',
+            args: Array.isArray(params.args) ? params.args : undefined,
+            extensionId: extId,
+          };
+          const disp = oboxApi.keybindings.register(binding);
+          handles.keybindingDisposables.set(id, disp);
+          ctx.subscriptions.push(disp);
+        }
+        break;
+      }
+      case 'keybindings.unregister': {
+        const id = String(params.id ?? '');
+        handles.keybindingDisposables.get(id)?.dispose();
+        handles.keybindingDisposables.delete(id);
+        oboxApi.keybindings.unregister(id);
+        break;
+      }
+
+      // ---------------- Tray Menu ----------------
+      case 'tray.registerMenuItem': {
+        const command = String(params.command ?? '');
+        const id = String(params.id ?? `${extId}:tray:${command}`);
+        if (command) {
+          handles.trayDisposables.get(id)?.dispose();
+          const item: TrayMenuContribution = {
+            id,
+            label:
+              typeof params.label === 'string' || (params.label && typeof params.label === 'object')
+                ? (params.label as TrayMenuContribution['label'])
+                : command,
+            icon: typeof params.icon === 'string' ? params.icon : undefined,
+            shortcut: typeof params.shortcut === 'string' ? params.shortcut : undefined,
+            command,
+            args: Array.isArray(params.args) ? params.args : undefined,
+            order: typeof params.order === 'number' ? params.order : 50,
+            separatorBefore: Boolean(params.separatorBefore),
+            separatorAfter: Boolean(params.separatorAfter),
+            danger: Boolean(params.danger),
+            customHtml: typeof params.customHtml === 'string' ? params.customHtml : undefined,
+            height: typeof params.height === 'number' ? params.height : undefined,
+            extensionId: extId,
+          };
+          const disp = oboxApi.tray.registerMenuItem(item);
+          handles.trayDisposables.set(id, disp);
+          ctx.subscriptions.push(disp);
+        }
+        break;
+      }
+      case 'tray.unregisterMenuItem': {
+        const id = String(params.id ?? '');
+        handles.trayDisposables.get(id)?.dispose();
+        handles.trayDisposables.delete(id);
+        oboxApi.tray.unregisterMenuItem(id);
         break;
       }
 

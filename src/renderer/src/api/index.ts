@@ -32,6 +32,7 @@ export {
   debug,
   env,
   extensions,
+  keybindings,
   l10n,
   native,
   net,
@@ -39,6 +40,7 @@ export {
   python,
   search,
   themes,
+  tray,
   windowApi as window,
   workspace,
 } from './runtime/singleton';
@@ -122,6 +124,10 @@ export type {
   DbRunResponse,
   MstscLaunchOptions,
   MstscLaunchResult,
+  CaptureScreenOptions,
+  CaptureScreenResponse,
+  CaptureSourceItem,
+  CaptureSourcesResponse,
   OboxAPI,
   OboxAiAPI,
   OboxAppsAPI,
@@ -131,6 +137,7 @@ export type {
   OboxDebugAPI,
   OboxEnvAPI,
   OboxExtensionsAPI,
+  OboxKeybindingsAPI,
   OboxL10nAPI,
   OboxNativeAPI,
   OboxNativeComputeAPI,
@@ -140,6 +147,7 @@ export type {
   OboxPythonAPI,
   OboxSearchAPI,
   OboxThemesAPI,
+  OboxTrayAPI,
   OboxWindowAPI,
   OboxWindowHandle,
   OboxWorkspaceAPI,
@@ -200,6 +208,11 @@ export {
 } from '../components/LazyMedia';
 export { WorkbenchIcon } from '../core/iconRegistry';
 export { SUPPORTED_LOCALES } from '../core/i18n';
+export {
+  formatKeybindingParts,
+  keyEventToAccelerator,
+  normalizeKeybinding,
+} from '../core/keybindingUtils';
 export type {
   ActivityBarContribution,
   AppContribution,
@@ -208,9 +221,13 @@ export type {
   ExtensionManifest,
   ExtensionRecord,
   ExtensionRuntime,
+  KeybindingConflictInfo,
+  KeybindingContribution,
+  KeybindingScope,
   LocaleCode,
   LocalizedText,
   MicroAppProps,
+  ResolvedKeybinding,
   SearchIndexStatus,
   SearchProviderContribution,
   SearchProviderEntry,
@@ -219,6 +236,7 @@ export type {
   StatusBarContribution,
   ThemeContribution,
   ThemeTokens,
+  TrayMenuContribution,
   ViewContribution,
   WorkbenchSettings,
 } from '../core/types';

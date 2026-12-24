@@ -1,10 +1,13 @@
 import type {
   AppContribution,
   AppLaunchMode,
+  KeybindingContribution,
   LocaleCode,
   LocalizedText,
+  ResolvedKeybinding,
   SearchProviderContribution,
   ThemeContribution,
+  TrayMenuContribution,
 } from '../../core/types';
 import type {
   ColorThemeKind,
@@ -27,6 +30,10 @@ import type {
   AiModelInfo,
   AiProvider,
   AiPublicConfig,
+  CaptureScreenOptions,
+  CaptureScreenResponse,
+  CaptureSourceItem,
+  CaptureSourcesResponse,
   NetFetchOptions,
   NetFetchResponse,
   ProxyConfig,
@@ -52,6 +59,10 @@ export type {
   AiModelInfo,
   AiProvider,
   AiPublicConfig,
+  CaptureScreenOptions,
+  CaptureScreenResponse,
+  CaptureSourceItem,
+  CaptureSourcesResponse,
   NetFetchOptions,
   NetFetchResponse,
   ProxyConfig,
@@ -112,7 +123,15 @@ export interface OboxEnvAPI {
   readonly clipboard: {
     readText(): Promise<string>;
     writeText(value: string): Promise<void>;
+    writeImage(dataUrl: string): Promise<{ ok: boolean; error?: string }>;
   };
+  listCaptureSources(options?: {
+    includeWindows?: boolean;
+    thumbnailWidth?: number;
+    thumbnailHeight?: number;
+  }): Promise<CaptureSourcesResponse>;
+  captureScreen(options?: CaptureScreenOptions): Promise<CaptureScreenResponse>;
+  saveBase64File(filePath: string, base64Data: string): Promise<{ ok: boolean; bytes?: number; error?: string }>;
   openExternal(uri: string): Promise<boolean>;
   openPath(targetPath: string): Promise<{ ok: boolean; error?: string }>;
   showItemInFolder(targetPath: string): Promise<boolean>;
@@ -120,6 +139,22 @@ export interface OboxEnvAPI {
     options: import('./db').MstscLaunchOptions,
   ): Promise<import('./db').MstscLaunchResult>;
   readonly onDidChangeLanguage: Event<LocaleCode>;
+}
+
+export interface OboxKeybindingsAPI {
+  register(binding: KeybindingContribution): DisposableLike;
+  unregister(id: string): boolean;
+  list(): readonly ResolvedKeybinding[];
+  getRegistered(): readonly KeybindingContribution[];
+  getConflicts(): readonly ResolvedKeybinding[];
+  readonly onDidChange: Event<void>;
+}
+
+export interface OboxTrayAPI {
+  registerMenuItem(item: TrayMenuContribution): DisposableLike;
+  unregisterMenuItem(id: string): boolean;
+  listMenuItems(): readonly TrayMenuContribution[];
+  readonly onDidChange: Event<void>;
 }
 
 export interface OboxSearchAPI {
@@ -235,6 +270,8 @@ export interface OboxAPI {
   readonly apps: OboxAppsAPI;
   readonly themes: OboxThemesAPI;
   readonly search: OboxSearchAPI;
+  readonly keybindings: OboxKeybindingsAPI;
+  readonly tray: OboxTrayAPI;
   readonly python: OboxPythonAPI;
   readonly net: OboxNetAPI;
   readonly ai: OboxAiAPI;

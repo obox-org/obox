@@ -6,12 +6,14 @@ import { createDbNamespace } from '../namespaces/db';
 import { createDebugNamespace } from '../namespaces/debug';
 import { createEnvNamespace } from '../namespaces/env';
 import { createExtensionsNamespace } from '../namespaces/extensions';
+import { createKeybindingsNamespace } from '../namespaces/keybindings';
 import { createScopedL10n } from '../namespaces/l10n';
 import { createNativeNamespace } from '../namespaces/native';
 import { createNetNamespace } from '../namespaces/net';
 import { createPythonNamespace } from '../namespaces/python';
 import { createSearchNamespace } from '../namespaces/search';
 import { createThemesNamespace } from '../namespaces/themes';
+import { createTrayNamespace } from '../namespaces/tray';
 import { createWindowNamespace } from '../namespaces/window';
 import { createWorkspaceNamespace } from '../namespaces/workspace';
 import {
@@ -36,6 +38,8 @@ export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
   const appsNs = createAppsNamespace(host);
   const themesNs = createThemesNamespace(host);
   const searchNs = createSearchNamespace();
+  const keybindingsNs = createKeybindingsNamespace(host);
+  const trayNs = createTrayNamespace();
   const pythonNs = createPythonNamespace(host);
   const netNs = createNetNamespace(host);
   const aiNs = createAiNamespace(host);
@@ -61,6 +65,8 @@ export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
     apps: appsNs.apps,
     themes: themesNs.themes,
     search: searchNs.search,
+    keybindings: keybindingsNs.keybindings,
+    tray: trayNs.tray,
     python: pythonNs.python,
     net: netNs.net,
     ai: aiNs.ai,

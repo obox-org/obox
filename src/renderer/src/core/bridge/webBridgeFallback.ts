@@ -174,6 +174,26 @@ function createWebSystemAndFsFallback() {
     writeClipboardText: async (text: string) => {
       await navigator.clipboard?.writeText(text).catch(() => {});
     },
+    writeClipboardImage: async (dataUrl: string) => {
+      try {
+        if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) return false;
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    listCaptureSources: async () => ({
+      ok: false,
+      sources: [],
+      error: 'Desktop screen capture requires the Electron desktop obox runtime.',
+    }),
+    captureScreen: async () => ({
+      ok: false,
+      error: 'Desktop screen capture requires the Electron desktop obox runtime.',
+    }),
     launchMstsc: async (options: { host?: string; port?: number }) => {
       const host = String(options?.host || '').trim();
       const port = Number(options?.port) || 3389;
@@ -190,6 +210,10 @@ function createWebSystemAndFsFallback() {
     },
     fsWriteFile: async (filePath: string, content: string) => {
       virtualFs.set(filePath, content);
+      return true;
+    },
+    fsWriteBase64File: async (filePath: string, base64: string) => {
+      virtualFs.set(filePath, base64);
       return true;
     },
     fsStat: async (filePath: string) => {
@@ -611,6 +635,54 @@ function createWebServerFallback() {
   };
 }
 
+function createWebShortcutsAndTrayFallback() {
+  let trayState = {
+    items: [] as Array<{
+      id: string;
+      extensionId?: string;
+      label: string;
+      icon?: string;
+      shortcut?: string;
+      command?: string;
+      args?: unknown[];
+      order?: number;
+      separatorBefore?: boolean;
+      separatorAfter?: boolean;
+      danger?: boolean;
+      customHtml?: string;
+      height?: number;
+      builtInAction?: 'open-main' | 'show-launcher' | 'quit';
+    }>,
+    locale: 'zh-CN',
+    themeId: 'obox-dark',
+  };
+  return {
+    syncGlobalShortcuts: async (regs: Array<{ id: string }>) => ({
+      registered: regs.map((r) => r.id),
+      failed: {} as Record<string, string>,
+    }),
+    onGlobalShortcutTriggered: () => () => {},
+    syncTrayMenuItems: async (items: typeof trayState.items) => {
+      trayState = { ...trayState, items };
+      return true;
+    },
+    syncTrayMenuAppearance: async (opts: { locale?: string; themeId?: string }) => {
+      trayState = {
+        ...trayState,
+        locale: opts.locale ?? trayState.locale,
+        themeId: opts.themeId ?? trayState.themeId,
+      };
+      return true;
+    },
+    getTrayMenuState: async () => ({ ...trayState }),
+    resizeTrayMenu: async () => true,
+    triggerTrayMenuItem: async () => true,
+    hideTrayMenu: async () => true,
+    onTrayMenuUpdate: () => () => {},
+    onTrayMenuCommand: () => () => {},
+  };
+}
+
 export function createWebElectronBridge(): OboxElectronAPI {
   return {
     isElectron: false,
@@ -622,5 +694,6 @@ export function createWebElectronBridge(): OboxElectronAPI {
     ...createWebSqliteFallback(),
     ...createWebNetAndAiFallback(),
     ...createWebServerFallback(),
+    ...createWebShortcutsAndTrayFallback(),
   };
 }

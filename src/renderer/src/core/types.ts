@@ -194,6 +194,78 @@ export interface SearchIndexStatus {
   error?: string;
 }
 
+export type KeybindingScope = 'internal' | 'global';
+
+export interface KeybindingContribution {
+  /** Unique shortcut ID (defaults to `${extensionId ?? 'ext'}:${command}:${index}`) */
+  id?: string;
+  command: string;
+  title?: LocalizedText;
+  /** Default accelerator string (e.g. `Ctrl+Shift+A`, `Alt+Space`, `F12`) */
+  key: string;
+  /** Optional macOS-specific default accelerator */
+  mac?: string;
+  /** `internal` (active when obox focused) or `global` (OS-wide hotkey) */
+  scope?: KeybindingScope;
+  args?: unknown[];
+  /** Automatically attached by the host from the owning extension */
+  extensionId?: string;
+  /** Automatically attached by the host from the owning extension */
+  extensionName?: LocalizedText;
+  /** Source classification for settings UI & conflict resolution */
+  sourceType?: 'builtin' | 'system' | 'user';
+}
+
+export interface KeybindingConflictInfo {
+  id: string;
+  command: string;
+  title: string;
+  sourceName: string;
+  sourceType: 'builtin' | 'system' | 'user' | 'os';
+  scope: KeybindingScope;
+  key: string;
+}
+
+export interface ResolvedKeybinding {
+  id: string;
+  command: string;
+  title: string;
+  args?: unknown[];
+  defaultKey: string;
+  key: string;
+  defaultScope: KeybindingScope;
+  scope: KeybindingScope;
+  modified: boolean;
+  effective: boolean;
+  conflicted: boolean;
+  conflictWith?: KeybindingConflictInfo;
+  osConflict?: string;
+  sourceId: string;
+  sourceName: string;
+  sourceType: 'builtin' | 'system' | 'user';
+  order: number;
+}
+
+export interface TrayMenuContribution {
+  id: string;
+  label: LocalizedText;
+  icon?: string;
+  shortcut?: string;
+  command: string;
+  args?: unknown[];
+  order?: number;
+  separatorBefore?: boolean;
+  separatorAfter?: boolean;
+  danger?: boolean;
+  /** Optional self-drawn custom row HTML rendered inside the tray popup menu */
+  customHtml?: string;
+  height?: number;
+  /** Automatically attached by the host from the owning extension */
+  extensionId?: string;
+  /** Automatically attached by the host from the owning extension */
+  extensionName?: LocalizedText;
+}
+
 export interface ExtensionContributes {
   activityBar?: ActivityBarContribution[];
   views?: ViewContribution[];
@@ -203,6 +275,8 @@ export interface ExtensionContributes {
   themes?: ThemeContribution[];
   settings?: SettingSchemaContribution[];
   searchProviders?: SearchProviderContribution[];
+  keybindings?: KeybindingContribution[];
+  trayMenus?: TrayMenuContribution[];
 }
 
 export interface ExtensionManifest {

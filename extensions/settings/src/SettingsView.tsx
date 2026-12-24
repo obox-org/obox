@@ -23,6 +23,7 @@ import {
   type WorkbenchSettings,
 } from '@obox/api';
 import { AiSettingsPanel } from './AiSettingsPanel';
+import { KeybindingsSettingsPanel } from './KeybindingsSettingsPanel';
 import { ProxySettingsPanel } from './ProxySettingsPanel';
 import { PythonPackagesPanel } from './PythonPackagesPanel';
 
@@ -31,6 +32,7 @@ type SettingCategory =
   | 'appearance'
   | 'localization'
   | 'windows'
+  | 'keybindings'
   | 'proxy'
   | 'ai'
   | 'python'
@@ -130,6 +132,7 @@ const SIDEBAR_CATEGORIES: { id: SettingCategory; labelKey: string }[] = [
   { id: 'appearance', labelKey: 'settings.cat.appearance' },
   { id: 'localization', labelKey: 'settings.cat.localization' },
   { id: 'windows', labelKey: 'settings.cat.windows' },
+  { id: 'keybindings', labelKey: 'settings.cat.keybindings' },
   { id: 'proxy', labelKey: 'settings.cat.proxy' },
   { id: 'ai', labelKey: 'settings.cat.ai' },
   { id: 'python', labelKey: 'settings.cat.python' },
@@ -619,6 +622,18 @@ export default function SettingsView() {
     return !selectedUserExtension && activeCategory === 'python';
   }, [activeCategory, search, selectedUserExtension, t]);
 
+  const showKeybindingsPanel = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      return (
+        'shortcut keybinding hotkey keyboard 快捷键 按键 热键 ショートカット'.includes(q) ||
+        t('settings.kb.title').toLowerCase().includes(q) ||
+        t('settings.kb.desc').toLowerCase().includes(q)
+      );
+    }
+    return !selectedUserExtension && activeCategory === 'keybindings';
+  }, [activeCategory, search, selectedUserExtension, t]);
+
   const visibleSettings = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q && selectedUserExtension) {
@@ -1055,7 +1070,11 @@ export default function SettingsView() {
           </nav>
 
           <div className="flex-1 overflow-auto px-6 py-5">
-            <div className="max-w-3xl flex flex-col divide-y divide-[var(--wb-border)]">
+            <div
+              className={`${
+                showKeybindingsPanel ? 'max-w-5xl' : 'max-w-3xl'
+              } flex flex-col divide-y divide-[var(--wb-border)]`}
+            >
               {!search.trim() && selectedUserExtension && (
                 <div className="pb-4 flex items-center justify-between gap-3 flex-wrap">
                   <div className="min-w-0">
@@ -1078,6 +1097,7 @@ export default function SettingsView() {
               ) : visibleSettings.length === 0 &&
                 visibleExtensionSettings.length === 0 &&
                 !showSearchIndexSection &&
+                !showKeybindingsPanel &&
                 !showProxyPanel &&
                 !showAiPanel &&
                 !showPythonPanel ? (
@@ -1088,6 +1108,7 @@ export default function SettingsView() {
                 </div>
               ) : (
                 <>
+                  {showKeybindingsPanel && <KeybindingsSettingsPanel />}
                   {showProxyPanel && <ProxySettingsPanel />}
                   {showAiPanel && <AiSettingsPanel />}
                   {showPythonPanel && <PythonPackagesPanel />}

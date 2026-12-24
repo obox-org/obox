@@ -365,6 +365,7 @@ export const SANDBOX_OBOX_SHIM = `<script>
       showQuickPick: function(items, opts) { return call('window.showQuickPick', [items, opts]); },
       showNotification: function(opts) { return call('window.showNotification', [opts]); },
       closeNotification: function(id) { return call('window.closeNotification', [id]); },
+      showSaveDialog: function(opts) { return call('window.showSaveDialog', [opts]); },
       onDidNotificationAction: function(cb) {
         if (typeof cb === 'function') notifActionListeners.add(cb);
         return { dispose: function() { notifActionListeners.delete(cb); } };
@@ -389,13 +390,28 @@ export const SANDBOX_OBOX_SHIM = `<script>
     env: {
       clipboard: {
         writeText: function(text) { return call('env.clipboard.writeText', [text]); },
-        readText: function() { return call('env.clipboard.readText', []); }
+        readText: function() { return call('env.clipboard.readText', []); },
+        writeImage: function(dataUrl) { return call('env.clipboard.writeImage', [dataUrl]); }
       },
+      listCaptureSources: function(opts) { return call('env.listCaptureSources', [opts]); },
+      captureScreen: function(opts) { return call('env.captureScreen', [opts]); },
+      saveBase64File: function(filePath, base64Data) { return call('env.saveBase64File', [filePath, base64Data]); },
       openExternal: function(url) { return call('env.openExternal', [url]); },
       openPath: function(targetPath) { return call('env.openPath', [targetPath]); },
       showItemInFolder: function(targetPath) { return call('env.showItemInFolder', [targetPath]); },
       launchMstsc: function(options) { return call('env.launchMstsc', [options]); },
       getRuntimeInfo: function() { return call('env.getRuntimeInfo', []); }
+    },
+    keybindings: {
+      list: function() { return call('keybindings.list', []); },
+      getConflicts: function() { return call('keybindings.getConflicts', []); },
+      register: function(binding) { return call('keybindings.register', [binding]); },
+      unregister: function(id) { return call('keybindings.unregister', [id]); }
+    },
+    tray: {
+      listMenuItems: function() { return call('tray.listMenuItems', []); },
+      registerMenuItem: function(item) { return call('tray.registerMenuItem', [item]); },
+      unregisterMenuItem: function(id) { return call('tray.unregisterMenuItem', [id]); }
     },
     db: {
       open: function(dbName) {

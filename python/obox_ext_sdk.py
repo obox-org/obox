@@ -326,6 +326,8 @@ class _HostBridge:
         self.local_tasks: dict[str, dict[str, Any]] = {}
         self.open_windows: list[dict[str, Any]] = list(self.snapshot.get("openWindows") or [])
         self.search_providers: list[dict[str, Any]] = list(self.snapshot.get("searchProviders") or [])
+        self.keybindings: list[dict[str, Any]] = list(self.snapshot.get("keybindings") or [])
+        self.tray_menu_items: list[dict[str, Any]] = list(self.snapshot.get("trayMenuItems") or [])
         self.clipboard_text: str = ""
 
     def next_id(self, prefix: str) -> str:
@@ -344,6 +346,10 @@ class _HostBridge:
                 self.open_windows = list(fresh_snapshot.get("openWindows") or [])
             if "searchProviders" in fresh_snapshot:
                 self.search_providers = list(fresh_snapshot.get("searchProviders") or [])
+            if "keybindings" in fresh_snapshot:
+                self.keybindings = list(fresh_snapshot.get("keybindings") or [])
+            if "trayMenuItems" in fresh_snapshot:
+                self.tray_menu_items = list(fresh_snapshot.get("trayMenuItems") or [])
         self.host_calls = []
 
     def record_call(self, method: str, params: dict[str, Any]) -> None:
@@ -1201,8 +1207,13 @@ class ClipboardAPI:
         self._bridge.clipboard_text = text
         self._bridge.record_call("env.clipboard.writeText", {"value": text})
 
+    def write_image(self, data_url: str) -> dict[str, Any]:
+        self._bridge.record_call("env.clipboard.writeImage", {"dataUrl": str(data_url)})
+        return {"ok": True}
+
     readText = read_text
     writeText = write_text
+    writeImage = write_image
 
 
 class EnvAPI:
@@ -1337,6 +1348,112 @@ class SearchAPI:
 
     registerSearchProvider = register_search_provider
     getProviders = get_providers
+
+
+# ============================================================================
+# 8b. Keybindings Namespace (`obox.keybindings`)
+# ============================================================================
+
+
+class KeybindingsAPI:
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+        self._emitter = EventEmitter()
+        self.on_did_change = self.onDidChange = self._emitter.event
+
+    def register(self, binding: dict[str, Any]) -> Disposable:
+        item = dict(binding or {})
+        kb_id = str(
+            item.get("id")
+            or f"{item.get('extensionId') or 'ext'}:{item.get('command') or self._bridge.next_id('kb')}"
+        )
+        item["id"] = kb_id
+        if item.get("scope") not in ("internal", "global"):
+            item["scope"] = "internal"
+        self._bridge.keybindings = [
+            k for k in self._bridge.keybindings if str(k.get("id") or "") != kb_id
+        ]
+        self._bridge.keybindings.append(item)
+        self._bridge.record_call("keybindings.register", item)
+        self._emitter.fire(None)
+
+        def _cleanup() -> None:
+            self.unregister(kb_id)
+
+        return Disposable(_cleanup, kind="keybinding", item_id=kb_id)
+
+    def unregister(self, binding_id: str) -> bool:
+        target = str(binding_id)
+        before = len(self._bridge.keybindings)
+        self._bridge.keybindings = [
+            k for k in self._bridge.keybindings if str(k.get("id") or "") != target
+        ]
+        self._bridge.record_call("keybindings.unregister", {"id": target})
+        self._emitter.fire(None)
+        return len(self._bridge.keybindings) < before
+
+    def list(self) -> list[dict[str, Any]]:
+        return list(self._bridge.keybindings)
+
+    def get_conflicts(self) -> list[dict[str, Any]]:
+        return [
+            k
+            for k in self._bridge.keybindings
+            if bool(k.get("conflicted")) or bool(k.get("osConflict"))
+        ]
+
+    getConflicts = get_conflicts
+
+
+# ============================================================================
+# 8c. Tray Menu Namespace (`obox.tray`)
+# ============================================================================
+
+
+class TrayAPI:
+    def __init__(self, bridge: _HostBridge):
+        self._bridge = bridge
+        self._emitter = EventEmitter()
+        self.on_did_change = self.onDidChange = self._emitter.event
+
+    def register_menu_item(self, item: dict[str, Any]) -> Disposable:
+        payload = dict(item or {})
+        if "separator_before" in payload and "separatorBefore" not in payload:
+            payload["separatorBefore"] = bool(payload.pop("separator_before"))
+        if "separator_after" in payload and "separatorAfter" not in payload:
+            payload["separatorAfter"] = bool(payload.pop("separator_after"))
+        if "custom_html" in payload and "customHtml" not in payload:
+            payload["customHtml"] = payload.pop("custom_html")
+        item_id = str(payload.get("id") or self._bridge.next_id("tray-item"))
+        payload["id"] = item_id
+        self._bridge.tray_menu_items = [
+            t for t in self._bridge.tray_menu_items if str(t.get("id") or "") != item_id
+        ]
+        self._bridge.tray_menu_items.append(payload)
+        self._bridge.record_call("tray.registerMenuItem", payload)
+        self._emitter.fire(None)
+
+        def _cleanup() -> None:
+            self.unregister_menu_item(item_id)
+
+        return Disposable(_cleanup, kind="trayMenuItem", item_id=item_id)
+
+    def unregister_menu_item(self, item_id: str) -> bool:
+        target = str(item_id)
+        before = len(self._bridge.tray_menu_items)
+        self._bridge.tray_menu_items = [
+            t for t in self._bridge.tray_menu_items if str(t.get("id") or "") != target
+        ]
+        self._bridge.record_call("tray.unregisterMenuItem", {"id": target})
+        self._emitter.fire(None)
+        return len(self._bridge.tray_menu_items) < before
+
+    def list_menu_items(self) -> list[dict[str, Any]]:
+        return list(self._bridge.tray_menu_items)
+
+    registerMenuItem = register_menu_item
+    unregisterMenuItem = unregister_menu_item
+    listMenuItems = list_menu_items
 
 
 # ============================================================================
@@ -2939,6 +3056,8 @@ class OboxAPI:
         self.apps = AppsAPI(snapshot, bridge)
         self.themes = ThemesAPI(snapshot, bridge)
         self.search = SearchAPI(bridge)
+        self.keybindings = KeybindingsAPI(bridge)
+        self.tray = TrayAPI(bridge)
         self.python = PythonAPI(bridge)
         self.net = NetAPI(bridge)
         self.ai = AiAPI(bridge)

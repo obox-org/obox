@@ -4,11 +4,13 @@ import {
   Blocks,
   Braces,
   Calendar,
+  Camera,
   CheckSquare,
   Clock,
   Code2,
   Compass,
   Cpu,
+  Crop,
   Database,
   FileCode2,
   FileText,
@@ -17,6 +19,8 @@ import {
   Hash,
   Image,
   KeyRound,
+  Keyboard,
+  Languages,
   Layers,
   LayoutGrid,
   Link,
@@ -24,8 +28,13 @@ import {
   Monitor,
   Network,
   Palette,
+  Pin,
+  Power,
   Puzzle,
   Regex,
+  ScanText,
+  Scissors,
+  ScrollText,
   Search,
   Server,
   Settings,
@@ -33,6 +42,7 @@ import {
   Sparkles,
   Terminal,
   Timer,
+  Video,
   Wrench,
   Zap,
   type LucideProps,
@@ -46,6 +56,7 @@ const ICON_MAP: Record<string, ComponentType<LucideProps>> = {
   Braces,
   Regex,
   KeyRound,
+  Keyboard,
   Clock,
   Palette,
   Timer,
@@ -76,11 +87,32 @@ const ICON_MAP: Record<string, ComponentType<LucideProps>> = {
   CheckSquare,
   Compass,
   Monitor,
+  Camera,
+  Crop,
+  Languages,
+  Pin,
+  Power,
+  ScanText,
+  Scissors,
+  ScrollText,
+  Video,
 };
+
+const NORMALIZED_ICON_MAP: Record<string, ComponentType<LucideProps>> = Object.fromEntries(
+  Object.entries(ICON_MAP).map(([key, comp]) => [key.toLowerCase(), comp]),
+);
+NORMALIZED_ICON_MAP['scroll'] = ScrollText;
+NORMALIZED_ICON_MAP['ocr'] = ScanText;
+NORMALIZED_ICON_MAP['translate'] = Languages;
+NORMALIZED_ICON_MAP['screenshot'] = Scissors;
+NORMALIZED_ICON_MAP['screenshots'] = Scissors;
+NORMALIZED_ICON_MAP['record'] = Video;
+NORMALIZED_ICON_MAP['quit'] = Power;
+NORMALIZED_ICON_MAP['window'] = AppWindow;
 
 /**
  * Renders an extension icon strictly from local assets without remote network access:
- * - Bundled Lucide icon name (e.g. "Sparkles", "Terminal", "Braces")
+ * - Bundled Lucide icon name (e.g. "Sparkles", "Terminal", "Braces", or lowercase/kebab "camera", "app-window")
  * - Local image path or inline data URL (e.g. "data:image/svg+xml,...", "./icon.png", "/assets/...", "obox-asset://...")
  * - Plain emoji / short glyph string (e.g. "🚀")
  */
@@ -109,7 +141,9 @@ export function WorkbenchIcon({
   if (isLocalImageIcon(name)) {
     return <img src={name} alt="" className={`${className} object-contain`} aria-hidden="true" />;
   }
-  const Icon = ICON_MAP[name];
+  const Icon =
+    ICON_MAP[name] ??
+    NORMALIZED_ICON_MAP[name.trim().toLowerCase().replace(/[-_\s]+/g, '')];
   if (Icon) {
     return <Icon className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
   }

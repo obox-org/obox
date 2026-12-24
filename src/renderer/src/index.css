@@ -57,7 +57,10 @@ html.launcher-window #root {
 
 html.notification-window,
 html.notification-window body,
-html.notification-window #root {
+html.notification-window #root,
+html.tray-menu-window,
+html.tray-menu-window body,
+html.tray-menu-window #root {
   width: auto !important;
   height: auto !important;
   min-width: 0 !important;
@@ -114,30 +117,30 @@ pre,
 }
 
 /* Liquid Glass theme engine (`theme.glass === true`, e.g. iOS 27 Liquid Glass) */
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window),
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) body,
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) #root {
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window),
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) body,
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) #root {
   background-color: var(--wb-bg);
   background-image: var(--wb-glass-backdrop);
   background-attachment: fixed;
   background-size: cover;
 }
 
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) [class*='bg-[var(--wb-bg)]'] {
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) [class*='bg-[var(--wb-bg)]'] {
   background-color: transparent;
 }
 
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) header[class*='bg-[var(--wb-titlebar)]'],
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) [class*='bg-[var(--wb-activitybar)]'],
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) [class*='bg-[var(--wb-sidebar)]'],
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) [class*='bg-[var(--wb-statusbar)]'] {
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) header[class*='bg-[var(--wb-titlebar)]'],
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) [class*='bg-[var(--wb-activitybar)]'],
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) [class*='bg-[var(--wb-sidebar)]'],
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) [class*='bg-[var(--wb-statusbar)]'] {
   -webkit-backdrop-filter: blur(var(--wb-glass-blur, 22px)) saturate(var(--wb-glass-saturate, 185%));
   backdrop-filter: blur(var(--wb-glass-blur, 22px)) saturate(var(--wb-glass-saturate, 185%));
   box-shadow: inset 0 1px 0 0 var(--wb-glass-specular, rgba(255, 255, 255, 0.2));
 }
 
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) [class*='bg-[var(--wb-surface)]'],
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) [class*='bg-[var(--wb-surface-elevated)]'] {
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) [class*='bg-[var(--wb-surface)]'],
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) [class*='bg-[var(--wb-surface-elevated)]'] {
   -webkit-backdrop-filter: blur(var(--wb-glass-blur, 22px)) saturate(var(--wb-glass-saturate, 185%));
   backdrop-filter: blur(var(--wb-glass-blur, 22px)) saturate(var(--wb-glass-saturate, 185%));
   box-shadow:
@@ -145,7 +148,7 @@ html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) [c
     var(--wb-glass-shadow, 0 8px 24px -12px rgba(0, 0, 0, 0.35));
 }
 
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) [class*='bg-[var(--wb-input-bg)]'] {
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) [class*='bg-[var(--wb-input-bg)]'] {
   -webkit-backdrop-filter: blur(14px) saturate(160%);
   backdrop-filter: blur(14px) saturate(160%);
   box-shadow: inset 0 1px 0 0 var(--wb-glass-specular, rgba(255, 255, 255, 0.14));
@@ -154,6 +157,8 @@ html[data-theme-glass='true']:not(.launcher-window):not(.notification-window) [c
 html[data-theme-glass='true'].launcher-window [class*='bg-[var(--wb-surface)]'],
 html[data-theme-glass='true'].launcher-window [class*='bg-[var(--wb-surface-elevated)]'],
 html[data-theme-glass='true'].notification-window [class*='bg-[var(--wb-surface)]'],
-html[data-theme-glass='true'].notification-window [class*='bg-[var(--wb-surface-elevated)]'] {
+html[data-theme-glass='true'].notification-window [class*='bg-[var(--wb-surface-elevated)]'],
+html[data-theme-glass='true'].tray-menu-window [class*='bg-[var(--wb-surface)]'],
+html[data-theme-glass='true'].tray-menu-window [class*='bg-[var(--wb-surface-elevated)]'] {
   box-shadow: inset 0 1px 0 0 var(--wb-glass-specular, rgba(255, 255, 255, 0.2));
 }

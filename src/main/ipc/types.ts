@@ -1,6 +1,11 @@
 import type { ExtensionSqliteManager } from '../db/sqliteManager';
 import type { createNativeExtensionManager } from '../extensions/nativeExtManager';
+import type {
+  GlobalShortcutRegistration,
+  GlobalShortcutSyncResult,
+} from '../system/shortcutManager';
 import type { WebServerManager } from '../system/webServer';
+import type { TrayMenuItemPayload, TrayMenuStatePayload } from '../tray/trayMenuWindow';
 import type { ElectronBrowserWindow, ElectronModule, WindowPreferences } from '../types';
 import type { createChildWindowManager } from '../windows/childWindowManager';
 
@@ -18,6 +23,9 @@ export interface RegisterIpcDeps {
   dialog: ElectronModule['dialog'];
   shell: ElectronModule['shell'];
   clipboard: ElectronModule['clipboard'];
+  nativeImage?: ElectronModule['nativeImage'];
+  desktopCapturer?: ElectronModule['desktopCapturer'];
+  screen?: ElectronModule['screen'];
   getMainWindow: () => ElectronBrowserWindow | null;
   broadcastToAllWindows: (channel: string, payload?: unknown) => void;
   childManager: ReturnType<typeof createChildWindowManager>;
@@ -38,6 +46,15 @@ export interface RegisterIpcDeps {
     payload?: unknown;
     source?: string;
   }) => void;
+  onSyncGlobalShortcuts?: (
+    registrations: GlobalShortcutRegistration[],
+  ) => GlobalShortcutSyncResult;
+  onSyncTrayMenuItems?: (items: TrayMenuItemPayload[]) => void;
+  onSyncTrayMenuAppearance?: (opts: { locale?: string; themeId?: string }) => void;
+  onGetTrayMenuState?: () => TrayMenuStatePayload;
+  onResizeTrayMenu?: (width: number, height: number) => void;
+  onTriggerTrayMenuItem?: (id: string) => boolean;
+  onHideTrayMenu?: () => void;
   systemExtensionsDir: string;
   getUserExtensionsDir: () => string;
   setUserExtensionsDir: (dir: string) => void;

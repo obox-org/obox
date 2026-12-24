@@ -38,7 +38,24 @@ export function createEnvNamespace(host: OboxHostBridge) {
     clipboard: {
       readText: () => host.electronBridge.readClipboardText(),
       writeText: (value: string) => host.electronBridge.writeClipboardText(value),
+      writeImage: async (dataUrl: string) => ({
+        ok: await host.electronBridge.writeClipboardImage(dataUrl),
+      }),
     },
+    listCaptureSources: (options) =>
+      host.electronBridge.listCaptureSources(
+        options
+          ? {
+              includeWindows: options.includeWindows,
+              thumbWidth: options.thumbnailWidth,
+              thumbHeight: options.thumbnailHeight,
+            }
+          : undefined,
+      ),
+    captureScreen: (options) => host.electronBridge.captureScreen(options),
+    saveBase64File: async (filePath: string, base64Data: string) => ({
+      ok: await host.electronBridge.fsWriteBase64File(filePath, base64Data),
+    }),
     openExternal: (uri: string) => host.electronBridge.openExternal(uri),
     openPath: (targetPath: string) => host.electronBridge.openPath(targetPath),
     showItemInFolder: (targetPath: string) => host.electronBridge.showItemInFolder(targetPath),

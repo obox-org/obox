@@ -128,11 +128,19 @@ export interface OboxElectronAPI {
   showItemInFolder: (targetPath: string) => Promise<boolean>;
   readClipboardText: () => Promise<string>;
   writeClipboardText: (text: string) => Promise<void>;
+  writeClipboardImage: (dataUrl: string) => Promise<boolean>;
+  listCaptureSources: (options?: {
+    includeWindows?: boolean;
+    thumbWidth?: number;
+    thumbHeight?: number;
+  }) => Promise<CaptureSourcesResponse>;
+  captureScreen: (options?: CaptureScreenOptions) => Promise<CaptureScreenResponse>;
   launchMstsc: (options: MstscLaunchOptions) => Promise<MstscLaunchResult>;
 
   // Workspace FileSystem
   fsReadFile: (filePath: string) => Promise<string>;
   fsWriteFile: (filePath: string, content: string) => Promise<boolean>;
+  fsWriteBase64File: (filePath: string, base64: string) => Promise<boolean>;
   fsStat: (filePath: string) => Promise<NativeFsStat>;
   fsReadDirectory: (dirPath: string) => Promise<NativeFsDirectoryEntry[]>;
   fsCreateDirectory: (dirPath: string) => Promise<boolean>;
@@ -257,6 +265,22 @@ export interface OboxElectronAPI {
   onWebServerSettingUpdated: (
     callback: (payload: { key: string; value: unknown }) => void,
   ) => () => void;
+
+  // Global Shortcuts & Custom-Drawn System Tray Context Menu
+  syncGlobalShortcuts: (
+    registrations: GlobalShortcutRegistrationPayload[],
+  ) => Promise<GlobalShortcutSyncResponse>;
+  onGlobalShortcutTriggered: (
+    callback: (payload: GlobalShortcutTriggeredEvent) => void,
+  ) => () => void;
+  syncTrayMenuItems: (items: TrayMenuItemIpcPayload[]) => Promise<boolean>;
+  syncTrayMenuAppearance: (opts: { locale?: string; themeId?: string }) => Promise<boolean>;
+  getTrayMenuState: () => Promise<TrayMenuStateIpcPayload>;
+  resizeTrayMenu: (width: number, height: number) => Promise<boolean>;
+  triggerTrayMenuItem: (id: string) => Promise<boolean>;
+  hideTrayMenu: () => Promise<boolean>;
+  onTrayMenuUpdate: (callback: (state: TrayMenuStateIpcPayload) => void) => () => void;
+  onTrayMenuCommand: (callback: (payload: TrayMenuCommandEvent) => void) => () => void;
 }
 
 export interface DebugProcessMetrics {
@@ -819,6 +843,90 @@ export interface WebServerSyncedState {
   };
   disabledExtensionIds?: string[];
   settings?: Record<string, unknown>;
+}
+
+export interface CaptureSourceItem {
+  id: string;
+  name: string;
+  displayId: string;
+  kind: 'screen' | 'window';
+  thumbnailDataUrl?: string;
+}
+
+export interface CaptureSourcesResponse {
+  ok: boolean;
+  sources: CaptureSourceItem[];
+  error?: string;
+}
+
+export interface CaptureScreenOptions {
+  sourceId?: string;
+  displayId?: string;
+  maxWidth?: number;
+  maxHeight?: number;
+  includeWindows?: boolean;
+}
+
+export interface CaptureScreenResponse {
+  ok: boolean;
+  sourceId?: string;
+  name?: string;
+  displayId?: string;
+  width?: number;
+  height?: number;
+  scaleFactor?: number;
+  dataUrl?: string;
+  sources?: CaptureSourceItem[];
+  error?: string;
+}
+
+export interface GlobalShortcutRegistrationPayload {
+  id: string;
+  accelerator: string;
+  command: string;
+  args?: unknown[];
+}
+
+export interface GlobalShortcutSyncResponse {
+  registered: string[];
+  failed: Record<string, string>;
+}
+
+export interface GlobalShortcutTriggeredEvent {
+  id: string;
+  accelerator: string;
+  command: string;
+  args?: unknown[];
+}
+
+export interface TrayMenuItemIpcPayload {
+  id: string;
+  extensionId?: string;
+  label: string;
+  icon?: string;
+  shortcut?: string;
+  command?: string;
+  args?: unknown[];
+  order?: number;
+  separatorBefore?: boolean;
+  separatorAfter?: boolean;
+  danger?: boolean;
+  customHtml?: string;
+  height?: number;
+  builtInAction?: 'open-main' | 'show-launcher' | 'quit';
+}
+
+export interface TrayMenuStateIpcPayload {
+  items: TrayMenuItemIpcPayload[];
+  locale: string;
+  themeId: string;
+}
+
+export interface TrayMenuCommandEvent {
+  id: string;
+  command: string;
+  args?: unknown[];
+  extensionId?: string;
 }
 
 declare global {

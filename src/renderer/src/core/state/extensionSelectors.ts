@@ -5,11 +5,13 @@ import type {
   CommandContribution,
   ExtensionManifest,
   ExtensionRecord,
+  KeybindingContribution,
   LocalizedText,
   SearchProviderContribution,
   SettingSchemaContribution,
   StatusBarContribution,
   ThemeContribution,
+  TrayMenuContribution,
   ViewContribution,
 } from '../types';
 
@@ -36,6 +38,8 @@ export interface AggregatedContributions {
   registeredThemes: ThemeContribution[];
   extensionSettingSchemas: SettingSchemaContribution[];
   manifestSearchProviders: SearchProviderContribution[];
+  manifestKeybindings: KeybindingContribution[];
+  manifestTrayMenus: TrayMenuContribution[];
 }
 
 export function buildExtensionRecords(
@@ -78,10 +82,13 @@ export function collectExtensionContributions(
   const registeredThemes: ThemeContribution[] = [];
   const extensionSettingSchemas: SettingSchemaContribution[] = [];
   const manifestSearchProviders: SearchProviderContribution[] = [];
+  const manifestKeybindings: KeybindingContribution[] = [];
+  const manifestTrayMenus: TrayMenuContribution[] = [];
   const seenThemes = new Set<string>();
 
   for (const rec of enabledExtensions) {
     const c = rec.manifest?.contributes ?? {};
+    const sourceType: 'system' | 'user' = rec.manifest.system ? 'system' : 'user';
     if (c.activityBar) activityBarItems.push(...c.activityBar);
     if (c.commands) registeredCommands.push(...c.commands);
     if (c.statusBar) statusBarItems.push(...c.statusBar);
@@ -98,6 +105,30 @@ export function collectExtensionContributions(
       for (const provider of c.searchProviders) {
         manifestSearchProviders.push({ ...provider, extensionId: rec.manifest.id });
       }
+    }
+    if (c.keybindings) {
+      c.keybindings.forEach((kb, idx) => {
+        if (!kb || !kb.command) return;
+        manifestKeybindings.push({
+          ...kb,
+          id: kb.id || `${rec.manifest.id}:${kb.command}:${idx}`,
+          scope: kb.scope === 'global' ? 'global' : 'internal',
+          extensionId: rec.manifest.id,
+          extensionName: rec.manifest.name,
+          sourceType,
+        });
+      });
+    }
+    if (c.trayMenus) {
+      c.trayMenus.forEach((item, idx) => {
+        if (!item || !item.command) return;
+        manifestTrayMenus.push({
+          ...item,
+          id: item.id || `${rec.manifest.id}:tray:${idx}`,
+          extensionId: rec.manifest.id,
+          extensionName: rec.manifest.name,
+        });
+      });
     }
 
     for (const view of c.views ?? []) {
@@ -117,6 +148,7 @@ export function collectExtensionContributions(
   activityBarItems.sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
   statusBarItems.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   manifestSearchProviders.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  manifestTrayMenus.sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
 
   return {
     activityBarItems,
@@ -127,5 +159,7 @@ export function collectExtensionContributions(
     registeredThemes: registeredThemes.length > 0 ? registeredThemes : [FALLBACK_THEME],
     extensionSettingSchemas,
     manifestSearchProviders,
+    manifestKeybindings,
+    manifestTrayMenus,
   };
 }

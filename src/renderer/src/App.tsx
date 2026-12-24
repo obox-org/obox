@@ -12,6 +12,7 @@ import { SandboxMicroApp } from './components/SandboxMicroApp';
 import { StatusBar } from './components/StatusBar';
 import { SystemTrayDock } from './components/SystemTrayDock';
 import { TitleBar } from './components/TitleBar';
+import { TrayContextMenuWindow } from './components/TrayContextMenuWindow';
 import { WindowManager } from './components/WindowManager';
 import { WorkbenchProvider, useWorkbench } from './core/ExtensionHost';
 import { usePaletteActions } from './core/hooks/usePaletteActions';
@@ -200,6 +201,7 @@ function OboxWorkbenchShell() {
   const routeMode = useMemo(() => {
     if (locationHash === '#launcher') return { type: 'launcher' as const };
     if (locationHash === '#notification') return { type: 'notification' as const };
+    if (locationHash === '#tray-menu') return { type: 'tray-menu' as const };
     if (locationHash.startsWith('#window?')) {
       const params = new URLSearchParams(locationHash.slice('#window?'.length));
       const appId = params.get('appId');
@@ -229,6 +231,10 @@ function OboxWorkbenchShell() {
 
   if (routeMode.type === 'notification') {
     return <NotificationCenterWindow mode="window" />;
+  }
+
+  if (routeMode.type === 'tray-menu') {
+    return <TrayContextMenuWindow />;
   }
 
   if (routeMode.type === 'child') {
