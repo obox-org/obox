@@ -8,12 +8,13 @@ import type {
   ElectronNativeImage,
 } from '../types';
 
-const DEFAULT_WIDTH = 384;
-const MIN_WIDTH = 280;
+const DEFAULT_WIDTH = 360;
+const MIN_WIDTH = 220;
 const MAX_WIDTH = 520;
-const INITIAL_HEIGHT = 120;
-const MIN_HEIGHT = 64;
+const INITIAL_HEIGHT = 96;
+const MIN_HEIGHT = 48;
 const MAX_HEIGHT = 720;
+const STACK_GAP = 10;
 const EDGE_MARGIN = 16;
 const MAX_VISIBLE = 5;
 const DEFAULT_DURATION_MS = 6000;
@@ -22,7 +23,8 @@ const DEFAULT_DURATION_MS = 6000;
  * Manages the frameless, transparent, non-focus-stealing bottom-right desktop
  * notification/reminder overlay window (`#notification` renderer route).
  *
- * - Supports both fixed structured notification cards and custom HTML UI cards.
+ * - Strictly sizes the BrowserWindow to the exact pixel bounds of visible card UI
+ *   so zero extra/excess window area is ever shown on desktop.
  * - Anchors cleanly to the bottom-right corner of the primary display workArea.
  * - Never calls `setResizable()` on a transparent window (avoids Windows DWM opaque frame bug).
  */
@@ -38,9 +40,13 @@ export function createNotificationWindowManager(deps: {
 }) {
   let notifWindow: ElectronBrowserWindow | null = null;
   let readyLoaded = false;
+  let pendingReveal = false;
   let idleDestroyTimer: ReturnType<typeof setTimeout> | null = null;
+  let stateRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   let currentWidth = DEFAULT_WIDTH;
   let currentHeight = INITIAL_HEIGHT;
+  let lastAppliedBounds: { x: number; y: number; width: number; height: number } | null = null;
   let seq = 0;
 
   const items: DesktopNotificationItem[] = [];
@@ -50,6 +56,17 @@ export function createNotificationWindowManager(deps: {
     if (idleDestroyTimer) {
       clearTimeout(idleDestroyTimer);
       idleDestroyTimer = null;
+    }
+  };
+
+  const cancelPendingRevealTimers = () => {
+    if (stateRetryTimer) {
+      clearTimeout(stateRetryTimer);
+      stateRetryTimer = null;
+    }
+    if (revealFallbackTimer) {
+      clearTimeout(revealFallbackTimer);
+      revealFallbackTimer = null;
     }
   };
 
@@ -73,8 +90,18 @@ export function createNotificationWindowManager(deps: {
   const applyBounds = (win: ElectronBrowserWindow, width: number, height: number) => {
     if (win.isDestroyed()) return;
     const bounds = computeBottomRightBounds(width, height);
+    if (
+      lastAppliedBounds &&
+      lastAppliedBounds.x === bounds.x &&
+      lastAppliedBounds.y === bounds.y &&
+      lastAppliedBounds.width === bounds.width &&
+      lastAppliedBounds.height === bounds.height
+    ) {
+      return;
+    }
     currentWidth = bounds.width;
     currentHeight = bounds.height;
+    lastAppliedBounds = bounds;
     win.setMinimumSize?.(MIN_WIDTH, MIN_HEIGHT);
     win.setMaximumSize?.(MAX_WIDTH, MAX_HEIGHT);
     if (typeof win.setBounds === 'function') {
@@ -84,6 +111,20 @@ export function createNotificationWindowManager(deps: {
     } else {
       win.setPosition(bounds.x, bounds.y, false);
       win.setSize(bounds.width, bounds.height, false);
+    }
+  };
+
+  const revealWindow = (win: ElectronBrowserWindow) => {
+    pendingReveal = false;
+    cancelPendingRevealTimers();
+    if (win.isDestroyed() || items.length === 0) return;
+    win.setAlwaysOnTop(true, 'screen-saver');
+    if (!win.isVisible()) {
+      if (typeof win.showInactive === 'function') {
+        win.showInactive();
+      } else {
+        win.show();
+      }
     }
   };
 
@@ -98,6 +139,8 @@ export function createNotificationWindowManager(deps: {
 
   const hideIfEmpty = () => {
     if (items.length > 0) return;
+    pendingReveal = false;
+    cancelPendingRevealTimers();
     if (notifWindow && !notifWindow.isDestroyed()) {
       if (notifWindow.isVisible()) {
         notifWindow.hide();
@@ -120,6 +163,7 @@ export function createNotificationWindowManager(deps: {
       return notifWindow;
     }
 
+    lastAppliedBounds = null;
     const initialBounds = computeBottomRightBounds(currentWidth, currentHeight);
     notifWindow = new deps.BrowserWindow({
       title: 'obox Notifications',
@@ -162,6 +206,9 @@ export function createNotificationWindowManager(deps: {
 
     notifWindow.on('closed', () => {
       cancelIdleDestroy();
+      cancelPendingRevealTimers();
+      pendingReveal = false;
+      lastAppliedBounds = null;
       notifWindow = null;
       readyLoaded = false;
     });
@@ -218,24 +265,44 @@ export function createNotificationWindowManager(deps: {
       }
 
       const desiredWidth = Math.max(
-        DEFAULT_WIDTH,
-        ...items.map((n) => (typeof n.width === 'number' && Number.isFinite(n.width) ? n.width + 16 : DEFAULT_WIDTH)),
+        MIN_WIDTH,
+        ...items.map((n) =>
+          typeof n.width === 'number' && Number.isFinite(n.width)
+            ? Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(n.width)))
+            : DEFAULT_WIDTH,
+        ),
       );
-      const estimatedHeight = Math.max(
-        INITIAL_HEIGHT,
-        items.reduce((acc, n) => acc + (typeof n.height === 'number' && n.height > 0 ? n.height + 16 : 116), 16),
+      const estimatedHeight = items.reduce(
+        (acc, n, index) =>
+          acc +
+          (typeof n.height === 'number' && n.height > 0 ? Math.round(n.height) : INITIAL_HEIGHT) +
+          (index > 0 ? STACK_GAP : 0),
+        0,
       );
 
       const win = await ensureCreated();
       applyBounds(win, desiredWidth, estimatedHeight);
       pushStateToWindow();
-      win.setAlwaysOnTop(true, 'screen-saver');
-      if (!win.isVisible()) {
-        if (typeof win.showInactive === 'function') {
-          win.showInactive();
-        } else {
-          win.show();
-        }
+
+      if (win.isVisible()) {
+        win.setAlwaysOnTop(true, 'screen-saver');
+      } else {
+        // Wait briefly for the renderer's exact ResizeObserver measurement before showing
+        // so the window never flashes with oversized or mismatched bounds.
+        pendingReveal = true;
+        cancelPendingRevealTimers();
+        stateRetryTimer = setTimeout(() => {
+          stateRetryTimer = null;
+          if (pendingReveal && items.length > 0) {
+            pushStateToWindow();
+          }
+        }, 40);
+        revealFallbackTimer = setTimeout(() => {
+          revealFallbackTimer = null;
+          if (pendingReveal && notifWindow && !notifWindow.isDestroyed()) {
+            revealWindow(notifWindow);
+          }
+        }, 180);
       }
 
       const sticky = Boolean(options.sticky);
@@ -260,10 +327,13 @@ export function createNotificationWindowManager(deps: {
     },
 
     resize(width: number, height: number): void {
-      if (!notifWindow || notifWindow.isDestroyed()) return;
+      if (!notifWindow || notifWindow.isDestroyed() || items.length === 0) return;
       const nextW = Number.isFinite(width) && width > 0 ? width : currentWidth;
       const nextH = Number.isFinite(height) && height > 0 ? height : currentHeight;
       applyBounds(notifWindow, nextW, nextH);
+      if (pendingReveal || !notifWindow.isVisible()) {
+        revealWindow(notifWindow);
+      }
     },
 
     dispatchAction(event: DesktopNotificationActionEvent): void {
@@ -272,6 +342,9 @@ export function createNotificationWindowManager(deps: {
 
     destroy(): void {
       cancelIdleDestroy();
+      cancelPendingRevealTimers();
+      pendingReveal = false;
+      lastAppliedBounds = null;
       for (const timer of autoCloseTimers.values()) {
         clearTimeout(timer);
       }

@@ -31,9 +31,14 @@ import type {
   NetFetchResponse,
   ProxyConfig,
   ProxyTestResult,
+  PyCallFileOptions,
+  PyCallFileResult,
+  PyCompilePydOptions,
+  PyCompilePydResult,
   PyPackageEntry,
   PyPackageListResponse,
   PyPipActionResponse,
+  PyRunFileOptions,
   PyWebAggResponse,
 } from '../../../../preload/index.d';
 
@@ -51,9 +56,14 @@ export type {
   NetFetchResponse,
   ProxyConfig,
   ProxyTestResult,
+  PyCallFileOptions,
+  PyCallFileResult,
+  PyCompilePydOptions,
+  PyCompilePydResult,
   PyPackageEntry,
   PyPackageListResponse,
   PyPipActionResponse,
+  PyRunFileOptions,
 };
 import type {
   MplLoadProgress,
@@ -168,6 +178,7 @@ export interface PyRuntimeInfo {
     matplotlib: string | null;
     pip: string | null;
     paramiko: string | null;
+    nuitka: string | null;
   };
   error?: string;
 }
@@ -176,6 +187,9 @@ export interface OboxPythonAPI {
   usesMatplotlib(code: string): boolean;
   getRuntimeInfo(): Promise<PyRuntimeInfo>;
   exec(code: string, options?: PyExecOptions): Promise<PyExecResult>;
+  callFile<T = unknown>(options: PyCallFileOptions): Promise<PyCallFileResult<T>>;
+  runFile(filePath: string, options?: PyRunFileOptions): Promise<PyExecResult>;
+  compileToPyd(options: PyCompilePydOptions): Promise<PyCompilePydResult>;
   listPackages(): Promise<PyPackageListResponse>;
   installPackage(pkgSpec: string): Promise<PyPipActionResponse>;
   uninstallPackage(pkgName: string): Promise<PyPipActionResponse>;

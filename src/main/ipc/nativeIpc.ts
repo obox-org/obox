@@ -1,11 +1,17 @@
 import { getOboxNativeAddon, getOboxNativeAddonPath } from '../native/oboxNative';
 import {
+  callPythonFileFunction,
+  compilePythonToPyd,
   execPythonNative,
   getPythonRuntimeInfo,
   installPythonPackage,
   invokeMatplotlibWebAgg,
   listPythonPackages,
+  runPythonFile,
   uninstallPythonPackage,
+  type MainPyCallFileOptions,
+  type MainPyCompilePydOptions,
+  type MainPyRunFileOptions,
 } from '../python/pyRuntime';
 import { asRecord, type RegisterIpcDeps } from './types';
 
@@ -75,6 +81,34 @@ function registerPythonAndDebugHandlers(deps: RegisterIpcDeps): void {
   ipcMain.handle('py:uninstall-package', async (_event, rawName) =>
     uninstallPythonPackage(String(rawName ?? ''), deps.app),
   );
+
+  ipcMain.handle('py:call-file', async (_event, rawPayload) => {
+    const payload = asRecord<MainPyCallFileOptions>(rawPayload);
+    return callPythonFileFunction(
+      {
+        ...payload,
+        filePath: String(payload.filePath ?? ''),
+        functionName: String(payload.functionName ?? ''),
+      },
+      deps.app,
+    );
+  });
+
+  ipcMain.handle('py:run-file', async (_event, rawPayload) => {
+    const payload = asRecord<{ filePath?: string } & MainPyRunFileOptions>(rawPayload);
+    return runPythonFile(String(payload.filePath ?? ''), payload, deps.app);
+  });
+
+  ipcMain.handle('py:compile-pyd', async (_event, rawPayload) => {
+    const payload = asRecord<MainPyCompilePydOptions>(rawPayload);
+    return compilePythonToPyd(
+      {
+        ...payload,
+        sourcePath: String(payload.sourcePath ?? ''),
+      },
+      deps.app,
+    );
+  });
 
   const resolveDebugTargetWindow = (event: unknown) => {
     const sender = (event as { sender?: unknown } | null)?.sender;

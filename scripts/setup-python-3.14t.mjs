@@ -87,6 +87,7 @@ const REQUIRED_PACKAGES = [
   'cffi',
   'pycparser',
   'invoke',
+  'ordered-set',
   'numpy',
   'pandas',
   'matplotlib',
@@ -103,37 +104,51 @@ const REQUIRED_PACKAGES = [
   'six',
 ];
 
-const PTH_CONTENT = [
+const REQUIRED_SDIST_PACKAGES = ['nuitka'];
+
+function buildSitePthContent(sitePackagesDir) {
+  const distRel = path.relative(sitePackagesDir, path.join(rootDir, 'libs', 'py', 'dist')).replace(/\\/g, '/');
+  const releaseRel = path.relative(sitePackagesDir, path.join(rootDir, 'libs', 'py', 'target', 'release')).replace(/\\/g, '/');
+  return [distRel, releaseRel, ''].join('\n');
+}
+
+const EMBED_PTH_CONTENT = [
   'python314.zip',
+  'Lib',
+  'DLLs',
   '.',
   'Lib/site-packages',
   '../../libs/py/dist',
   '../../libs/py/target/release',
   '',
-  '# Enable site module so pre-installed pip, paramiko, numpy, pandas, and matplotlib are discovered automatically',
+  '# Enable site module so pre-installed pip, paramiko, nuitka, numpy, pandas, and matplotlib are discovered automatically',
   'import site',
   '',
 ].join('\n');
 
-function getWindowsEmbedUrl(arch) {
-  if (process.env.PYTHON_314T_URL) return process.env.PYTHON_314T_URL;
+function getWindowsEmbedFallbackUrl(arch) {
   const winArchTag = arch === 'arm64' ? 'arm64' : 'amd64';
   return `https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}t-embeddable-${winArchTag}.zip`;
 }
 
-async function resolveUnixStandaloneUrl(platform, arch) {
+async function resolveStandaloneUrl(platform, arch) {
   if (process.env.PYTHON_314T_URL) return process.env.PYTHON_314T_URL;
 
   const targetTriple =
-    platform === 'darwin'
+    platform === 'win32'
       ? arch === 'arm64'
-        ? 'aarch64-apple-darwin'
-        : 'x86_64-apple-darwin'
-      : arch === 'arm64'
-        ? 'aarch64-unknown-linux-gnu'
-        : 'x86_64-unknown-linux-gnu';
+        ? 'aarch64-pc-windows-msvc'
+        : 'x86_64-pc-windows-msvc'
+      : platform === 'darwin'
+        ? arch === 'arm64'
+          ? 'aarch64-apple-darwin'
+          : 'x86_64-apple-darwin'
+        : arch === 'arm64'
+          ? 'aarch64-unknown-linux-gnu'
+          : 'x86_64-unknown-linux-gnu';
 
   // Query GitHub Releases API for the latest astral-sh/python-build-standalone 3.14 free-threaded asset
+  // (includes C headers `include/Python.h` and `libs/python314t.lib` required by Nuitka `--module` compilation)
   try {
     const headers = { 'User-Agent': 'obox-python-setup' };
     if (process.env.GITHUB_TOKEN) {
@@ -192,6 +207,124 @@ function extractZipSafe(zipBytes, targetDir) {
     count++;
   }
   return count;
+}
+
+function collectFilesRelative(rootDirPath, prefix = '') {
+  const out = [];
+  if (!fs.existsSync(rootDirPath)) return out;
+  for (const entry of fs.readdirSync(rootDirPath, { withFileTypes: true })) {
+    const full = path.join(rootDirPath, entry.name);
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      out.push(...collectFilesRelative(full, rel));
+    } else if (entry.isFile()) {
+      out.push(rel);
+    }
+  }
+  return out;
+}
+
+/**
+ * Installs a pure-Python sdist package (such as `nuitka`, which only ships `.tar.gz` sdist on PyPI)
+ * directly into `site-packages` with valid `.dist-info` metadata so `python -m nuitka`, `pip list`,
+ * and `importlib.metadata` work identically across all target platforms & cross-architectures.
+ */
+async function installSdistFromPyPI(pkgName, sitePackagesDir) {
+  const metaRes = await fetch(`https://pypi.org/pypi/${pkgName}/json`, {
+    headers: { 'User-Agent': 'obox-python-setup' },
+  });
+  if (!metaRes.ok) {
+    throw new Error(`Failed to fetch PyPI metadata for ${pkgName}: HTTP ${metaRes.status}`);
+  }
+  const meta = await metaRes.json();
+  const version = String(meta.info?.version || '0.0.0');
+  const sdist = (meta.urls || []).find((u) => u.packagetype === 'sdist' && !u.yanked);
+  if (!sdist?.url) {
+    throw new Error(`No sdist archive found on PyPI for ${pkgName}`);
+  }
+
+  console.log(
+    `[obox:python] Installing ${pkgName} ${version} (${sdist.filename}, ${(sdist.size / 1048576).toFixed(2)} MB)...`,
+  );
+  const tarBytes = await downloadBytes(sdist.url);
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `obox-sdist-${pkgName}-`));
+  const tmpArchive = path.join(tmpRoot, sdist.filename);
+  const extractDir = path.join(tmpRoot, 'src');
+  fs.mkdirSync(extractDir, { recursive: true });
+  fs.writeFileSync(tmpArchive, tarBytes);
+
+  try {
+    execFileSync('tar', ['-xzf', tmpArchive, '-C', extractDir, '--strip-components=1'], {
+      stdio: 'pipe',
+    });
+
+    const pkgSrcDir = path.join(extractDir, pkgName);
+    if (!fs.existsSync(pkgSrcDir)) {
+      throw new Error(`Expected package directory "${pkgName}/" inside ${sdist.filename}`);
+    }
+
+    const pkgDestDir = path.join(sitePackagesDir, pkgName);
+    fs.rmSync(pkgDestDir, { recursive: true, force: true });
+    fs.cpSync(pkgSrcDir, pkgDestDir, { recursive: true });
+
+    // Remove stale dist-info directories for the same package before writing fresh metadata
+    const distInfoName = `${pkgName.replace(/-/g, '_')}-${version}.dist-info`;
+    for (const existing of fs.readdirSync(sitePackagesDir)) {
+      if (existing.toLowerCase().startsWith(`${pkgName.replace(/-/g, '_').toLowerCase()}-`) && existing.endsWith('.dist-info')) {
+        fs.rmSync(path.join(sitePackagesDir, existing), { recursive: true, force: true });
+      }
+    }
+
+    const distInfoDir = path.join(sitePackagesDir, distInfoName);
+    fs.mkdirSync(distInfoDir, { recursive: true });
+
+    const eggInfoCandidates = fs
+      .readdirSync(extractDir)
+      .filter((name) => name.toLowerCase().endsWith('.egg-info'))
+      .map((name) => path.join(extractDir, name));
+    const eggInfoDir = eggInfoCandidates.find((p) => fs.statSync(p).isDirectory()) ?? null;
+
+    const pkgInfoPath =
+      (eggInfoDir && fs.existsSync(path.join(eggInfoDir, 'PKG-INFO'))
+        ? path.join(eggInfoDir, 'PKG-INFO')
+        : null) ??
+      (fs.existsSync(path.join(extractDir, 'PKG-INFO')) ? path.join(extractDir, 'PKG-INFO') : null);
+
+    if (pkgInfoPath) {
+      fs.copyFileSync(pkgInfoPath, path.join(distInfoDir, 'METADATA'));
+    } else {
+      fs.writeFileSync(
+        path.join(distInfoDir, 'METADATA'),
+        `Metadata-Version: 2.1\nName: ${meta.info?.name || pkgName}\nVersion: ${version}\n`,
+        'utf-8',
+      );
+    }
+
+    if (eggInfoDir && fs.existsSync(path.join(eggInfoDir, 'entry_points.txt'))) {
+      fs.copyFileSync(
+        path.join(eggInfoDir, 'entry_points.txt'),
+        path.join(distInfoDir, 'entry_points.txt'),
+      );
+    }
+    fs.writeFileSync(path.join(distInfoDir, 'top_level.txt'), `${pkgName}\n`, 'utf-8');
+    fs.writeFileSync(
+      path.join(distInfoDir, 'WHEEL'),
+      'Wheel-Version: 1.0\nGenerator: obox-setup\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
+      'utf-8',
+    );
+    fs.writeFileSync(path.join(distInfoDir, 'INSTALLER'), 'obox\n', 'utf-8');
+
+    const pkgFiles = collectFilesRelative(pkgDestDir, pkgName);
+    const metaFiles = collectFilesRelative(distInfoDir, distInfoName);
+    const recordLines = [...pkgFiles, ...metaFiles, `${distInfoName}/RECORD`].map((f) => `${f},,`);
+    fs.writeFileSync(path.join(distInfoDir, 'RECORD'), `${recordLines.join('\n')}\n`, 'utf-8');
+
+    console.log(
+      `[obox:python]   -> installed ${pkgFiles.length} files into ${path.relative(rootDir, pkgDestDir)}`,
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 }
 
 function selectWheel(urls, platform, arch) {
@@ -320,26 +453,55 @@ async function main() {
 
   fs.mkdirSync(pyDir, { recursive: true });
 
-  // 1. Provision embedded Python 3.14t runtime for target platform + arch
+  // 1. Provision embedded Python 3.14t standalone runtime (with C headers & libs/python314t.lib for Nuitka)
   if (platform === 'win32') {
     const dllPath = path.join(pyDir, 'python314t.dll');
-    if (!fs.existsSync(dllPath)) {
-      const url = getWindowsEmbedUrl(arch);
-      console.log(`[obox:python] Downloading Windows ${arch} embeddable runtime: ${url}`);
-      const zipBytes = await downloadBytes(url);
-      const count = extractZipSafe(zipBytes, pyDir);
-      console.log(`[obox:python] Extracted ${count} Python 3.14t (${arch}) files into python/3.14t/`);
+    const includeHeader = path.join(pyDir, 'include', 'Python.h');
+    if (!fs.existsSync(dllPath) || !fs.existsSync(includeHeader)) {
+      const url = await resolveStandaloneUrl('win32', arch);
+      if (url.endsWith('.zip')) {
+        console.log(`[obox:python] Downloading Windows ${arch} embeddable runtime: ${url}`);
+        const zipBytes = await downloadBytes(url);
+        const count = extractZipSafe(zipBytes, pyDir);
+        console.log(`[obox:python] Extracted ${count} Python 3.14t (${arch}) files into python/3.14t/`);
+        fs.writeFileSync(path.join(pyDir, 'python314t._pth'), EMBED_PTH_CONTENT, 'utf-8');
+        fs.writeFileSync(path.join(pyDir, 'python314._pth'), EMBED_PTH_CONTENT, 'utf-8');
+      } else {
+        try {
+          console.log(`[obox:python] Downloading Windows ${arch} standalone 3.14t runtime (with Nuitka headers/libs): ${url}`);
+          const tarBytes = await downloadBytes(url);
+          const tmpArchive = path.join(os.tmpdir(), `obox-py314t-win32-${arch}.tar.gz`);
+          fs.writeFileSync(tmpArchive, tarBytes);
+          try {
+            execFileSync('tar', ['-xzf', tmpArchive, '-C', pyDir, '--strip-components=1'], {
+              stdio: 'inherit',
+            });
+          } finally {
+            fs.rmSync(tmpArchive, { force: true });
+          }
+          // Remove any legacy ._pth so Nuitka's SCons subprocess can honor PYTHONPATH while obox runs isolated
+          fs.rmSync(path.join(pyDir, 'python314t._pth'), { force: true });
+          fs.rmSync(path.join(pyDir, 'python314._pth'), { force: true });
+          console.log(`[obox:python] Extracted Windows ${arch} standalone Python 3.14t (include/ + libs/) into python/3.14t/`);
+        } catch (err) {
+          console.warn(
+            `[obox:python] Standalone Windows tarball failed (${err instanceof Error ? err.message : err}); falling back to embeddable zip...`,
+          );
+          const fallbackUrl = getWindowsEmbedFallbackUrl(arch);
+          const zipBytes = await downloadBytes(fallbackUrl);
+          extractZipSafe(zipBytes, pyDir);
+          fs.writeFileSync(path.join(pyDir, 'python314t._pth'), EMBED_PTH_CONTENT, 'utf-8');
+          fs.writeFileSync(path.join(pyDir, 'python314._pth'), EMBED_PTH_CONTENT, 'utf-8');
+        }
+      }
     } else {
-      console.log(`[obox:python] Windows ${arch} python314t.dll already present in python/3.14t/`);
+      console.log(`[obox:python] Windows ${arch} standalone Python 3.14t already present in python/3.14t/`);
     }
-
-    fs.writeFileSync(path.join(pyDir, 'python314t._pth'), PTH_CONTENT, 'utf-8');
-    fs.writeFileSync(path.join(pyDir, 'python314._pth'), PTH_CONTENT, 'utf-8');
   } else {
     const binPy = path.join(pyDir, 'bin', 'python3.14t');
     const binPy3 = path.join(pyDir, 'bin', 'python3');
     if (!fs.existsSync(binPy) && !fs.existsSync(binPy3)) {
-      const url = await resolveUnixStandaloneUrl(platform, arch);
+      const url = await resolveStandaloneUrl(platform, arch);
       console.log(`[obox:python] Downloading ${platform}-${arch} standalone 3.14t runtime: ${url}`);
       const tarBytes = await downloadBytes(url);
       const tmpArchive = path.join(os.tmpdir(), `obox-py314t-${platform}-${arch}.tar.gz`);
@@ -357,12 +519,14 @@ async function main() {
     }
   }
 
-  // 2. Install matching cp314t wheels for numpy, pandas, matplotlib, and runtime dependencies
+  // 2. Install matching cp314t wheels (pip, paramiko, ordered-set, numpy, pandas, matplotlib, deps) + Nuitka sdist
   const sitePackagesDir = getSitePackagesDir(platform);
   fs.mkdirSync(sitePackagesDir, { recursive: true });
-  await Promise.all(
-    REQUIRED_PACKAGES.map((pkg) => installWheelFromPyPI(pkg, platform, arch, sitePackagesDir)),
-  );
+  fs.writeFileSync(path.join(sitePackagesDir, 'obox_paths.pth'), buildSitePthContent(sitePackagesDir), 'utf-8');
+  await Promise.all([
+    ...REQUIRED_PACKAGES.map((pkg) => installWheelFromPyPI(pkg, platform, arch, sitePackagesDir)),
+    ...REQUIRED_SDIST_PACKAGES.map((pkg) => installSdistFromPyPI(pkg, sitePackagesDir)),
+  ]);
 
   // 3. Record target platform/arch marker so CI & packaging can verify architecture alignment
   fs.writeFileSync(
@@ -373,6 +537,7 @@ async function main() {
         platform,
         arch,
         freeThreaded: true,
+        nuitkaCapable: fs.existsSync(path.join(sitePackagesDir, 'nuitka')),
         provisionedAt: new Date().toISOString(),
       },
       null,
@@ -381,13 +546,13 @@ async function main() {
     'utf-8',
   );
 
-  // 4. Optimize packaged Python footprint (strip tests, headers, stubs, caches, sample datasets)
+  // 4. Optimize packaged Python footprint (preserves Python C headers/libs and Nuitka build sources)
   if (prune) {
     optimizePythonRuntime(pyDir);
   }
 
   console.log(
-    `[obox:python] Embedded Python ${PYTHON_VERSION}t (${platform}-${arch}) with numpy, pandas, and matplotlib is ready!`,
+    `[obox:python] Embedded Python ${PYTHON_VERSION}t (${platform}-${arch}) with pip, paramiko, nuitka, numpy, pandas, and matplotlib is ready!`,
   );
 }
 

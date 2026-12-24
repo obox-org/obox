@@ -9,8 +9,12 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './index.css';
 
-if (typeof window !== 'undefined' && window.location.hash === '#launcher') {
-  document.documentElement.classList.add('launcher-window');
+if (typeof window !== 'undefined') {
+  if (window.location.hash === '#launcher') {
+    document.documentElement.classList.add('launcher-window');
+  } else if (window.location.hash === '#notification') {
+    document.documentElement.classList.add('notification-window');
+  }
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

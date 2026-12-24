@@ -183,6 +183,15 @@ fn call_py_bridge_runtime_info() -> Value {
 /// using pure `std::net::TcpStream` (zero extra crates). Guarantees automatic proxy routing
 /// and main-process AI API key isolation for all Rust extensions.
 fn call_internal_host_bridge(method: &str, path: &str, body: Option<&Value>) -> Value {
+    call_internal_host_bridge_with_timeout(method, path, body, 125)
+}
+
+fn call_internal_host_bridge_with_timeout(
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    read_timeout_secs: u64,
+) -> Value {
     let Ok(base_url) = std::env::var("OBOX_HOST_BRIDGE_URL") else {
         return json!({
             "ok": false,
@@ -205,7 +214,7 @@ fn call_internal_host_bridge(method: &str, path: &str, body: Option<&Value>) -> 
             });
         }
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(125)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(read_timeout_secs.max(10))));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
 
     let payload = body.map(|v| v.to_string()).unwrap_or_default();
@@ -1003,6 +1012,45 @@ unsafe extern "C" fn host_call_trampoline(
                 call_py_bridge_webagg(&json!({ "op": "dispose" }))
             }
             "python.listPackages" => call_internal_host_bridge("GET", "/python/packages", None),
+            "python.callFile" => {
+                let timeout_secs = params
+                    .get("timeoutMs")
+                    .and_then(Value::as_u64)
+                    .map(|ms| (ms / 1000).saturating_add(15).max(30))
+                    .unwrap_or(125);
+                call_internal_host_bridge_with_timeout(
+                    "POST",
+                    "/python/call-file",
+                    Some(&params),
+                    timeout_secs,
+                )
+            }
+            "python.runFile" => {
+                let timeout_secs = params
+                    .get("timeoutMs")
+                    .and_then(Value::as_u64)
+                    .map(|ms| (ms / 1000).saturating_add(15).max(30))
+                    .unwrap_or(125);
+                call_internal_host_bridge_with_timeout(
+                    "POST",
+                    "/python/run-file",
+                    Some(&params),
+                    timeout_secs,
+                )
+            }
+            "python.compileToPyd" => {
+                let timeout_secs = params
+                    .get("timeoutMs")
+                    .and_then(Value::as_u64)
+                    .map(|ms| (ms / 1000).saturating_add(20).max(60))
+                    .unwrap_or(320);
+                call_internal_host_bridge_with_timeout(
+                    "POST",
+                    "/python/compile-pyd",
+                    Some(&params),
+                    timeout_secs,
+                )
+            }
 
             // ---------------- Network (Auto-Proxied), Single-Turn AI & Desktop Notifications ----------------
             "net.fetch" => call_internal_host_bridge("POST", "/net/fetch", Some(&params)),

@@ -18,7 +18,15 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { injectOboxShim } from '../../shared/sandboxShim';
-import { listPythonPackages } from '../python/pyRuntime';
+import {
+  callPythonFileFunction,
+  compilePythonToPyd,
+  listPythonPackages,
+  runPythonFile,
+  type MainPyCallFileOptions,
+  type MainPyCompilePydOptions,
+  type MainPyRunFileOptions,
+} from '../python/pyRuntime';
 import type { ElectronModule } from '../types';
 import {
   getAiPublicConfig,
@@ -374,6 +382,34 @@ export async function startInternalHostBridge(
         }
         if (method === 'GET' && pathname === '/python/packages') {
           const result = await listPythonPackages(bridgeOptions.app);
+          sendJson(res, 200, result);
+          return;
+        }
+        if (method === 'POST' && pathname === '/python/call-file') {
+          const body = await readJsonBody(req);
+          const result = await callPythonFileFunction(
+            body as unknown as MainPyCallFileOptions,
+            bridgeOptions.app,
+          );
+          sendJson(res, 200, result);
+          return;
+        }
+        if (method === 'POST' && pathname === '/python/run-file') {
+          const body = await readJsonBody(req);
+          const result = await runPythonFile(
+            String(body.filePath ?? ''),
+            body as unknown as MainPyRunFileOptions,
+            bridgeOptions.app,
+          );
+          sendJson(res, 200, result);
+          return;
+        }
+        if (method === 'POST' && pathname === '/python/compile-pyd') {
+          const body = await readJsonBody(req);
+          const result = await compilePythonToPyd(
+            body as unknown as MainPyCompilePydOptions,
+            bridgeOptions.app,
+          );
           sendJson(res, 200, result);
           return;
         }

@@ -151,13 +151,16 @@ export interface OboxElectronAPI {
   uninstallUserExtension: (folderName: string) => Promise<{ ok: boolean; error?: string }>;
   onExtensionsChanged: (callback: (payload: ExtensionScanResponse) => void) => () => void;
 
-  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg + pip
+  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg + pip + Nuitka
   pyExec: (payload: PyExecPayload) => Promise<PyExecResponse>;
   pyGetRuntimeInfo: () => Promise<PyRuntimeInfoResponse>;
   pyWebAggCommand: (command: Record<string, unknown>) => Promise<PyWebAggResponse>;
   pyListPackages: () => Promise<PyPackageListResponse>;
   pyInstallPackage: (pkgSpec: string) => Promise<PyPipActionResponse>;
   pyUninstallPackage: (pkgName: string) => Promise<PyPipActionResponse>;
+  pyCallFile: (payload: PyCallFileOptions) => Promise<PyCallFileResult>;
+  pyRunFile: (payload: { filePath: string } & PyRunFileOptions) => Promise<PyExecResponse>;
+  pyCompileToPyd: (payload: PyCompilePydOptions) => Promise<PyCompilePydResult>;
 
   // Global Proxy & Proxy-Aware Network Fetch (`obox.net`)
   getProxyConfig: () => Promise<ProxyConfig>;
@@ -354,6 +357,7 @@ export interface PyRuntimeInfoResponse {
     matplotlib: string | null;
     pip: string | null;
     paramiko: string | null;
+    nuitka: string | null;
   };
   error?: string;
 }
@@ -379,6 +383,85 @@ export interface PyPipActionResponse {
   stderr: string;
   durationMs: number;
   error?: string;
+}
+
+export interface PyCompilePydOptions {
+  /** Absolute path to the `.py` file or Python package directory to compile with Nuitka */
+  sourcePath: string;
+  /** Output directory for the compiled `.pyd` (Windows) / `.so` (macOS/Linux). Defaults to source directory. */
+  outputDir?: string;
+  /** Optional module name override (valid Python identifier). */
+  outputName?: string;
+  /** Extra Python packages to bundle into the extension (`--include-package`). */
+  includePackages?: string[];
+  /** Remove temporary `*.build` directory after compilation (default: true). */
+  removeOutput?: boolean;
+  /** Skip generating `.pyi` stub file (default: true). */
+  noPyiFile?: boolean;
+  /** Parallel compiler jobs (`--jobs=N`). */
+  jobs?: number;
+  /** Preferred C compiler backend (`'auto' | 'mingw64' | 'msvc' | 'clang' | 'gcc'`). */
+  compiler?: 'auto' | 'mingw64' | 'msvc' | 'clang' | 'gcc';
+  /** Auto-approve Nuitka compiler/tool downloads when needed (default: true). */
+  assumeYesForDownloads?: boolean;
+  /** Compilation timeout in milliseconds (default: 300000). */
+  timeoutMs?: number;
+}
+
+export interface PyCompilePydResult {
+  ok: boolean;
+  sourcePath: string;
+  outputDir: string;
+  outputPath: string | null;
+  moduleName: string;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  error?: string;
+}
+
+export interface PyCallFileOptions {
+  /** Absolute path to a `.py` file or a compiled `.pyd` / `.so` Python extension module */
+  filePath: string;
+  /** Function name or dotted callable path (e.g. `"add"`, `"Service.run"`) */
+  functionName: string;
+  /** Positional arguments passed to the Python function */
+  args?: unknown[];
+  /** Keyword arguments passed to the Python function */
+  kwargs?: Record<string, unknown>;
+  /** Optional explicit module name override (inferred automatically from filename) */
+  moduleName?: string;
+  /** Additional directories to prepend to `sys.path` */
+  sysPaths?: string[];
+  /** Force reload the `.py` or `.pyd`/`.so` module before calling */
+  reload?: boolean;
+  /** Optional working directory override during execution */
+  cwd?: string;
+  /** Execution timeout in milliseconds (default: 30000) */
+  timeoutMs?: number;
+}
+
+export interface PyCallFileResult<T = unknown> {
+  ok: boolean;
+  result: T | null;
+  resultRepr?: string | null;
+  stdout: string;
+  stderr: string;
+  filePath: string;
+  fileType: 'py' | 'pyd';
+  moduleName: string;
+  functionName: string;
+  durationMs: number;
+  runtime: string;
+  error?: string;
+}
+
+export interface PyRunFileOptions {
+  globals?: Record<string, unknown>;
+  args?: string[];
+  sysPaths?: string[];
+  cwd?: string;
+  timeoutMs?: number;
 }
 
 export interface ProxyConfig {

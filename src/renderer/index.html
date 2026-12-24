@@ -10,8 +10,10 @@
       content="obox is an extensible electron-vite + React desktop toolbox with frameless titlebar, icon-only activity bar, micro-frontend apps, dynamic extensions, themes, and i18n settings."
     />
     <script>
-      if (window.location.hash === '#launcher') {
-        document.documentElement.classList.add('launcher-window');
+      if (window.location.hash === '#launcher' || window.location.hash === '#notification') {
+        document.documentElement.classList.add(
+          window.location.hash === '#launcher' ? 'launcher-window' : 'notification-window',
+        );
         document.documentElement.style.background = 'transparent';
         document.documentElement.style.backgroundColor = 'rgba(0, 0, 0, 0)';
         document.documentElement.style.colorScheme = 'normal';

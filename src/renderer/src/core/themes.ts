@@ -34,10 +34,12 @@ export function applyThemeToDocument(theme: ThemeContribution, fontSize: number)
   } else {
     root.classList.remove('dark');
   }
-  const isTransparentLauncher =
+  const isTransparentOverlayWindow =
     root.classList.contains('launcher-window') ||
-    (typeof window !== 'undefined' && window.location.hash === '#launcher');
-  root.style.colorScheme = isTransparentLauncher ? 'normal' : theme.type;
+    root.classList.contains('notification-window') ||
+    (typeof window !== 'undefined' &&
+      (window.location.hash === '#launcher' || window.location.hash === '#notification'));
+  root.style.colorScheme = isTransparentOverlayWindow ? 'normal' : theme.type;
 
   const t = theme.tokens;
   root.style.setProperty('--wb-bg', t.bg);

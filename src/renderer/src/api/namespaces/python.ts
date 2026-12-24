@@ -21,7 +21,17 @@ import {
   toggleMplGrid,
 } from '../../core/webaggMplEngine';
 import type { OboxHostBridge } from '../runtime/hostBridge';
-import type { OboxPythonAPI, PyExecOptions, PyExecResult, PyRuntimeInfo } from '../types';
+import type {
+  OboxPythonAPI,
+  PyCallFileOptions,
+  PyCallFileResult,
+  PyCompilePydOptions,
+  PyCompilePydResult,
+  PyExecOptions,
+  PyExecResult,
+  PyRunFileOptions,
+  PyRuntimeInfo,
+} from '../types';
 
 export function detectMatplotlibUsage(code: string): boolean {
   const lower = code.toLowerCase();
@@ -49,6 +59,25 @@ export function createPythonNamespace(host: OboxHostBridge): { python: OboxPytho
         timeoutMs: options?.timeoutMs,
         forceNative: options?.forceNative,
       });
+    },
+
+    async callFile<T = unknown>(options: PyCallFileOptions): Promise<PyCallFileResult<T>> {
+      return (await host.electronBridge.pyCallFile(options)) as PyCallFileResult<T>;
+    },
+
+    async runFile(filePath: string, options?: PyRunFileOptions): Promise<PyExecResult> {
+      return host.electronBridge.pyRunFile({
+        filePath,
+        globals: options?.globals,
+        args: options?.args,
+        sysPaths: options?.sysPaths,
+        cwd: options?.cwd,
+        timeoutMs: options?.timeoutMs,
+      });
+    },
+
+    async compileToPyd(options: PyCompilePydOptions): Promise<PyCompilePydResult> {
+      return host.electronBridge.pyCompileToPyd(options);
     },
 
     listPackages() {

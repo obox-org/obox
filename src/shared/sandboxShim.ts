@@ -22,7 +22,7 @@ export const SANDBOX_OBOX_SHIM = `<script>
     clearTimeout(entry.timer);
     fn(val);
   }
-  function call(method, args) {
+  function call(method, args, timeoutMs) {
     return new Promise(function(resolve, reject) {
       if (pending.size >= MAX_PENDING) {
         var oldestKey = pending.keys().next().value;
@@ -36,12 +36,13 @@ export const SANDBOX_OBOX_SHIM = `<script>
         }
       }
       var id = 'rpc_' + (++seq) + '_' + Date.now();
+      var waitMs = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : RPC_TIMEOUT_MS;
       var timer = setTimeout(function() {
         var entry = pending.get(id);
         if (!entry) return;
         pending.delete(id);
         entry.reject(new Error('obox RPC timeout: ' + method));
-      }, RPC_TIMEOUT_MS);
+      }, waitMs);
       pending.set(id, { resolve: resolve, reject: reject, timer: timer });
       window.parent.postMessage({ type: 'obox:rpc', requestId: id, method: method, args: args || [] }, '*');
     });
@@ -381,7 +382,22 @@ export const SANDBOX_OBOX_SHIM = `<script>
         return low.indexOf('matplotlib') !== -1 || low.indexOf('pyplot') !== -1 || low.indexOf('plt.') !== -1 || low.indexOf('mpl_toolkits') !== -1;
       },
       getRuntimeInfo: function() { return call('python.getRuntimeInfo', []); },
-      exec: function(code, options) { return call('python.exec', [code, options]); },
+      exec: function(code, options) {
+        var t = options && typeof options.timeoutMs === 'number' ? options.timeoutMs + 5000 : undefined;
+        return call('python.exec', [code, options], t);
+      },
+      callFile: function(options) {
+        var t = options && typeof options.timeoutMs === 'number' ? options.timeoutMs + 5000 : undefined;
+        return call('python.callFile', [options], t);
+      },
+      runFile: function(filePath, options) {
+        var t = options && typeof options.timeoutMs === 'number' ? options.timeoutMs + 5000 : undefined;
+        return call('python.runFile', [filePath, options], t);
+      },
+      compileToPyd: function(options) {
+        var t = options && typeof options.timeoutMs === 'number' ? options.timeoutMs + 15000 : 315000;
+        return call('python.compileToPyd', [options], t);
+      },
       listPackages: function() { return call('python.listPackages', []); },
       installPackage: function(pkgSpec) { return call('python.installPackage', [pkgSpec]); },
       uninstallPackage: function(pkgName) { return call('python.uninstallPackage', [pkgName]); },

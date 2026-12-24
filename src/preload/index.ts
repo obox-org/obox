@@ -132,13 +132,17 @@ const api = {
     return () => ipcRenderer.removeListener('extensions:changed', handler);
   },
 
-  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg + pip
+  // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg + pip + Nuitka
   pyExec: (payload: Record<string, unknown>) => ipcRenderer.invoke('py:exec', payload),
   pyGetRuntimeInfo: () => ipcRenderer.invoke('py:runtime-info'),
   pyWebAggCommand: (command: Record<string, unknown>) => ipcRenderer.invoke('py:webagg', command),
   pyListPackages: () => ipcRenderer.invoke('py:list-packages'),
   pyInstallPackage: (pkgSpec: string) => ipcRenderer.invoke('py:install-package', pkgSpec),
   pyUninstallPackage: (pkgName: string) => ipcRenderer.invoke('py:uninstall-package', pkgName),
+  pyCallFile: (payload: Record<string, unknown>) => ipcRenderer.invoke('py:call-file', payload),
+  pyRunFile: (payload: Record<string, unknown>) => ipcRenderer.invoke('py:run-file', payload),
+  pyCompileToPyd: (payload: Record<string, unknown>) =>
+    ipcRenderer.invoke('py:compile-pyd', payload),
 
   // Global Proxy & Proxy-Aware Network Fetch (`obox.net`)
   getProxyConfig: () => ipcRenderer.invoke('proxy:get-config'),

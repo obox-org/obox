@@ -39,6 +39,9 @@ struct PackageVersions {
     numpy: Option<String>,
     pandas: Option<String>,
     matplotlib: Option<String>,
+    pip: Option<String>,
+    paramiko: Option<String>,
+    nuitka: Option<String>,
 }
 
 fn detect_matplotlib_usage(code: &str) -> bool {
@@ -51,6 +54,16 @@ fn detect_matplotlib_usage(code: &str) -> bool {
 }
 
 fn probe_package_version(py: Python<'_>, pkg_name: &str) -> Option<String> {
+    if let Ok(meta) = PyModule::import(py, "importlib.metadata") {
+        if let Ok(ver) = meta
+            .call_method1("version", (pkg_name,))
+            .and_then(|v| v.extract::<String>())
+        {
+            if !ver.trim().is_empty() {
+                return Some(ver);
+            }
+        }
+    }
     let module = PyModule::import(py, pkg_name).ok()?;
     let ver = module.getattr("__version__").ok()?;
     ver.extract::<String>().ok()
@@ -237,6 +250,9 @@ pub(crate) fn runtime_info_in_python(py: Python<'_>) -> PyResult<String> {
             numpy: probe_package_version(py, "numpy"),
             pandas: probe_package_version(py, "pandas"),
             matplotlib: probe_package_version(py, "matplotlib"),
+            pip: probe_package_version(py, "pip"),
+            paramiko: probe_package_version(py, "paramiko"),
+            nuitka: probe_package_version(py, "nuitka"),
         },
     };
 

@@ -8,7 +8,10 @@ import type {
   NetFetchOptions,
   OboxAPI,
   OpenNewWindowOptions,
+  PyCallFileOptions,
+  PyCompilePydOptions,
   PyExecOptions,
+  PyRunFileOptions,
   QuickPickItem,
   QuickPickOptions,
 } from '../api/types';
@@ -94,6 +97,12 @@ async function handlePythonRpc(obox: OboxAPI, method: string, args: unknown[]): 
       return obox.python.getRuntimeInfo();
     case 'python.exec':
       return obox.python.exec(String(args[0] ?? ''), args[1] as PyExecOptions | undefined);
+    case 'python.callFile':
+      return obox.python.callFile((args[0] ?? {}) as PyCallFileOptions);
+    case 'python.runFile':
+      return obox.python.runFile(String(args[0] ?? ''), args[1] as PyRunFileOptions | undefined);
+    case 'python.compileToPyd':
+      return obox.python.compileToPyd((args[0] ?? {}) as PyCompilePydOptions);
     case 'python.listPackages':
       return obox.python.listPackages();
     case 'python.installPackage':

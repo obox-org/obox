@@ -2169,6 +2169,66 @@ pub struct PyExecOptions {
     pub force_native: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PyCallFileOptions {
+    pub file_path: String,
+    pub function_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kwargs: Option<HashMap<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sys_paths: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reload: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PyRunFileOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub globals: Option<HashMap<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sys_paths: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PyCompilePydOptions {
+    pub source_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_packages: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remove_output: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_pyi_file: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compiler: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assume_yes_for_downloads: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
 #[derive(Clone, Default)]
 pub struct MatplotlibApi {
     pub on_load_progress_emitter: EventEmitter<Value>,
@@ -2271,6 +2331,36 @@ impl PythonApi {
 
     pub fn list_packages(&self) -> Result<Value, String> {
         host_rpc("python.listPackages", json!({}))
+    }
+
+    /// Loads a `.py` script or compiled `.pyd`/`.so` module and invokes `function_name` with `args`/`kwargs`.
+    pub fn call_file(&self, options: &PyCallFileOptions) -> Result<Value, String> {
+        let payload = serde_json::to_value(options).map_err(|e| e.to_string())?;
+        host_rpc("python.callFile", payload)
+    }
+
+    /// Executes a `.py` file via `runpy.run_path` inside the embedded Python 3.14t runtime.
+    pub fn run_file(
+        &self,
+        file_path: &str,
+        options: Option<&PyRunFileOptions>,
+    ) -> Result<Value, String> {
+        let mut payload = match options {
+            Some(opts) => match serde_json::to_value(opts).map_err(|e| e.to_string())? {
+                Value::Object(map) => map,
+                _ => serde_json::Map::new(),
+            },
+            None => serde_json::Map::new(),
+        };
+        payload.insert("filePath".to_string(), json!(file_path));
+        host_rpc("python.runFile", Value::Object(payload))
+    }
+
+    /// Compiles a `.py` file (or Python package directory) into a native `.pyd` (Windows) / `.so` (macOS/Linux)
+    /// extension module using the embedded Nuitka compiler.
+    pub fn compile_to_pyd(&self, options: &PyCompilePydOptions) -> Result<Value, String> {
+        let payload = serde_json::to_value(options).map_err(|e| e.to_string())?;
+        host_rpc("python.compileToPyd", payload)
     }
 }
 

@@ -1,5 +1,5 @@
 import { AlertCircle, AlertTriangle, Bell, CheckCircle2, Info, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useWorkbench } from '../core/ExtensionHost';
 import type { DesktopNotificationOptions, NotificationActionItem, NotificationTone } from '../api/types';
 import { WorkbenchIcon } from '../core/iconRegistry';
@@ -60,21 +60,29 @@ function getToneAccent(tone: NotificationTone | undefined): {
 interface CustomNotificationCardProps {
   item: DesktopNotificationItem;
   themeVarsCss: string;
+  isStandaloneWindow: boolean;
   onClose: (id: string) => void;
 }
 
-function CustomNotificationCard({ item, themeVarsCss, onClose }: CustomNotificationCardProps) {
+function CustomNotificationCard({
+  item,
+  themeVarsCss,
+  isStandaloneWindow,
+  onClose,
+}: CustomNotificationCardProps) {
   const srcDoc = useMemo(
     () => buildCustomNotificationHtml(item, themeVarsCss),
     [item, themeVarsCss],
   );
-  const cardWidth = Math.max(260, Math.min(480, item.width ?? 360));
-  const cardHeight = Math.max(72, Math.min(360, item.height ?? 148));
+  const cardWidth = Math.max(220, Math.min(520, Math.round(item.width ?? 360)));
+  const cardHeight = Math.max(64, Math.min(480, Math.round(item.height ?? 148)));
 
   return (
     <div
       style={{ width: cardWidth, height: cardHeight }}
-      className="relative rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] shadow-2xl overflow-hidden pointer-events-auto"
+      className={`relative rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] overflow-hidden pointer-events-auto ${
+        isStandaloneWindow ? '' : 'shadow-2xl'
+      }`}
     >
       <iframe
         title={item.title || item.id}
@@ -102,6 +110,8 @@ export function NotificationCenterWindow({ mode }: NotificationCenterWindowProps
   const { electronBridge, activeTheme } = useWorkbench();
   const [items, setItems] = useState<DesktopNotificationItem[]>([]);
   const stackRef = useRef<HTMLDivElement | null>(null);
+  const lastSentSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const isStandaloneWindow = mode === 'window';
 
   const themeVarsCss = useMemo(() => {
     const t = activeTheme.tokens;
@@ -127,22 +137,42 @@ export function NotificationCenterWindow({ mode }: NotificationCenterWindowProps
       .join(' ');
   }, [activeTheme]);
 
-  // Transparent background for standalone Electron `#notification` window
+  // Ensure html, body, and #root remain 100% transparent and content-sized in standalone Electron `#notification` window
   useEffect(() => {
-    if (mode !== 'window') return;
-    const prevHtmlBg = document.documentElement.style.background;
-    const prevBodyBg = document.body.style.background;
-    document.documentElement.style.background = 'transparent';
-    document.body.style.background = 'transparent';
+    if (!isStandaloneWindow) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const rootEl = document.getElementById('root');
+    html.classList.add('notification-window');
+    html.style.colorScheme = 'normal';
+    html.style.background = 'transparent';
+    html.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+    body.style.background = 'transparent';
+    body.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+    if (rootEl) {
+      rootEl.style.background = 'transparent';
+      rootEl.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+    }
     return () => {
-      document.documentElement.style.background = prevHtmlBg;
-      document.body.style.background = prevBodyBg;
+      html.classList.remove('notification-window');
+      html.style.background = '';
+      html.style.backgroundColor = '';
+      body.style.background = '';
+      body.style.backgroundColor = '';
+      if (rootEl) {
+        rootEl.style.background = '';
+        rootEl.style.backgroundColor = '';
+      }
     };
-  }, [mode]);
+  }, [isStandaloneWindow]);
 
   useEffect(() => {
     return electronBridge.onNotificationUpdate((next) => {
-      setItems(Array.isArray(next) ? next : []);
+      const normalized = Array.isArray(next) ? next : [];
+      if (normalized.length === 0) {
+        lastSentSizeRef.current = { width: 0, height: 0 };
+      }
+      setItems(normalized);
     });
   }, [electronBridge]);
 
@@ -175,25 +205,48 @@ export function NotificationCenterWindow({ mode }: NotificationCenterWindowProps
     return () => window.removeEventListener('message', onMessage);
   }, [electronBridge]);
 
-  // Auto-resize standalone Electron `#notification` window to exact stack size
-  useEffect(() => {
-    if (mode !== 'window') return;
+  const syncWindowSize = useCallback(
+    (force = false) => {
+      if (!isStandaloneWindow) return;
+      const node = stackRef.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      const exactW = Math.ceil(rect.width);
+      const exactH = Math.ceil(rect.height);
+      if (exactW <= 0 || exactH <= 0) return;
+      if (
+        force ||
+        exactW !== lastSentSizeRef.current.width ||
+        exactH !== lastSentSizeRef.current.height
+      ) {
+        lastSentSizeRef.current = { width: exactW, height: exactH };
+        void electronBridge.resizeNotificationWindow(exactW, exactH);
+      }
+    },
+    [electronBridge, isStandaloneWindow],
+  );
+
+  // Strictly observe the visible notification stack and size the native BrowserWindow pixel-for-pixel
+  useLayoutEffect(() => {
+    if (!isStandaloneWindow || items.length === 0) return;
     const node = stackRef.current;
     if (!node) return;
-    const measureAndResize = () => {
-      const rect = node.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        void electronBridge.resizeNotificationWindow(
-          Math.ceil(rect.width) + 16,
-          Math.ceil(rect.height) + 16,
-        );
-      }
-    };
-    measureAndResize();
-    const ro = new ResizeObserver(measureAndResize);
+
+    syncWindowSize(true);
+    const rafId = requestAnimationFrame(() => syncWindowSize(false));
+
+    if (typeof ResizeObserver === 'undefined') {
+      return () => cancelAnimationFrame(rafId);
+    }
+    const ro = new ResizeObserver(() => {
+      syncWindowSize(false);
+    });
     ro.observe(node);
-    return () => ro.disconnect();
-  }, [electronBridge, items.length, mode]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [isStandaloneWindow, items, syncWindowSize]);
 
   const handleClose = (id: string) => {
     void electronBridge.closeNotification(id);
@@ -209,13 +262,17 @@ export function NotificationCenterWindow({ mode }: NotificationCenterWindowProps
   };
 
   if (items.length === 0) {
-    return mode === 'window' ? <div className="w-screen h-screen bg-transparent" /> : null;
+    return null;
   }
 
   const stack = (
     <div
       ref={stackRef}
-      className="flex flex-col items-end gap-2.5 p-2 select-none"
+      className={
+        isStandaloneWindow
+          ? 'flex w-fit flex-col items-end gap-2.5 m-0 p-0 select-none bg-transparent'
+          : 'flex flex-col items-end gap-2.5 p-2 select-none'
+      }
     >
       {items.map((item) => {
         if (item.customHtml && item.customHtml.trim().length > 0) {
@@ -224,18 +281,21 @@ export function NotificationCenterWindow({ mode }: NotificationCenterWindowProps
               key={item.id}
               item={item}
               themeVarsCss={themeVarsCss}
+              isStandaloneWindow={isStandaloneWindow}
               onClose={handleClose}
             />
           );
         }
 
         const { bar, iconColor, Icon } = getToneAccent(item.tone);
-        const cardWidth = Math.max(280, Math.min(460, item.width ?? 360));
+        const cardWidth = Math.max(220, Math.min(520, Math.round(item.width ?? 360)));
         return (
           <div
             key={item.id}
             style={{ width: cardWidth }}
-            className="relative flex overflow-hidden rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] shadow-2xl pointer-events-auto"
+            className={`relative flex overflow-hidden rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] pointer-events-auto ${
+              isStandaloneWindow ? '' : 'shadow-2xl'
+            }`}
           >
             <div className={`w-1 shrink-0 ${bar}`} />
             <div className="flex-1 min-w-0 p-3.5 flex flex-col gap-2">
@@ -302,12 +362,8 @@ export function NotificationCenterWindow({ mode }: NotificationCenterWindowProps
     </div>
   );
 
-  if (mode === 'window') {
-    return (
-      <div className="w-screen h-screen bg-transparent flex flex-col justify-end items-end overflow-hidden">
-        {stack}
-      </div>
-    );
+  if (isStandaloneWindow) {
+    return stack;
   }
 
   return (

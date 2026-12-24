@@ -1391,6 +1391,12 @@ def _load_obox_py() -> Any | None:
 
 def _pkg_version(name: str) -> str | None:
     try:
+        import importlib.metadata as _meta
+
+        return str(_meta.version(name))
+    except Exception:
+        pass
+    try:
         mod = __import__(name)
         return str(getattr(mod, "__version__", "installed"))
     except Exception:
@@ -1521,6 +1527,7 @@ class PythonAPI:
                 "matplotlib": _pkg_version("matplotlib"),
                 "pip": _pkg_version("pip"),
                 "paramiko": _pkg_version("paramiko"),
+                "nuitka": _pkg_version("nuitka"),
             },
         }
 
@@ -1601,9 +1608,453 @@ class PythonAPI:
                 "error": str(exc),
             }
 
+    def call_file(
+        self,
+        file_path_or_options: str | dict[str, Any],
+        function_name: str | None = None,
+        args: list[Any] | None = None,
+        kwargs: dict[str, Any] | None = None,
+        *,
+        module_name: str | None = None,
+        sys_paths: list[str] | None = None,
+        reload: bool = False,
+        cwd: str | None = None,
+        timeout_ms: int | None = None,
+    ) -> dict[str, Any]:
+        """Load a `.py` script or compiled `.pyd`/`.so` module and invoke a function inside it."""
+        if isinstance(file_path_or_options, dict):
+            opts = dict(file_path_or_options)
+            file_path = str(opts.get("filePath") or opts.get("file_path") or "").strip()
+            fn_name = str(opts.get("functionName") or opts.get("function_name") or "").strip()
+            call_args = list(opts.get("args") or [])
+            call_kwargs = dict(opts.get("kwargs") or {})
+            mod_name = opts.get("moduleName") or opts.get("module_name")
+            extra_paths = list(opts.get("sysPaths") or opts.get("sys_paths") or [])
+            force_reload = bool(opts.get("reload", False))
+            run_cwd = opts.get("cwd")
+            req_timeout = opts.get("timeoutMs") or opts.get("timeout_ms")
+        else:
+            file_path = str(file_path_or_options or "").strip()
+            fn_name = str(function_name or "").strip()
+            call_args = list(args or [])
+            call_kwargs = dict(kwargs or {})
+            mod_name = module_name
+            extra_paths = list(sys_paths or [])
+            force_reload = bool(reload)
+            run_cwd = cwd
+            req_timeout = timeout_ms
+
+        started = time.perf_counter()
+        abs_path = os.path.abspath(file_path) if file_path else ""
+        lower_path = abs_path.lower()
+        is_pyd = lower_path.endswith((".pyd", ".so", ".dylib"))
+        file_type = "pyd" if is_pyd else "py"
+
+        if not abs_path or not os.path.isfile(abs_path):
+            return {
+                "ok": False,
+                "result": None,
+                "resultRepr": None,
+                "stdout": "",
+                "stderr": f"Python module file not found: {file_path}",
+                "filePath": abs_path or file_path,
+                "fileType": file_type,
+                "moduleName": str(mod_name or ""),
+                "functionName": fn_name,
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "runtime": f"python-{sys.version.split()[0]}",
+                "error": f"Python module file not found: {file_path}",
+            }
+
+        if not fn_name:
+            return {
+                "ok": False,
+                "result": None,
+                "resultRepr": None,
+                "stdout": "",
+                "stderr": "function_name is required.",
+                "filePath": abs_path,
+                "fileType": file_type,
+                "moduleName": str(mod_name or ""),
+                "functionName": "",
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "runtime": f"python-{sys.version.split()[0]}",
+                "error": "function_name is required.",
+            }
+
+        # For reloaded native .pyd/.so modules, delegate to Electron host bridge so it runs in an isolated subprocess
+        if is_pyd and force_reload:
+            bridge_payload: dict[str, Any] = {
+                "filePath": abs_path,
+                "functionName": fn_name,
+                "args": call_args,
+                "kwargs": call_kwargs,
+                "reload": True,
+            }
+            if mod_name:
+                bridge_payload["moduleName"] = str(mod_name)
+            if extra_paths:
+                bridge_payload["sysPaths"] = [str(p) for p in extra_paths]
+            if run_cwd:
+                bridge_payload["cwd"] = str(run_cwd)
+            if req_timeout:
+                bridge_payload["timeoutMs"] = int(req_timeout)
+            bridge_res = _call_internal_host_bridge(
+                "POST",
+                "/python/call-file",
+                bridge_payload,
+                timeout=max(30.0, float(req_timeout or 30000) / 1000.0 + 15.0),
+            )
+            if bridge_res is not None:
+                return bridge_res
+
+        import asyncio
+        import importlib.machinery
+        import importlib.util
+        import re
+
+        base_name = os.path.basename(abs_path)
+        inferred_mod = base_name.split(".", 1)[0]
+        target_mod_name = str(mod_name).strip() if mod_name else re.sub(r"[^A-Za-z0-9_]", "_", inferred_mod)
+        if not target_mod_name or target_mod_name[0].isdigit():
+            target_mod_name = f"_obox_mod_{target_mod_name}"
+
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        added_paths: list[str] = []
+        dll_handles: list[Any] = []
+        prev_cwd = os.getcwd()
+        try:
+            parent_dir = os.path.dirname(abs_path)
+            for p in [parent_dir] + [str(x) for x in extra_paths]:
+                if p and os.path.isdir(p) and p not in sys.path:
+                    sys.path.insert(0, p)
+                    added_paths.append(p)
+            if is_pyd and hasattr(os, "add_dll_directory") and parent_dir and os.path.isdir(parent_dir):
+                try:
+                    dll_handles.append(os.add_dll_directory(parent_dir))
+                except Exception:
+                    pass
+            if run_cwd and os.path.isdir(str(run_cwd)):
+                os.chdir(str(run_cwd))
+
+            with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                if is_pyd:
+                    existing = sys.modules.get(target_mod_name)
+                    if existing is not None and getattr(existing, "__file__", None) and os.path.abspath(str(existing.__file__)) == abs_path:
+                        mod = existing
+                    else:
+                        loader = importlib.machinery.ExtensionFileLoader(target_mod_name, abs_path)
+                        spec = importlib.util.spec_from_loader(target_mod_name, loader)
+                        if spec is None or spec.loader is None:
+                            raise ImportError(f"Failed to create extension module spec for {abs_path}")
+                        mod = importlib.util.module_from_spec(spec)
+                        sys.modules[target_mod_name] = mod
+                        spec.loader.exec_module(mod)
+                else:
+                    cache_key = f"_obox_pyfile_{abs_path}"
+                    mtime = os.path.getmtime(abs_path)
+                    cached = None if force_reload else sys.modules.get(cache_key)
+                    if cached is not None and getattr(cached, "__obox_mtime__", None) == mtime:
+                        mod = cached
+                    else:
+                        spec = importlib.util.spec_from_file_location(target_mod_name, abs_path)
+                        if spec is None or spec.loader is None:
+                            raise ImportError(f"Failed to load Python file: {abs_path}")
+                        mod = importlib.util.module_from_spec(spec)
+                        setattr(mod, "__obox_mtime__", mtime)
+                        sys.modules[cache_key] = mod
+                        spec.loader.exec_module(mod)
+
+                target_obj: Any = mod
+                for attr in fn_name.split("."):
+                    target_obj = getattr(target_obj, attr)
+                if not callable(target_obj):
+                    raise TypeError(f"Attribute '{fn_name}' in '{abs_path}' is not callable")
+
+                raw_result = target_obj(*call_args, **call_kwargs)
+                if asyncio.iscoroutine(raw_result):
+                    raw_result = asyncio.run(raw_result)
+
+            return {
+                "ok": True,
+                "result": raw_result,
+                "resultRepr": repr(raw_result),
+                "stdout": stdout_buf.getvalue(),
+                "stderr": stderr_buf.getvalue(),
+                "filePath": abs_path,
+                "fileType": file_type,
+                "moduleName": target_mod_name,
+                "functionName": fn_name,
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "runtime": f"python-{sys.version.split()[0]}",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "result": None,
+                "resultRepr": None,
+                "stdout": stdout_buf.getvalue(),
+                "stderr": stderr_buf.getvalue(),
+                "filePath": abs_path,
+                "fileType": file_type,
+                "moduleName": target_mod_name,
+                "functionName": fn_name,
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "runtime": f"python-{sys.version.split()[0]}",
+                "error": str(exc),
+            }
+        finally:
+            try:
+                if run_cwd and os.getcwd() != prev_cwd:
+                    os.chdir(prev_cwd)
+            except Exception:
+                pass
+            for h in dll_handles:
+                try:
+                    h.close()
+                except Exception:
+                    pass
+
+    def run_file(
+        self, file_path: str, options: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Execute a `.py` file via `runpy.run_path` inside embedded Python 3.14t."""
+        opts = dict(options or {})
+        abs_path = os.path.abspath(str(file_path or "").strip())
+        started = time.perf_counter()
+        if not abs_path or not os.path.isfile(abs_path):
+            return {
+                "ok": False,
+                "stdout": "",
+                "stderr": f"Python file not found: {file_path}",
+                "resultRepr": None,
+                "usesMatplotlib": False,
+                "recommendedBackend": "python3.14t-pyo3",
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "runtime": f"python-{sys.version.split()[0]}",
+                "error": f"Python file not found: {file_path}",
+            }
+
+        import runpy
+
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        prev_argv = list(sys.argv)
+        prev_cwd = os.getcwd()
+        extra_paths = list(opts.get("sysPaths") or opts.get("sys_paths") or [])
+        run_cwd = opts.get("cwd")
+        cli_args = [str(a) for a in (opts.get("args") or [])]
+        init_globals = dict(opts.get("globals") or {})
+        try:
+            parent_dir = os.path.dirname(abs_path)
+            for p in [parent_dir] + [str(x) for x in extra_paths]:
+                if p and os.path.isdir(p) and p not in sys.path:
+                    sys.path.insert(0, p)
+            sys.argv = [abs_path] + cli_args
+            if run_cwd and os.path.isdir(str(run_cwd)):
+                os.chdir(str(run_cwd))
+            with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                ns = runpy.run_path(abs_path, init_globals=init_globals, run_name="__main__")
+            return {
+                "ok": True,
+                "stdout": stdout_buf.getvalue(),
+                "stderr": stderr_buf.getvalue(),
+                "resultRepr": repr(ns.get("result")) if "result" in ns else None,
+                "usesMatplotlib": False,
+                "recommendedBackend": "python3.14t-pyo3",
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "runtime": f"python-{sys.version.split()[0]}",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "stdout": stdout_buf.getvalue(),
+                "stderr": stderr_buf.getvalue(),
+                "resultRepr": None,
+                "usesMatplotlib": False,
+                "recommendedBackend": "python3.14t-pyo3",
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "runtime": f"python-{sys.version.split()[0]}",
+                "error": str(exc),
+            }
+        finally:
+            sys.argv = prev_argv
+            try:
+                if run_cwd and os.getcwd() != prev_cwd:
+                    os.chdir(prev_cwd)
+            except Exception:
+                pass
+
+    def compile_to_pyd(
+        self,
+        source_path_or_options: str | dict[str, Any],
+        output_dir: str | None = None,
+        output_name: str | None = None,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        """Compile a `.py` file (or Python package directory) to a native `.pyd`/`.so` module using Nuitka."""
+        if isinstance(source_path_or_options, dict):
+            raw = dict(source_path_or_options)
+        else:
+            raw = {"sourcePath": str(source_path_or_options or "")}
+            if output_dir is not None:
+                raw["outputDir"] = output_dir
+            if output_name is not None:
+                raw["outputName"] = output_name
+            raw.update(extra)
+
+        key_map = {
+            "source_path": "sourcePath",
+            "output_dir": "outputDir",
+            "output_name": "outputName",
+            "include_packages": "includePackages",
+            "remove_output": "removeOutput",
+            "no_pyi_file": "noPyiFile",
+            "assume_yes_for_downloads": "assumeYesForDownloads",
+            "timeout_ms": "timeoutMs",
+        }
+        payload: dict[str, Any] = {}
+        for k, v in raw.items():
+            payload[key_map.get(k, k)] = v
+
+        timeout_ms = int(payload.get("timeoutMs") or 300000)
+        bridge_res = _call_internal_host_bridge(
+            "POST",
+            "/python/compile-pyd",
+            payload,
+            timeout=max(60.0, timeout_ms / 1000.0 + 20.0),
+        )
+        if bridge_res is not None:
+            return bridge_res
+
+        # Standalone fallback outside Electron main process
+        import re
+        import subprocess
+        import tempfile
+
+        started = time.perf_counter()
+        source_path = os.path.abspath(str(payload.get("sourcePath") or "").strip())
+        if not source_path or not os.path.exists(source_path):
+            return {
+                "ok": False,
+                "sourcePath": source_path,
+                "outputDir": str(payload.get("outputDir") or ""),
+                "outputPath": None,
+                "moduleName": "",
+                "stdout": "",
+                "stderr": f"Source path not found: {source_path}",
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "error": f"Source path not found: {source_path}",
+            }
+
+        is_dir = os.path.isdir(source_path)
+        out_dir = os.path.abspath(str(payload.get("outputDir") or (os.path.dirname(source_path) if not is_dir else os.path.dirname(source_path))))
+        os.makedirs(out_dir, exist_ok=True)
+        default_mod = os.path.basename(source_path) if is_dir else os.path.splitext(os.path.basename(source_path))[0]
+        mod_name = str(payload.get("outputName") or default_mod).strip()
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", mod_name):
+            return {
+                "ok": False,
+                "sourcePath": source_path,
+                "outputDir": out_dir,
+                "outputPath": None,
+                "moduleName": mod_name,
+                "stdout": "",
+                "stderr": f"Invalid Python module name: {mod_name}",
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "error": f"Invalid Python module name: {mod_name}",
+            }
+
+        stage_dir: str | None = None
+        compile_target = source_path
+        try:
+            if not is_dir and mod_name != default_mod:
+                stage_dir = tempfile.mkdtemp(prefix="obox-nuitka-")
+                compile_target = os.path.join(stage_dir, f"{mod_name}.py")
+                shutil.copy2(source_path, compile_target)
+
+            cmd = [sys.executable, "-m", "nuitka", "--module", f"--output-dir={out_dir}"]
+            if payload.get("removeOutput", True):
+                cmd.append("--remove-output")
+            if payload.get("noPyiFile", True):
+                cmd.append("--no-pyi-file")
+            if payload.get("assumeYesForDownloads", True):
+                cmd.append("--assume-yes-for-downloads")
+            for pkg in payload.get("includePackages") or []:
+                pkg_s = str(pkg).strip()
+                if re.match(r"^[A-Za-z_][A-Za-z0-9_.]*$", pkg_s):
+                    cmd.append(f"--include-package={pkg_s}")
+            if isinstance(payload.get("jobs"), int) and payload["jobs"] > 0:
+                cmd.append(f"--jobs={payload['jobs']}")
+            compiler = str(payload.get("compiler") or "auto").lower()
+            if compiler == "mingw64":
+                cmd.append("--mingw64")
+            elif compiler == "msvc":
+                cmd.append("--msvc=latest")
+            elif compiler == "clang":
+                cmd.append("--clang")
+            cmd.append(compile_target)
+
+            before_ext = {f for f in os.listdir(out_dir) if f.lower().endswith((".pyd", ".so"))}
+            proc = subprocess.run(
+                cmd,
+                cwd=out_dir,
+                capture_output=True,
+                text=True,
+                timeout=max(10.0, timeout_ms / 1000.0),
+                shell=False,
+            )
+            emitted: str | None = None
+            if proc.returncode == 0:
+                candidates = [
+                    f
+                    for f in os.listdir(out_dir)
+                    if f.lower().endswith((".pyd", ".so"))
+                    and (f.startswith(f"{mod_name}.") or f == f"{mod_name}.pyd" or f == f"{mod_name}.so")
+                ]
+                new_candidates = [f for f in candidates if f not in before_ext]
+                picked = new_candidates[0] if new_candidates else (candidates[0] if candidates else None)
+                if picked:
+                    emitted = os.path.join(out_dir, picked)
+
+            return {
+                "ok": proc.returncode == 0 and emitted is not None,
+                "sourcePath": source_path,
+                "outputDir": out_dir,
+                "outputPath": emitted,
+                "moduleName": mod_name,
+                "stdout": proc.stdout,
+                "stderr": proc.stderr,
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                **(
+                    {}
+                    if proc.returncode == 0 and emitted is not None
+                    else {"error": proc.stderr.strip() or f"Nuitka exited with code {proc.returncode}"}
+                ),
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "sourcePath": source_path,
+                "outputDir": out_dir,
+                "outputPath": None,
+                "moduleName": mod_name,
+                "stdout": "",
+                "stderr": str(exc),
+                "durationMs": round((time.perf_counter() - started) * 1000.0, 3),
+                "error": str(exc),
+            }
+        finally:
+            if stage_dir and os.path.isdir(stage_dir):
+                shutil.rmtree(stage_dir, ignore_errors=True)
+
     usesMatplotlib = uses_matplotlib
     getRuntimeInfo = get_runtime_info
     listPackages = list_packages
+    callFile = call_file
+    runFile = run_file
+    compileToPyd = compile_to_pyd
 
 
 # ============================================================================
@@ -1612,7 +2063,10 @@ class PythonAPI:
 
 
 def _call_internal_host_bridge(
-    method: str, path: str, payload: dict[str, Any] | None = None
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None = None,
+    timeout: float = 125.0,
 ) -> dict[str, Any] | None:
     base_url = os.environ.get("OBOX_HOST_BRIDGE_URL", "").strip().rstrip("/")
     token = os.environ.get("OBOX_HOST_BRIDGE_TOKEN", "").strip()
@@ -1636,7 +2090,7 @@ def _call_internal_host_bridge(
     # Bypass any OS/env proxies when talking to local 127.0.0.1 host bridge
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(req, timeout=125) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             parsed = json.loads(raw)
             return parsed if isinstance(parsed, dict) else {"ok": False, "error": raw}

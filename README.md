@@ -16,10 +16,11 @@
   - `obox-python-extension`：Python Nuitka `.pyd`/`.so` + `obox_ext_sdk` + Matplotlib WebAgg 指南
   - `obox-theme-extension`：主题与 iOS 27 Liquid Glass 拟态玻璃扩展开发指南
 
-### 2. 内置 Python 3.14t 运行时、`pip` 与 `paramiko`
-- 内置免安装 **Python 3.14t (Free-Threaded)** 运行时，预装 `numpy`、`pandas`、`matplotlib`、`paramiko`（SSH/SFTP 及加密依赖）以及完整的 **`pip`** 包管理器。
+### 2. 内置 Python 3.14t 运行时、`pip`、`paramiko` 与 `nuitka`
+- 内置免安装 **Python 3.14t (Free-Threaded)** 运行时，预装 `numpy`、`pandas`、`matplotlib`、`paramiko`（SSH/SFTP 及加密依赖）、**`nuitka`**（含 `ordered-set` 与 Python C 头文件/导入库）以及完整的 **`pip`** 包管理器。
+- **支持通过 Nuitka 将 `.py` 编译为 `.pyd` / `.so`**：内置 `obox.python.compileToPyd(options)` 接口，直接调用内嵌 Python 的 `nuitka --module` 将 Python 源文件或包目录编译为原生 `.pyd`（Windows）/ `.so`（macOS/Linux）扩展模块。
+- **支持调用 `.py` 与 `.pyd`/`.so` 并执行函数**：新增 `obox.python.callFile({ filePath, functionName, args?, kwargs?, reload? })` 与 `obox.python.runFile(filePath, options?)`，在 `@obox/api`、HTML/Vite 沙箱、`obox-ext-sdk` (Rust) 与 `obox_ext_sdk.py` (Python) 全端提供统一调用体验。
 - **设置 → Python 环境**：支持直接查看内置 Python 中已安装的所有第三方库及版本，支持输入包名/版本约束在线执行 `pip install` 与 `pip uninstall`（自动应用全局代理配置与 SSL 设置）。
-- 通过 `@obox/api` 的 `obox.python.listPackages()` / `installPackage()` / `uninstallPackage()` 以及 Python/Rust SDK 同样可查询与管理环境。
 
 ### 3. 全局网络代理（HTTP / HTTPS / SOCKS5）
 - **设置 → 网络代理**：支持配置 `http://`、`https://`、`socks5://`、`socks5h://` 代理地址、**Strict SSL** 证书校验开关、**忽略代理地址（Bypass List，支持域名通配符与 IPv4 CIDR）** 以及一键连通性测试。
@@ -64,7 +65,7 @@
 # 安装依赖
 npm install
 
-# （可选）拉取并配置内置 Python 3.14t + numpy/pandas/matplotlib/paramiko/pip
+# （可选）拉取并配置内置 Python 3.14t + numpy/pandas/matplotlib/paramiko/nuitka/pip
 npm run setup:python
 
 # 启动桌面开发环境

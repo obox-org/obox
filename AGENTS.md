@@ -23,7 +23,7 @@ This file defines the architectural boundaries, memory/performance invariants, s
 | **Preload Bridge** | `src/preload/` | Context-isolated `window.electronAPI` bridge (`sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`). |
 | **Renderer & SDK** | `src/renderer/src/` | Workbench shell, `ExtensionHost`, theme engine (`core/themes.ts`), i18n (`core/i18n.ts`), sandboxed HTML & Vite micro-app iframe RPC (`components/SandboxMicroApp.tsx`, `components/sandboxRpc.ts`), bottom-right notification renderer (`components/NotificationCenterWindow.tsx`), and `@obox/api` (`src/renderer/src/api/`). |
 | **Rust Native Core** | `libs/` | `obox-napi` (N-API host addon), `obox-ext-host` (C-ABI native extension loader), `obox-ext-sdk` (Rust extension SDK), `obox-tasks`, `obox-render`, `obox-py` (PyO3 `.pyd`/`.so` bridge), and `obox-wasm`. |
-| **Python Runtime & SDK** | `python/` | Embedded Python 3.14t (`python/3.14t/`, preloaded with `pip`, `paramiko`, `numpy`, `pandas`, `matplotlib`) and `python/obox_ext_sdk.py` (Python extension SDK with full `@obox/api` parity). |
+| **Python Runtime & SDK** | `python/` | Embedded Python 3.14t (`python/3.14t/`, preloaded with `pip`, `paramiko`, `nuitka`, `numpy`, `pandas`, `matplotlib`, plus C headers/libs for `.py` → `.pyd`/`.so` compilation) and `python/obox_ext_sdk.py` (Python extension SDK with full `@obox/api` parity). |
 | **Agent Skills** | `.agents/skills/` | Task-specific skill playbooks for building JS/TS, Rust, Python, Theme, and UI-compliant obox extensions. |
 
 ---
@@ -46,8 +46,8 @@ This file defines the architectural boundaries, memory/performance invariants, s
 ## 4. Security & Privacy Rules
 
 1. **Zero Secret Leakage**: User AI API keys (`ai.apiKey`) and proxy credentials are stored/used in the Electron main process (`src/main/system/aiService.ts` & `netProxy.ts`). Extensions call `obox.ai.chat(...)` and `obox.net.fetch(...)` via IPC/RPC and MUST NEVER receive raw API keys.
-2. **Safe Subprocess Execution**: Embedded `pip install` / `pip uninstall` MUST run via `spawn(..., { shell: false })` with strict package-specifier allowlist validation (reject flags such as `--index-url`, `-e`, shell metacharacters, or arbitrary paths).
-3. **Proxy Compliance**: All host-managed network traffic (`obox.net.fetch`, `obox.ai.*`, embedded `pip`, Chromium session) MUST honor user proxy settings (`http://`, `https://`, `socks5://`, `strictSSL`, `bypassList`).
+2. **Safe Subprocess Execution**: Embedded `pip install` / `pip uninstall` and `nuitka` compilation MUST run via `spawn(..., { shell: false })` with strict allowlist validation (reject shell metacharacters, arbitrary compiler/pip flags such as `--index-url`/`-e`, or invalid module identifiers).
+3. **Proxy Compliance**: All host-managed network traffic (`obox.net.fetch`, `obox.ai.*`, embedded `pip`, embedded `nuitka` downloads, Chromium session) MUST honor user proxy settings (`http://`, `https://`, `socks5://`, `strictSSL`, `bypassList`).
 4. **Zip-Slip & System Extension Protection**: `.oix` installation rejects path traversal (`..`, absolute paths) and rejects any archive claiming `author: "obox"`, `.obox` IDs, or `system`/`locked` flags.
 5. **Single-Turn AI Contract**: `obox.ai.chat` is strictly **single-turn** (prompt + optional system prompt + optional images). Do not introduce server-side multi-turn session state.
 
@@ -78,7 +78,7 @@ npm run build
 # Stage system extensions into build/extensions/{name}.obox
 npm run stage:extensions
 
-# Provision embedded Python 3.14t + pip + paramiko + numpy/pandas/matplotlib
+# Provision embedded Python 3.14t + pip + paramiko + nuitka + numpy/pandas/matplotlib
 node scripts/setup-python-3.14t.mjs --platform <win32|darwin|linux> --arch <x64|arm64> --clean
 
 # Build Electron bundles (main + preload + renderer)

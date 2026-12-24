@@ -92,7 +92,7 @@ export function optimizePythonRuntime(pythonDir = targetDir) {
   ];
   const walkRoot = sitePackagesCandidates.find((p) => fs.existsSync(p)) ?? pythonDir;
 
-  function pruneRecursive(currentDir, insideDistInfo = false) {
+  function pruneRecursive(currentDir, insideDistInfo = false, insideNuitka = false) {
     let entries;
     try {
       entries = fs.readdirSync(currentDir, { withFileTypes: true });
@@ -106,6 +106,19 @@ export function optimizePythonRuntime(pythonDir = targetDir) {
       if (entry.isDirectory()) {
         const lower = entry.name.toLowerCase();
         const isDistInfo = lower.endsWith('.dist-info');
+        const nextInsideNuitka = insideNuitka || lower === 'nuitka';
+
+        // Inside `site-packages/nuitka`, ONLY strip `__pycache__` — Nuitka requires its
+        // `build/include/*.h`, `build/static_src/*.c`, and `inline_copy/` to compile `.pyd` files!
+        if (nextInsideNuitka) {
+          if (lower === '__pycache__') {
+            fs.rmSync(fullPath, { recursive: true, force: true });
+            removedDirs++;
+            continue;
+          }
+          pruneRecursive(fullPath, insideDistInfo || isDistInfo, true);
+          continue;
+        }
 
         if (
           !isDistInfo &&
@@ -124,7 +137,7 @@ export function optimizePythonRuntime(pythonDir = targetDir) {
           continue;
         }
 
-        pruneRecursive(fullPath, insideDistInfo || isDistInfo);
+        pruneRecursive(fullPath, insideDistInfo || isDistInfo, false);
       } else if (entry.isFile()) {
         if (insideDistInfo) {
           if (!KEEP_DIST_INFO_FILES.has(entry.name)) {
@@ -135,6 +148,14 @@ export function optimizePythonRuntime(pythonDir = targetDir) {
         }
 
         const ext = path.extname(entry.name).toLowerCase();
+        if (insideNuitka) {
+          if (ext === '.pyc' || ext === '.pyo') {
+            fs.rmSync(fullPath, { force: true });
+            removedFiles++;
+          }
+          continue;
+        }
+
         if (PRUNE_FILE_EXTENSIONS.has(ext)) {
           fs.rmSync(fullPath, { force: true });
           removedFiles++;
@@ -143,10 +164,36 @@ export function optimizePythonRuntime(pythonDir = targetDir) {
     }
   }
 
-  pruneRecursive(walkRoot, false);
+  pruneRecursive(walkRoot, false, false);
+
+  // Trim large unused stdlib test/GUI suites in standalone builds while keeping `include/` & `libs/` intact for Nuitka
+  const stdlibBloatDirs = [
+    path.join(pythonDir, 'Lib', 'test'),
+    path.join(pythonDir, 'Lib', 'idlelib'),
+    path.join(pythonDir, 'Lib', 'turtledemo'),
+    path.join(pythonDir, 'lib', 'python3.14t', 'test'),
+    path.join(pythonDir, 'lib', 'python3.14t', 'idlelib'),
+    path.join(pythonDir, 'lib', 'python3.14t', 'turtledemo'),
+  ];
+  for (const bloatDir of stdlibBloatDirs) {
+    if (fs.existsSync(bloatDir)) {
+      fs.rmSync(bloatDir, { recursive: true, force: true });
+      removedDirs++;
+    }
+  }
+
+  const dllsDir = path.join(pythonDir, 'DLLs');
+  if (fs.existsSync(dllsDir)) {
+    for (const entry of fs.readdirSync(dllsDir, { withFileTypes: true })) {
+      if (entry.isFile() && /^_test.*\.pyd$/i.test(entry.name)) {
+        fs.rmSync(path.join(dllsDir, entry.name), { force: true });
+        removedFiles++;
+      }
+    }
+  }
 
   // Strip __pycache__, *.pdb, and GUI-only pythonw stub launchers while preserving
-  // `python314.zip` and `python.exe` / `python3.14t.exe` so embedded `python -m pip` works offline & online.
+  // `python.exe` / `python3.14t.exe`, `include/`, and `libs/` so `pip` & `nuitka --module` work cleanly.
   const stripAllExe = process.argv.includes('--strip-all-exe');
   const redundantLaunchers = new Set(['pythonw.exe', 'pythonw3.14t.exe']);
   for (const entry of fs.readdirSync(pythonDir, { withFileTypes: true })) {
