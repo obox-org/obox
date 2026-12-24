@@ -119,6 +119,22 @@ interface ActiveWebAggSurface {
 let activeSurface: ActiveWebAggSurface | null = null;
 
 function mapWebAggCursor(cursorCode: unknown): string {
+  if (typeof cursorCode === 'string') {
+    const trimmed = cursorCode.trim().toLowerCase();
+    if (
+      trimmed === 'pointer' ||
+      trimmed === 'default' ||
+      trimmed === 'crosshair' ||
+      trimmed === 'move' ||
+      trimmed === 'wait' ||
+      trimmed === 'ew-resize' ||
+      trimmed === 'ns-resize' ||
+      trimmed === 'grab' ||
+      trimmed === 'grabbing'
+    ) {
+      return trimmed;
+    }
+  }
   switch (Number(cursorCode)) {
     case 0:
       return 'pointer';
@@ -144,7 +160,7 @@ function getEventModifiers(ev: MouseEvent | WheelEvent | KeyboardEvent): string[
   if (ev.ctrlKey) mods.push('ctrl');
   if (ev.altKey) mods.push('alt');
   if (ev.shiftKey) mods.push('shift');
-  if (ev.metaKey) mods.push('super');
+  if (ev.metaKey) mods.push('meta');
   return mods;
 }
 
@@ -279,6 +295,7 @@ async function applyWebAggResponse(
   surface: ActiveWebAggSurface | null,
   res: PyWebAggResponse,
 ): Promise<MplToolbarState> {
+  let cursorUpdated = false;
   if (surface) {
     if (res.width && res.height) {
       resizeCanvasElements(surface, res.width, res.height, res.dpr ?? surface.dpr);
@@ -293,6 +310,7 @@ async function applyWebAggResponse(
         } else if (type === 'message') {
           surface.onCoordinatesChange?.(String(data.message ?? ''));
         } else if (type === 'cursor') {
+          cursorUpdated = true;
           surface.rubberband.style.cursor = mapWebAggCursor(data.cursor);
         } else if (type === 'rubberband') {
           drawRubberband(
@@ -323,6 +341,10 @@ async function applyWebAggResponse(
       }
     : { ...DEFAULT_TOOLBAR_STATE };
 
+  if (surface && !cursorUpdated) {
+    surface.rubberband.style.cursor =
+      nextState.mode === 'pan' ? 'move' : nextState.mode === 'zoom' ? 'crosshair' : 'default';
+  }
   surface?.onToolbarStateChange?.(nextState);
   return nextState;
 }
@@ -495,14 +517,22 @@ function mountWebAggSurface(
     void pumpQueue();
   };
 
-  const getMousePayload = (type: string, ev: MouseEvent) => {
+  const getScaledCoords = (ev: MouseEvent | WheelEvent) => {
     const rect = rubberband.getBoundingClientRect();
-    const x = (ev.clientX - rect.left) * surface.dpr;
-    const y = (ev.clientY - rect.top) * surface.dpr;
+    const sx = rect.width > 0 && surface.canvas.width > 0 ? surface.canvas.width / rect.width : surface.dpr;
+    const sy = rect.height > 0 && surface.canvas.height > 0 ? surface.canvas.height / rect.height : surface.dpr;
+    return {
+      x: (ev.clientX - rect.left) * sx,
+      y: (ev.clientY - rect.top) * sy,
+    };
+  };
+
+  const getMousePayload = (type: string, ev: MouseEvent) => {
+    const coords = getScaledCoords(ev);
     return {
       type,
-      x,
-      y,
+      x: coords.x,
+      y: coords.y,
       button: ev.button,
       buttons: ev.buttons,
       modifiers: getEventModifiers(ev),
@@ -516,6 +546,7 @@ function mountWebAggSurface(
   let lastMotionY = -1;
 
   const onMouseDown = (ev: MouseEvent) => {
+    ev.preventDefault();
     pointerActive = true;
     wrapper.focus({ preventScroll: true });
     enqueueEvent(getMousePayload('button_press', ev));
@@ -531,7 +562,7 @@ function mountWebAggSurface(
       ev.clientY <= rect.bottom;
     if (!inside && !pointerActive) return;
     const now = Date.now();
-    const minInterval = pointerActive ? 35 : 75;
+    const minInterval = pointerActive ? 28 : 70;
     const mx = Math.round(ev.clientX - rect.left);
     const my = Math.round(ev.clientY - rect.top);
     if (mx === lastMotionX && my === lastMotionY) return;
@@ -550,13 +581,13 @@ function mountWebAggSurface(
 
   const onWheel = (ev: WheelEvent) => {
     ev.preventDefault();
-    const rect = rubberband.getBoundingClientRect();
+    const coords = getScaledCoords(ev);
     enqueueEvent({
       type: 'scroll',
-      x: (ev.clientX - rect.left) * surface.dpr,
-      y: (ev.clientY - rect.top) * surface.dpr,
+      x: coords.x,
+      y: coords.y,
       step: ev.deltaY < 0 ? 1 : -1,
-      button: ev.deltaY < 0 ? 'up' : 'down',
+      button: 0,
       buttons: ev.buttons,
       modifiers: getEventModifiers(ev),
       guiEvent: null,

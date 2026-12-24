@@ -110,6 +110,12 @@ export const SANDBOX_OBOX_SHIM = `<script>
     }
   }
   function mapMplCursor(code) {
+    if (typeof code === 'string') {
+      var trimmed = code.trim().toLowerCase();
+      if (trimmed === 'pointer' || trimmed === 'default' || trimmed === 'crosshair' || trimmed === 'move' || trimmed === 'wait' || trimmed === 'ew-resize' || trimmed === 'ns-resize' || trimmed === 'grab' || trimmed === 'grabbing') {
+        return trimmed;
+      }
+    }
     switch (Number(code)) {
       case 0: return 'pointer';
       case 2: return 'crosshair';
@@ -125,7 +131,7 @@ export const SANDBOX_OBOX_SHIM = `<script>
     if (ev.ctrlKey) m.push('ctrl');
     if (ev.altKey) m.push('alt');
     if (ev.shiftKey) m.push('shift');
-    if (ev.metaKey) m.push('super');
+    if (ev.metaKey) m.push('meta');
     return m;
   }
   function resizeMplSurface(s, cssW, cssH, dpr) {
@@ -200,6 +206,7 @@ export const SANDBOX_OBOX_SHIM = `<script>
   }
   function applyMplResponse(s, res) {
     var chain = Promise.resolve();
+    var cursorUpdated = false;
     if (s && res) {
       if (res.width && res.height) resizeMplSurface(s, res.width, res.height, res.dpr || s.dpr);
       var msgs = Array.isArray(res.messages) ? res.messages : [];
@@ -209,7 +216,7 @@ export const SANDBOX_OBOX_SHIM = `<script>
             var d = msg.data;
             if (d.type === 'image_mode') s.imageMode = d.mode === 'diff' ? 'diff' : 'full';
             else if (d.type === 'message' && s.onCoordinatesChange) s.onCoordinatesChange(String(d.message || ''));
-            else if (d.type === 'cursor') s.rubberband.style.cursor = mapMplCursor(d.cursor);
+            else if (d.type === 'cursor') { cursorUpdated = true; s.rubberband.style.cursor = mapMplCursor(d.cursor); }
             else if (d.type === 'rubberband') drawMplRubberband(s, Number(d.x0 != null ? d.x0 : -1), Number(d.y0 != null ? d.y0 : -1), Number(d.x1 != null ? d.x1 : -1), Number(d.y1 != null ? d.y1 : -1));
             else if (d.type === 'resize' && Array.isArray(d.size) && d.size.length >= 2) resizeMplSurface(s, Number(d.size[0]), Number(d.size[1]), s.dpr);
           } else if (msg.kind === 'binary' && msg.data) {
@@ -220,6 +227,9 @@ export const SANDBOX_OBOX_SHIM = `<script>
     }
     return chain.then(function() {
       var st = (res && res.toolbarState) || { mode: 'none', canBack: false, canForward: false, subplots: { left: 0.125, right: 0.9, bottom: 0.11, top: 0.88, wspace: 0.2, hspace: 0.2 } };
+      if (s && !cursorUpdated) {
+        s.rubberband.style.cursor = st.mode === 'pan' ? 'move' : st.mode === 'zoom' ? 'crosshair' : 'default';
+      }
       if (s && s.onToolbarStateChange) s.onToolbarStateChange(st);
       return st;
     });
@@ -287,18 +297,24 @@ export const SANDBOX_OBOX_SHIM = `<script>
       if (coalesce) pendingMotion = ev; else queue.push(ev);
       pump();
     }
-    function mousePayload(type, ev) {
+    function scaledCoords(ev) {
       var r = rubberband.getBoundingClientRect();
-      return { type: type, x: (ev.clientX - r.left) * s.dpr, y: (ev.clientY - r.top) * s.dpr, button: ev.button, buttons: ev.buttons, modifiers: getMods(ev), guiEvent: null };
+      var sx = r.width > 0 && s.canvas.width > 0 ? (s.canvas.width / r.width) : s.dpr;
+      var sy = r.height > 0 && s.canvas.height > 0 ? (s.canvas.height / r.height) : s.dpr;
+      return { x: (ev.clientX - r.left) * sx, y: (ev.clientY - r.top) * sy, rect: r };
     }
-    function onDown(ev) { pointerActive = true; wrapper.focus({ preventScroll: true }); enqueue(mousePayload('button_press', ev), false); }
+    function mousePayload(type, ev) {
+      var c = scaledCoords(ev);
+      return { type: type, x: c.x, y: c.y, button: ev.button, buttons: ev.buttons, modifiers: getMods(ev), guiEvent: null };
+    }
+    function onDown(ev) { ev.preventDefault(); pointerActive = true; wrapper.focus({ preventScroll: true }); enqueue(mousePayload('button_press', ev), false); }
     function onMove(ev) {
       if (!s.hasFrame) return;
       var r = rubberband.getBoundingClientRect();
       var inside = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
       if (!inside && !pointerActive) return;
       var now = Date.now();
-      var minInterval = pointerActive ? 35 : 75;
+      var minInterval = pointerActive ? 28 : 70;
       var mx = Math.round(ev.clientX - r.left), my = Math.round(ev.clientY - r.top);
       if (mx === lastMotionX && my === lastMotionY) return;
       if (now - lastMotionAt < minInterval) return;
@@ -308,8 +324,8 @@ export const SANDBOX_OBOX_SHIM = `<script>
     function onUp(ev) { if (!pointerActive) return; pointerActive = false; enqueue(mousePayload('button_release', ev), false); }
     function onWheel(ev) {
       ev.preventDefault();
-      var r = rubberband.getBoundingClientRect();
-      enqueue({ type: 'scroll', x: (ev.clientX - r.left) * s.dpr, y: (ev.clientY - r.top) * s.dpr, step: ev.deltaY < 0 ? 1 : -1, button: ev.deltaY < 0 ? 'up' : 'down', buttons: ev.buttons, modifiers: getMods(ev), guiEvent: null }, false);
+      var c = scaledCoords(ev);
+      enqueue({ type: 'scroll', x: c.x, y: c.y, step: ev.deltaY < 0 ? 1 : -1, button: 0, buttons: ev.buttons, modifiers: getMods(ev), guiEvent: null }, false);
     }
     function onCtx(ev) { ev.preventDefault(); }
     function onKeyDown(ev) { enqueue({ type: 'key_press', key: ev.key, modifiers: getMods(ev), guiEvent: null }, false); }

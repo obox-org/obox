@@ -202,10 +202,14 @@ export function StatusBarWidget() {
             : text.stopped;
 
   const actionHint = status.running ? text.clickToStop : text.clickToStart;
+  const formattedConfiguredHost =
+    configuredHost.includes(':') && !configuredHost.startsWith('[')
+      ? `[${configuredHost}]`
+      : configuredHost;
   const displayEndpoint =
     status.running && status.url
       ? status.url
-      : `http://${configuredHost === '0.0.0.0' ? '127.0.0.1' : configuredHost}:${configuredPort}`;
+      : `http://${formattedConfiguredHost}:${configuredPort}`;
 
   return (
     <div

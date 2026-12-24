@@ -355,7 +355,75 @@ fn is_preserved_data_rel_path(rel_path: &str) -> bool {
     first.eq_ignore_ascii_case("data")
 }
 
+fn cleanup_trash_dir(target_dir: &Path) {
+    let trash_dir = target_dir.join("data").join(".trash");
+    if !trash_dir.exists() {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(&trash_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let _ = fs::remove_dir_all(&p);
+            } else {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+    if let Ok(mut remaining) = fs::read_dir(&trash_dir) {
+        if remaining.next().is_none() {
+            let _ = fs::remove_dir(&trash_dir);
+        }
+    }
+}
+
+fn move_locked_path_aside(target_dir: &Path, locked_path: &Path) -> bool {
+    let trash_dir = target_dir.join("data").join(".trash");
+    if fs::create_dir_all(&trash_dir).is_err() {
+        return false;
+    }
+    let base_name = locked_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "locked".to_string());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for attempt in 0..8u32 {
+        let dest = trash_dir.join(format!("{base_name}.{stamp}.{attempt}.old"));
+        if !dest.exists() {
+            if fs::rename(locked_path, &dest).is_ok() {
+                return true;
+            }
+            break;
+        }
+    }
+    false
+}
+
+fn write_file_replacing_locked(
+    target_dir: &Path,
+    dest_path: &Path,
+    file_bytes: &[u8],
+) -> Result<(), String> {
+    match fs::write(dest_path, file_bytes) {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            // On Windows, a loaded .pyd/.dll returns os error 32 on write/delete,
+            // but NTFS permits renaming the active image aside before creating the new file.
+            if dest_path.exists() && move_locked_path_aside(target_dir, dest_path) {
+                fs::write(dest_path, file_bytes).map_err(|e| format!("写入文件失败：{e}"))
+            } else {
+                Err(format!("写入文件失败：{first_err}"))
+            }
+        }
+    }
+}
+
 fn clean_extension_dir_preserving_data(target_dir: &Path) -> Result<(), String> {
+    cleanup_trash_dir(target_dir);
     let entries = fs::read_dir(target_dir)
         .map_err(|e| format!("无法读取已有扩展目录：{e}"))?;
     for entry in entries.flatten() {
@@ -365,9 +433,11 @@ fn clean_extension_dir_preserving_data(target_dir: &Path) -> Result<(), String> 
         }
         let path = entry.path();
         if path.is_dir() {
-            let _ = fs::remove_dir_all(&path);
-        } else {
-            let _ = fs::remove_file(&path);
+            if fs::remove_dir_all(&path).is_err() {
+                let _ = move_locked_path_aside(target_dir, &path);
+            }
+        } else if fs::remove_file(&path).is_err() {
+            let _ = move_locked_path_aside(target_dir, &path);
         }
     }
     Ok(())
@@ -400,7 +470,7 @@ fn extract_files_to_dir(
         if let Some(parent) = dest_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("写入目录失败：{e}"))?;
         }
-        fs::write(&dest_path, file_bytes).map_err(|e| format!("写入文件失败：{e}"))?;
+        write_file_replacing_locked(target_dir, &dest_path, file_bytes)?;
 
         if rel_path.ends_with(".html")
             || rel_path.ends_with(".htm")

@@ -40,7 +40,10 @@ export function activate(context, obox) {
       if (!api || typeof api.webServerGetStatus !== 'function') return false;
       const status = await api.webServerGetStatus();
       if (status && status.running && status.url) {
-        return obox.env.openExternal(status.url);
+        const browseUrl = status.url
+          .replace(/^http:\/\/0\.0\.0\.0:/i, 'http://127.0.0.1:')
+          .replace(/^http:\/\/\[::\]:/i, 'http://[::1]:');
+        return obox.env.openExternal(browseUrl);
       }
       return false;
     }),

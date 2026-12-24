@@ -341,6 +341,7 @@ export function createNativeExtensionManager(deps: {
     for (const entry of activeEntries.values()) {
       if (entry.extensionId.toLowerCase() === normalized) return true;
     }
+    if (pythonHost.hasExtension(normalized)) return true;
     const native = getOboxNativeAddon();
     if (native && typeof native.listLoadedRustExtensions === 'function') {
       try {
@@ -351,6 +352,63 @@ export function createNativeExtensionManager(deps: {
       }
     }
     return false;
+  };
+
+  /**
+   * Releases active Rust and Python native handles for `extensionId` prior to `.oix`
+   * reinstall/overwrite or uninstall. Recycles the Python worker subprocess whenever
+   * it has loaded `extensionId` so Windows frees `.pyd` DLL locks immediately.
+   * Returns `true` if a native runtime held this extension before release.
+   */
+  const releaseForOverwrite = async (extensionId: string): Promise<boolean> => {
+    const normalized = String(extensionId || '').trim().toLowerCase();
+    if (!normalized) return false;
+
+    const matchingEntries: ActiveNativeEntry[] = [];
+    for (const entry of activeEntries.values()) {
+      if (entry.extensionId.toLowerCase() === normalized) {
+        matchingEntries.push(entry);
+      }
+    }
+
+    const hadPython =
+      pythonHost.hasExtension(normalized) ||
+      matchingEntries.some((entry) => entry.runtime === 'python');
+    let hadRust = matchingEntries.some((entry) => entry.runtime === 'rust');
+
+    const native = getOboxNativeAddon();
+    if (!hadRust && native && typeof native.listLoadedRustExtensions === 'function') {
+      try {
+        const loaded = native.listLoadedRustExtensions();
+        if (loaded.some((id) => id.toLowerCase() === normalized)) {
+          hadRust = true;
+        }
+      } catch {
+        // Ignore query error
+      }
+    }
+
+    for (const entry of matchingEntries) {
+      await deactivate({ extensionId: entry.extensionId, runtime: entry.runtime, force: true }).catch(
+        () => {},
+      );
+    }
+
+    if (hadRust && matchingEntries.every((e) => e.runtime !== 'rust')) {
+      await deactivate({ extensionId, runtime: 'rust', force: true }).catch(() => {});
+    }
+
+    if (hadPython) {
+      // Remove all python active entries since recycling the shared Python host stops all loaded Python modules
+      for (const [key, entry] of Array.from(activeEntries.entries())) {
+        if (entry.runtime === 'python') {
+          activeEntries.delete(key);
+        }
+      }
+      await pythonHost.recycleForUnlock(extensionId);
+    }
+
+    return hadRust || hadPython;
   };
 
   const invokeCommandById = async (
@@ -372,5 +430,14 @@ export function createNativeExtensionManager(deps: {
     return null;
   };
 
-  return { activate, invokeCommand, invokeCommandById, deactivate, releaseOwner, dispose, isLoaded };
+  return {
+    activate,
+    invokeCommand,
+    invokeCommandById,
+    deactivate,
+    releaseOwner,
+    releaseForOverwrite,
+    dispose,
+    isLoaded,
+  };
 }

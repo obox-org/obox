@@ -213,6 +213,98 @@ function validateNativeRuntimeTargets(
   return null;
 }
 
+function cleanupTrashDir(targetDir: string): void {
+  const trashDir = path.join(targetDir, 'data', '.trash');
+  if (!fs.existsSync(trashDir)) return;
+  try {
+    for (const entry of fs.readdirSync(trashDir)) {
+      try {
+        fs.rmSync(path.join(trashDir, entry), { recursive: true, force: true });
+      } catch {
+        // Still locked by OS; will be cleaned on a future install/restart
+      }
+    }
+    if (fs.readdirSync(trashDir).length === 0) {
+      fs.rmdirSync(trashDir);
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+function moveLockedPathAside(targetDir: string, lockedPath: string): boolean {
+  try {
+    const trashDir = path.join(targetDir, 'data', '.trash');
+    fs.mkdirSync(trashDir, { recursive: true });
+    const base = path.basename(lockedPath) || 'locked';
+    const dest = path.join(trashDir, `${base}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.old`);
+    fs.renameSync(lockedPath, dest);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function writeFileReplacingLocked(targetDir: string, destPath: string, bytes: Uint8Array): void {
+  try {
+    fs.writeFileSync(destPath, bytes);
+  } catch (err) {
+    if (fs.existsSync(destPath) && moveLockedPathAside(targetDir, destPath)) {
+      fs.writeFileSync(destPath, bytes);
+      return;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Peeks the target extension folder/ID (`{name}.{author}`) from a `.oix` buffer
+ * without extracting it, so active native extensions can be unloaded before overwriting.
+ */
+export function peekOixExtensionIdFromBuffer(buffer: Uint8Array): string | null {
+  try {
+    if (!buffer || buffer.byteLength === 0 || buffer.byteLength > MAX_OIX_SIZE_BYTES) return null;
+    const unzipped = unzipSync(buffer, {
+      filter: (file) => {
+        const norm = normalizeArchivePath(file.name);
+        return Boolean(norm && (norm === 'manifest.json' || (norm.split('/').length === 2 && norm.endsWith('/manifest.json'))));
+      },
+    });
+    const keys = Object.keys(unzipped);
+    let manifestBytes: Uint8Array | undefined;
+    for (const k of keys) {
+      const norm = normalizeArchivePath(k);
+      if (norm === 'manifest.json') {
+        manifestBytes = unzipped[k];
+        break;
+      }
+    }
+    if (!manifestBytes && keys.length === 1) {
+      manifestBytes = unzipped[keys[0]];
+    }
+    if (!manifestBytes) return null;
+    const validated = validateUserExtensionManifest(strFromU8(manifestBytes));
+    return validated.ok ? validated.extensionId : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Peeks the target extension folder/ID from a `.oix` file on disk (immediately closes the file).
+ */
+export function peekOixExtensionIdFromFile(oixFilePath: string): string | null {
+  try {
+    if (!oixFilePath || !oixFilePath.toLowerCase().endsWith('.oix') || !fs.existsSync(oixFilePath)) {
+      return null;
+    }
+    const buf = fs.readFileSync(oixFilePath);
+    return peekOixExtensionIdFromBuffer(new Uint8Array(buf));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Extracts and installs a `.oix` extension archive into `~/obox/extensions/{name}.{author}`.
  * Strictly enforces:
@@ -315,9 +407,16 @@ export function installOixBufferToDisk(
   fs.mkdirSync(resolvedBaseDir, { recursive: true });
   const isUpdate = fs.existsSync(targetDir);
   if (isUpdate) {
+    cleanupTrashDir(targetDir);
     for (const entry of fs.readdirSync(targetDir)) {
       if (entry.toLowerCase() === 'data') continue;
-      fs.rmSync(path.join(targetDir, entry), { recursive: true, force: true });
+      const entryPath = path.join(targetDir, entry);
+      try {
+        fs.rmSync(entryPath, { recursive: true, force: true });
+      } catch {
+        // On Windows, a loaded .pyd/.dll cannot be deleted directly, but NTFS allows renaming it aside
+        moveLockedPathAside(targetDir, entryPath);
+      }
     }
   } else {
     fs.mkdirSync(targetDir, { recursive: true });
@@ -346,7 +445,14 @@ export function installOixBufferToDisk(
     }
 
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
-    fs.writeFileSync(destPath, bytes);
+    try {
+      writeFileReplacingLocked(targetDir, destPath, bytes);
+    } catch (err) {
+      return {
+        ok: false,
+        error: `写入文件失败：${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
 
     if (
       relPath.endsWith('.html') ||

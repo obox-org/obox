@@ -310,6 +310,7 @@ export class PythonExtensionHost {
   private stdoutBuffer = '';
   private nextId = 1;
   private pending = new Map<number, PendingRpc>();
+  private loadedExtensionIds = new Set<string>();
   private app?: ElectronModule['app'];
 
   constructor(app?: ElectronModule['app']) {
@@ -364,7 +365,10 @@ export class PythonExtensionHost {
         });
         this.pending.delete(id);
       }
-      this.child = null;
+      if (this.child === child) {
+        this.child = null;
+      }
+      this.loadedExtensionIds.clear();
     });
 
     child.on('error', (err) => {
@@ -378,7 +382,10 @@ export class PythonExtensionHost {
         });
         this.pending.delete(id);
       }
-      this.child = null;
+      if (this.child === child) {
+        this.child = null;
+      }
+      this.loadedExtensionIds.clear();
     });
 
     this.child = child;
@@ -448,19 +455,32 @@ export class PythonExtensionHost {
     });
   }
 
-  activate(
+  hasExtension(extensionId: string): boolean {
+    const target = String(extensionId || '').trim().toLowerCase();
+    if (!target) return false;
+    for (const id of this.loadedExtensionIds) {
+      if (id.toLowerCase() === target) return true;
+    }
+    return false;
+  }
+
+  async activate(
     extensionId: string,
     extensionDir: string,
     entryRel: string | undefined,
     contextJson: string,
   ): Promise<NativeExtActionOutcome> {
-    return this.sendRequest({
+    const outcome = await this.sendRequest({
       action: 'activate',
       extensionId,
       extensionDir,
       entryRel,
       contextJson,
     });
+    if (outcome.ok) {
+      this.loadedExtensionIds.add(extensionId);
+    }
+    return outcome;
   }
 
   invokeCommand(
@@ -478,14 +498,69 @@ export class PythonExtensionHost {
     });
   }
 
-  deactivate(extensionId: string): Promise<NativeExtActionOutcome> {
+  async deactivate(extensionId: string): Promise<NativeExtActionOutcome> {
+    this.loadedExtensionIds.delete(extensionId);
     if (!this.child) {
-      return Promise.resolve({ ok: true, registeredCommands: [], hostCalls: [] });
+      return { ok: true, registeredCommands: [], hostCalls: [] };
     }
     return this.sendRequest({ action: 'deactivate', extensionId }, 8000);
   }
 
+  /**
+   * Gracefully deactivates and terminates the Python host subprocess so Windows releases
+   * any `LoadLibraryExW` file locks on `.pyd` extension DLLs prior to `.oix` reinstall/uninstall.
+   * The worker respawns lazily on the next Python extension activation.
+   */
+  async recycleForUnlock(extensionId?: string): Promise<void> {
+    if (extensionId && this.child && this.hasExtension(extensionId)) {
+      await this.deactivate(extensionId).catch(() => {});
+    }
+    const proc = this.child;
+    if (!proc) {
+      this.loadedExtensionIds.clear();
+      return;
+    }
+    this.child = null;
+    this.loadedExtensionIds.clear();
+
+    if (proc.exitCode !== null || proc.killed) {
+      return;
+    }
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // Ignore force kill error
+        }
+        finish();
+      }, 1500);
+
+      proc.once('exit', finish);
+      proc.once('close', finish);
+      try {
+        proc.stdin.end();
+      } catch {
+        // Ignore stdin close error
+      }
+      try {
+        proc.kill();
+      } catch {
+        finish();
+      }
+    });
+  }
+
   dispose(): void {
+    this.loadedExtensionIds.clear();
     if (this.child && !this.child.killed) {
       try {
         this.child.kill();

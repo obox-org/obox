@@ -31,7 +31,14 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_webagg_core import (
     FigureCanvasWebAggCore,
     FigureManagerWebAgg,
+    NavigationToolbar2WebAgg,
 )
+
+
+class _OboxFigureManagerWebAgg(FigureManagerWebAgg):
+    """FigureManagerWebAgg with NavigationToolbar2WebAgg enabled for Home/Back/Forward/Pan/Zoom."""
+
+    _toolbar2_class = NavigationToolbar2WebAgg
 
 plt.rcParams["figure.max_open_warning"] = 0
 plt.rcParams["path.simplify"] = True
@@ -108,6 +115,15 @@ def _default_subplots():
     }
 
 
+def _get_toolbar(manager):
+    if manager is None:
+        return None
+    tb = getattr(manager, "toolbar", None)
+    if tb is None and getattr(manager, "canvas", None) is not None:
+        tb = getattr(manager.canvas, "toolbar", None)
+    return tb
+
+
 def _extract_toolbar_state(manager):
     if manager is None or manager.canvas is None:
         return {
@@ -117,8 +133,9 @@ def _extract_toolbar_state(manager):
             "subplots": _default_subplots(),
         }
 
-    tb = getattr(manager, "toolbar", None)
-    mode_raw = str(getattr(tb, "mode", "") or "").lower()
+    tb = _get_toolbar(manager)
+    mode_obj = getattr(tb, "mode", "") if tb is not None else ""
+    mode_raw = str(getattr(mode_obj, "name", mode_obj) or "").lower()
     if "pan" in mode_raw:
         mode = "pan"
     elif "zoom" in mode_raw:
@@ -271,7 +288,7 @@ def _save_fig_png_fast(fig, dpi):
 
 
 def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn=False):
-    """Collects WebAgg socket output and resolves pending draw/refresh frames in one pass."""
+    """Collects WebAgg socket output and resolves pending draw/refresh frames without dropping frames."""
     msgs = ws.drain()
     needs_refresh = force_frame or any(
         m.get("kind") == "json"
@@ -289,15 +306,19 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn
                 pass
         if not already_drawn:
             try:
+                # FigureCanvasWebAggCore.draw() renders and calls manager.refresh_all(),
+                # pushing image_mode + binary PNG onto ws. Keep those messages!
                 canvas.draw()
-                ws.drain()
+                msgs.extend(ws.drain())
             except Exception:
                 pass
-        try:
-            manager.handle_json({"type": "refresh"})
-        except Exception:
-            pass
-        msgs.extend(ws.drain())
+        has_binary = any(m.get("kind") == "binary" and m.get("data") for m in msgs)
+        if not has_binary:
+            try:
+                manager.refresh_all()
+                msgs.extend(ws.drain())
+            except Exception:
+                pass
         has_binary = any(m.get("kind") == "binary" and m.get("data") for m in msgs)
 
     if force_frame and not has_binary:
@@ -305,20 +326,23 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn
             setattr(canvas, "_force_full", True)
             if not already_drawn:
                 canvas.draw()
-            buf = canvas.get_diff_image()
-            if not buf:
-                bio = io.BytesIO()
-                canvas.print_png(bio)
-                buf = bio.getvalue()
-            if buf:
-                msgs.append({"kind": "json", "data": {"type": "image_mode", "mode": "full"}})
-                msgs.append(
-                    {
-                        "kind": "binary",
-                        "mime": "image/png",
-                        "data": base64.b64encode(bytes(buf)).decode("ascii"),
-                    }
-                )
+                msgs.extend(ws.drain())
+            has_binary = any(m.get("kind") == "binary" and m.get("data") for m in msgs)
+            if not has_binary:
+                buf = canvas.get_diff_image()
+                if not buf:
+                    bio = io.BytesIO()
+                    canvas.print_png(bio)
+                    buf = bio.getvalue()
+                if buf:
+                    msgs.append({"kind": "json", "data": {"type": "image_mode", "mode": "full"}})
+                    msgs.append(
+                        {
+                            "kind": "binary",
+                            "mime": "image/png",
+                            "data": base64.b64encode(bytes(buf)).decode("ascii"),
+                        }
+                    )
         except Exception:
             pass
 
@@ -340,7 +364,8 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn
         )
     ]
 
-    if force_frame and any(m.get("kind") == "binary" and m.get("data") for m in filtered):
+    # Always ensure image_mode precedes binary frames so the client knows full vs diff
+    if any(m.get("kind") == "binary" and m.get("data") for m in filtered):
         has_mode = any(
             m.get("kind") == "json"
             and isinstance(m.get("data"), dict)
@@ -348,7 +373,10 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn
             for m in filtered
         )
         if not has_mode:
-            filtered.insert(0, {"kind": "json", "data": {"type": "image_mode", "mode": "full"}})
+            cur_mode = "full" if force_frame else str(getattr(canvas, "_current_image_mode", "full") or "full")
+            if cur_mode not in ("full", "diff"):
+                cur_mode = "full"
+            filtered.insert(0, {"kind": "json", "data": {"type": "image_mode", "mode": cur_mode}})
 
     return filtered
 
@@ -431,7 +459,11 @@ def _handle_render(cmd):
         fig = plt.figure(fig_num)
         canvas = FigureCanvasWebAggCore(fig)
         _set_canvas_dpr(canvas, dpr)
-        manager = FigureManagerWebAgg(canvas, fig_num)
+        manager = _OboxFigureManagerWebAgg(canvas, fig_num)
+        if getattr(manager, "toolbar", None) is None:
+            manager.toolbar = NavigationToolbar2WebAgg(canvas)
+        if getattr(canvas, "toolbar", None) is None:
+            canvas.toolbar = manager.toolbar
         ws = _OboxWebAggSocket()
         manager.add_web_socket(ws)
         try:
@@ -441,6 +473,12 @@ def _handle_render(cmd):
 
         setattr(canvas, "_force_full", True)
         canvas.draw()
+        try:
+            tb = _get_toolbar(manager)
+            if tb is not None and tb._nav_stack() is None:
+                tb.push_current()
+        except Exception:
+            pass
         messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True, already_drawn=True)
 
         _STATE["manager"] = manager
@@ -471,27 +509,107 @@ def _handle_render(cmd):
     }
 
 
+def _apply_2d_wheel_zoom(manager, canvas, fig, event):
+    """Smooth cursor-centered wheel zoom for 2D rectilinear axes with full nav-stack history."""
+    try:
+        x_disp = float(event.get("x", 0.0))
+        y_top = float(event.get("y", 0.0))
+        y_disp = float(canvas.get_renderer().height) - y_top
+        step = float(event.get("step", 0.0))
+        if step == 0.0:
+            return False
+
+        target_ax = None
+        for ax in reversed(fig.get_axes()):
+            if getattr(ax, "name", "") != "rectilinear":
+                continue
+            if not ax.get_navigate():
+                continue
+            bbox = ax.bbox
+            if bbox is not None and bbox.contains(x_disp, y_disp):
+                target_ax = ax
+                break
+        if target_ax is None:
+            return False
+
+        tb = _get_toolbar(manager)
+        if tb is not None and tb._nav_stack() is None:
+            tb.push_current()
+
+        inv = target_ax.transData.inverted()
+        xdata, ydata = inv.transform((x_disp, y_disp))
+        x0, x1 = target_ax.get_xlim()
+        y0, y1 = target_ax.get_ylim()
+        scale = 0.84 if step > 0 else 1.19
+        new_x0 = xdata - (xdata - x0) * scale
+        new_x1 = xdata + (x1 - xdata) * scale
+        new_y0 = ydata - (ydata - y0) * scale
+        new_y1 = ydata + (y1 - ydata) * scale
+        if new_x0 == new_x1 or new_y0 == new_y1:
+            return False
+
+        target_ax.set_xlim(new_x0, new_x1)
+        target_ax.set_ylim(new_y0, new_y1)
+        if tb is not None:
+            tb.push_current()
+        canvas.draw_idle()
+        return True
+    except Exception:
+        return False
+
+
 def _handle_event(cmd):
     manager = _STATE.get("manager")
     canvas = _STATE.get("canvas")
     ws = _STATE.get("ws")
+    fig = _STATE.get("fig")
     if manager is None or canvas is None or ws is None:
         return {"ok": False, "error": "No active Matplotlib WebAgg figure", "messages": []}
 
-    event = cmd.get("event")
-    if not isinstance(event, dict):
+    raw_event = cmd.get("event")
+    if not isinstance(raw_event, dict):
         return {"ok": False, "error": "Missing WebAgg event payload", "messages": []}
 
+    event = dict(raw_event)
     ev_type = event.get("type")
+    if ev_type in ("button_press", "button_release", "dblclick", "motion_notify", "scroll", "figure_enter", "figure_leave"):
+        btn = event.get("button", 0)
+        if not isinstance(btn, int):
+            event["button"] = 0
+        btns = event.get("buttons", 0)
+        if not isinstance(btns, int):
+            event["buttons"] = 0
+        if "modifiers" not in event or not isinstance(event.get("modifiers"), list):
+            event["modifiers"] = []
+
     if ev_type == "resize":
         if "dpr" in event:
             _set_canvas_dpr(canvas, event["dpr"])
+
+    pre_limits = None
+    if ev_type == "scroll" and fig is not None:
+        try:
+            pre_limits = [(ax.get_xlim(), ax.get_ylim()) for ax in fig.get_axes() if getattr(ax, "name", "") == "rectilinear"]
+        except Exception:
+            pre_limits = None
 
     try:
         manager.handle_json(event)
     except Exception as exc:
         return {"ok": False, "error": str(exc), "messages": []}
-    force_frame = ev_type in ("refresh", "resize", "scroll")
+
+    if ev_type == "scroll" and fig is not None:
+        changed = False
+        if pre_limits is not None:
+            try:
+                post_limits = [(ax.get_xlim(), ax.get_ylim()) for ax in fig.get_axes() if getattr(ax, "name", "") == "rectilinear"]
+                changed = post_limits != pre_limits
+            except Exception:
+                changed = False
+        if not changed:
+            _apply_2d_wheel_zoom(manager, canvas, fig, event)
+
+    force_frame = ev_type in ("refresh", "resize")
     messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame, already_drawn=False)
     css_w, css_h, dpr = _canvas_metrics(canvas)
 
@@ -509,12 +627,19 @@ def _handle_toolbar(cmd):
     manager = _STATE.get("manager")
     canvas = _STATE.get("canvas")
     ws = _STATE.get("ws")
+    fig = _STATE.get("fig")
     if manager is None or canvas is None or ws is None:
         return {"ok": False, "error": "No active Matplotlib WebAgg figure", "messages": []}
 
     action = str(cmd.get("action") or "")
     if action not in ("home", "back", "forward", "pan", "zoom"):
         return {"ok": False, "error": f"Unsupported toolbar action: {action}", "messages": []}
+
+    tb = _get_toolbar(manager)
+    if tb is None:
+        tb = NavigationToolbar2WebAgg(canvas)
+        manager.toolbar = tb
+        canvas.toolbar = tb
 
     handled = False
     try:
@@ -524,13 +649,36 @@ def _handle_toolbar(cmd):
         handled = False
 
     if not handled:
-        tb = getattr(manager, "toolbar", None)
-        fn = getattr(tb, action, None) if tb is not None else None
+        fn = getattr(tb, action, None)
         if callable(fn):
             fn()
+            handled = True
+
+    if action == "home" and fig is not None:
+        nav = getattr(tb, "_nav_stack", None)
+        if nav is None or len(getattr(nav, "_elements", [])) == 0:
+            for ax in fig.get_axes():
+                try:
+                    ax.autoscale()
+                except Exception:
+                    pass
+            canvas.draw_idle()
 
     force_frame = action in ("home", "back", "forward")
     messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame, already_drawn=False)
+    toolbar_state = _extract_toolbar_state(manager)
+
+    if action in ("pan", "zoom"):
+        # Clear any stale rubberband rectangle on mode switch
+        messages.append({"kind": "json", "data": {"type": "rubberband", "x0": -1, "y0": -1, "x1": -1, "y1": -1}})
+        has_cursor = any(
+            m.get("kind") == "json" and isinstance(m.get("data"), dict) and m["data"].get("type") == "cursor"
+            for m in messages
+        )
+        if not has_cursor:
+            mode_cursor = "move" if toolbar_state["mode"] == "pan" else "crosshair" if toolbar_state["mode"] == "zoom" else "default"
+            messages.append({"kind": "json", "data": {"type": "cursor", "cursor": mode_cursor}})
+
     css_w, css_h, dpr = _canvas_metrics(canvas)
 
     return {
@@ -538,7 +686,7 @@ def _handle_toolbar(cmd):
         "width": css_w,
         "height": css_h,
         "dpr": dpr,
-        "toolbarState": _extract_toolbar_state(manager),
+        "toolbarState": toolbar_state,
         "messages": messages,
     }
 

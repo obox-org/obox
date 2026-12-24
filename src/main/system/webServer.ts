@@ -147,7 +147,7 @@ function validatePort(raw?: number): number {
 }
 
 function formatServerUrl(host: string, port: number): string {
-  const displayHost = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? 'localhost' : host.includes(':') ? `[${host}]` : host;
+  const displayHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
   return `http://${displayHost}:${port}`;
 }
 

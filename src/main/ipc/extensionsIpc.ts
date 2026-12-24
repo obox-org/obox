@@ -1,6 +1,8 @@
 import {
   installOixBufferToDiskAsync,
   installOixFileFromDiskAsync,
+  peekOixExtensionIdFromBuffer,
+  peekOixExtensionIdFromFile,
   uninstallUserExtensionFromDisk,
 } from '../extensions/oixInstaller';
 import { installUserExtensionToDisk } from '../extensions/scanner';
@@ -50,10 +52,15 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
     return result;
   });
 
-  const finalizeOixResult = async (result: Awaited<ReturnType<typeof installOixFileFromDiskAsync>>) => {
+  const finalizeOixResult = async (
+    result: Awaited<ReturnType<typeof installOixFileFromDiskAsync>>,
+    wasReleasedBeforeInstall = false,
+  ) => {
     if (!result.ok) return result;
     const extId = result.extensionId || result.folderName || '';
-    const wasLoadedNative = Boolean(extId && deps.nativeExtManager.isLoaded(extId));
+    const wasLoadedNative = Boolean(
+      wasReleasedBeforeInstall || (extId && deps.nativeExtManager.isLoaded(extId)),
+    );
     const requiresRestart = Boolean(result.requiresRestart || wasLoadedNative);
     await notifyExtensionsChanged();
     return {
@@ -71,27 +78,36 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
     if (res.canceled || res.filePaths.length === 0) {
       return { ok: false, canceled: true };
     }
-    const result = await installOixFileFromDiskAsync(deps.getUserExtensionsDir(), res.filePaths[0]);
-    return finalizeOixResult(result);
+    const oixPath = res.filePaths[0];
+    const targetExtId = peekOixExtensionIdFromFile(oixPath);
+    const wasReleased = targetExtId
+      ? await deps.nativeExtManager.releaseForOverwrite(targetExtId).catch(() => false)
+      : false;
+    const result = await installOixFileFromDiskAsync(deps.getUserExtensionsDir(), oixPath);
+    return finalizeOixResult(result, wasReleased);
   });
 
   ipcMain.handle('extensions:install-oix-buffer', async (_event, rawPayload) => {
     const payload = asRecord<{ fileName?: string; bytes?: Uint8Array | number[] }>(rawPayload);
     const fileName = typeof payload.fileName === 'string' ? payload.fileName : '';
+    const bytes = toUint8Array(payload.bytes);
+    const targetExtId = peekOixExtensionIdFromBuffer(bytes);
+    const wasReleased = targetExtId
+      ? await deps.nativeExtManager.releaseForOverwrite(targetExtId).catch(() => false)
+      : false;
     const result = await installOixBufferToDiskAsync(
       deps.getUserExtensionsDir(),
       fileName,
-      toUint8Array(payload.bytes),
+      bytes,
     );
-    return finalizeOixResult(result);
+    return finalizeOixResult(result, wasReleased);
   });
 
   ipcMain.handle('extensions:uninstall-user-extension', async (_event, rawFolder) => {
     const folder = typeof rawFolder === 'string' ? rawFolder : '';
-    // Ensure any loaded native DLL/SO/PYD handle is released before deleting files on Windows
+    // Ensure any loaded native DLL/SO/PYD handle (including Python worker subprocess) is released before deleting files on Windows
     if (folder) {
-      await deps.nativeExtManager.deactivate({ extensionId: folder, runtime: 'rust', force: true }).catch(() => {});
-      await deps.nativeExtManager.deactivate({ extensionId: folder, runtime: 'python', force: true }).catch(() => {});
+      await deps.nativeExtManager.releaseForOverwrite(folder).catch(() => {});
     }
     const result = uninstallUserExtensionFromDisk(deps.getUserExtensionsDir(), folder);
     if (result.ok) await notifyExtensionsChanged();
