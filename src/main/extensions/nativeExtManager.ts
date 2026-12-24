@@ -366,7 +366,8 @@ export function createNativeExtensionManager(deps: {
 
     const matchingEntries: ActiveNativeEntry[] = [];
     for (const entry of activeEntries.values()) {
-      if (entry.extensionId.toLowerCase() === normalized) {
+      const dirName = path.basename(entry.extDir).toLowerCase();
+      if (entry.extensionId.toLowerCase() === normalized || dirName === normalized) {
         matchingEntries.push(entry);
       }
     }

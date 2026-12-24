@@ -103,14 +103,66 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
     return finalizeOixResult(result, wasReleased);
   });
 
-  ipcMain.handle('extensions:uninstall-user-extension', async (_event, rawFolder) => {
-    const folder = typeof rawFolder === 'string' ? rawFolder : '';
-    // Ensure any loaded native DLL/SO/PYD handle (including Python worker subprocess) is released before deleting files on Windows
-    if (folder) {
-      await deps.nativeExtManager.releaseForOverwrite(folder).catch(() => {});
+  ipcMain.handle('extensions:uninstall-user-extension', async (_event, rawTarget) => {
+    let folder = '';
+    let extensionId = '';
+    let appIds: string[] = [];
+    if (typeof rawTarget === 'string') {
+      folder = rawTarget.trim();
+      extensionId = folder;
+    } else if (rawTarget && typeof rawTarget === 'object') {
+      const rec = rawTarget as {
+        folderName?: unknown;
+        extensionId?: unknown;
+        appIds?: unknown;
+      };
+      folder = typeof rec.folderName === 'string' ? rec.folderName.trim() : '';
+      extensionId = typeof rec.extensionId === 'string' ? rec.extensionId.trim() : '';
+      if (!folder) folder = extensionId;
+      if (!extensionId) extensionId = folder;
+      if (Array.isArray(rec.appIds)) {
+        appIds = rec.appIds.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+      }
     }
+
+    if (!folder) {
+      return { ok: false, error: '无效的扩展卸载目标。' };
+    }
+
+    // Close any open micro-app child windows belonging to this extension first
+    const openChildIds = deps.childManager.list();
+    for (const childId of openChildIds) {
+      const matchesApp = appIds.some(
+        (appId) => childId === appId || childId === `float-${appId}` || childId.startsWith(`${appId}-`),
+      );
+      const matchesExt =
+        childId.toLowerCase().includes(extensionId.toLowerCase()) ||
+        childId.toLowerCase().includes(folder.toLowerCase());
+      if (matchesApp || matchesExt) {
+        deps.childManager.close(childId);
+      }
+    }
+
+    // Close any open SQLite database handles under `<userExtensionsDir>/<folder>/data`
+    try {
+      deps.sqliteManager.closeExtension(folder);
+      if (extensionId && extensionId !== folder) {
+        deps.sqliteManager.closeExtension(extensionId);
+      }
+    } catch {
+      // Ignore SQLite close errors
+    }
+
+    // Ensure any loaded native DLL/SO/PYD handle (including Python worker subprocess) is released before deleting files on Windows
+    const releaseTargets = Array.from(new Set([extensionId, folder].filter(Boolean)));
+    for (const targetId of releaseTargets) {
+      await deps.nativeExtManager.releaseForOverwrite(targetId).catch(() => {});
+    }
+
     const result = uninstallUserExtensionFromDisk(deps.getUserExtensionsDir(), folder);
-    if (result.ok) await notifyExtensionsChanged();
+    if (result.ok) {
+      await notifyExtensionsChanged();
+    }
     return result;
   });
 

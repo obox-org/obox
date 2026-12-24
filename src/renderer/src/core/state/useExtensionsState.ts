@@ -396,9 +396,28 @@ export function useExtensionsState(deps: {
         notify(t('ext.oix.uninstallSystemForbidden'), 'warning');
         return;
       }
+      const folderName = target.manifest.folderName || target.manifest.id;
+      const appIds = (target.manifest.contributes?.apps ?? []).map((a) => a.id);
       if (electronBridge.isElectron) {
-        await electronBridge.uninstallUserExtension(target.manifest.folderName || target.manifest.id);
+        const res = await electronBridge.uninstallUserExtension({
+          folderName,
+          extensionId: target.manifest.id,
+          appIds,
+        });
+        if (!res || !res.ok) {
+          notify(
+            res?.error ||
+              (locale === 'zh-CN'
+                ? `卸载扩展 ${rt(target.manifest.name)} 失败`
+                : `Failed to uninstall ${rt(target.manifest.name)}`),
+            'error',
+          );
+          return;
+        }
       }
+      setScannedExtensions((prev) =>
+        prev.filter((m) => m.id !== extId && m.folderName !== folderName),
+      );
       setOixManifests((prev) => prev.filter((m) => m.id !== extId));
       setExtFlags((prev) => {
         const next: PersistedExtFlags = { ...prev };
@@ -417,7 +436,7 @@ export function useExtensionsState(deps: {
       setRestartRequiredExtIds((prev) => prev.filter((id) => id !== extId));
       notify(t('ext.toast.uninstalled', { name: rt(target.manifest.name) }), 'info');
     },
-    [electronBridge, extensions, notify, rt, t],
+    [electronBridge, extensions, locale, notify, rt, t],
   );
 
   return {

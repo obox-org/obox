@@ -121,7 +121,9 @@ export function collectExtensionContributions(
     }
     if (c.trayMenus) {
       c.trayMenus.forEach((item, idx) => {
-        if (!item || !item.command) return;
+        if (!item) return;
+        const hasActions = Array.isArray(item.actions) && item.actions.length > 0;
+        if (!item.command && !hasActions) return;
         manifestTrayMenus.push({
           ...item,
           id: item.id || `${rec.manifest.id}:tray:${idx}`,

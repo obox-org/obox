@@ -48,6 +48,7 @@ export interface NativeChildWindowOptions {
   themeId?: string;
   locale?: string;
   fontSize?: number;
+  iconDataUrl?: string;
 }
 
 export interface NativeFsStat {
@@ -101,6 +102,7 @@ export interface OboxElectronAPI {
   updateChildWindow: (payload: {
     id: string;
     title?: string;
+    iconDataUrl?: string;
     alwaysOnTop?: boolean;
     action?: 'minimize' | 'maximize' | 'unmaximize';
   }) => Promise<boolean>;
@@ -135,6 +137,12 @@ export interface OboxElectronAPI {
     thumbHeight?: number;
   }) => Promise<CaptureSourcesResponse>;
   captureScreen: (options?: CaptureScreenOptions) => Promise<CaptureScreenResponse>;
+  selectScreenRegion: (
+    options?: ScreenRegionSelectionOptions,
+  ) => Promise<ScreenRegionSelectionResult>;
+  completeScreenRegionSelection: (payload: ScreenRegionCompletePayload) => Promise<boolean>;
+  cancelScreenRegionSelection: (sessionId?: string) => Promise<boolean>;
+  setRecordingIndicator: (options: RecordingIndicatorOptions) => Promise<boolean>;
   launchMstsc: (options: MstscLaunchOptions) => Promise<MstscLaunchResult>;
 
   // Workspace FileSystem
@@ -156,7 +164,9 @@ export interface OboxElectronAPI {
   ) => Promise<{ ok: boolean; installedDir?: string; folderName?: string; error?: string }>;
   pickAndInstallOix: () => Promise<OixInstallResponse>;
   installOixBuffer: (fileName: string, bytes: Uint8Array) => Promise<OixInstallResponse>;
-  uninstallUserExtension: (folderName: string) => Promise<{ ok: boolean; error?: string }>;
+  uninstallUserExtension: (
+    payload: string | { folderName: string; extensionId?: string; appIds?: string[] },
+  ) => Promise<{ ok: boolean; error?: string }>;
   onExtensionsChanged: (callback: (payload: ExtensionScanResponse) => void) => () => void;
 
   // Python 3.14t + Rust Middleware -> PyO3 (`libs/py` obox_py.pyd) + Matplotlib WebAgg + pip + Nuitka
@@ -899,6 +909,70 @@ export interface GlobalShortcutTriggeredEvent {
   args?: unknown[];
 }
 
+export interface ScreenRegionRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ScreenRegionDisplayInfo {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  isPrimary: boolean;
+}
+
+export interface ScreenRegionSelectionOptions {
+  mode?: 'capture' | 'record' | 'scroll' | 'ocr';
+  locale?: string;
+}
+
+export interface ScreenRegionCompletePayload {
+  sessionId?: string;
+  action?: string;
+  displayId?: string;
+  localBounds?: ScreenRegionRect;
+  allMonitors?: boolean;
+}
+
+export interface ScreenRegionSelectionResult {
+  ok: boolean;
+  canceled: boolean;
+  sessionId?: string;
+  action?: string;
+  displayId?: string;
+  scaleFactor?: number;
+  bounds?: ScreenRegionRect;
+  displayBounds?: ScreenRegionRect;
+  localBounds?: ScreenRegionRect;
+  physicalBounds?: ScreenRegionRect;
+  allDisplays?: ScreenRegionDisplayInfo[];
+  error?: string;
+}
+
+export interface RecordingIndicatorOptions {
+  active: boolean;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  label?: string;
+}
+
+export interface TrayMenuActionIpcPayload {
+  id: string;
+  label: string;
+  icon: string;
+  shortcut?: string;
+  command: string;
+  args?: unknown[];
+  danger?: boolean;
+}
+
 export interface TrayMenuItemIpcPayload {
   id: string;
   extensionId?: string;
@@ -913,6 +987,7 @@ export interface TrayMenuItemIpcPayload {
   danger?: boolean;
   customHtml?: string;
   height?: number;
+  actions?: TrayMenuActionIpcPayload[];
   builtInAction?: 'open-main' | 'show-launcher' | 'quit';
 }
 

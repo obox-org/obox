@@ -328,6 +328,54 @@ export function createExtensionSqliteManager(deps: {
       return { ok: true, closed: false };
     },
 
+    closeExtension(extensionIdOrFolder: string): number {
+      const id = String(extensionIdOrFolder || '').trim();
+      if (!id || id.includes('..')) return 0;
+      const userBase = path.resolve(deps.getUserExtensionsDir());
+      const extDir = path.resolve(userBase, id);
+      if (!isWithinDir(userBase, extDir)) return 0;
+      const prefix = `${extDir}${path.sep}`.toLowerCase();
+      let closedCount = 0;
+
+      // Close any node:sqlite handles inside this extension directory
+      for (const [dbPath, db] of Array.from(nodeDbPool.entries())) {
+        if (path.resolve(dbPath).toLowerCase().startsWith(prefix)) {
+          try {
+            db.close();
+            closedCount += 1;
+          } catch {
+            // Ignore close error
+          }
+          nodeDbPool.delete(dbPath);
+        }
+      }
+
+      // Close any Rust rusqlite handles for .db/.sqlite/.sqlite3 files inside <extDir>/data and <extDir>
+      const native = getNativeSqlite();
+      if (native?.sqliteClose) {
+        const dirsToScan = [path.join(extDir, 'data'), extDir];
+        for (const dir of dirsToScan) {
+          if (!fs.existsSync(dir)) continue;
+          try {
+            for (const entry of fs.readdirSync(dir)) {
+              const lower = entry.toLowerCase();
+              if (lower.endsWith('.db') || lower.endsWith('.sqlite') || lower.endsWith('.sqlite3')) {
+                const candidate = path.resolve(dir, entry);
+                try {
+                  if (native.sqliteClose(candidate)) closedCount += 1;
+                } catch {
+                  // Ignore close error
+                }
+              }
+            }
+          } catch {
+            // Ignore directory scan error
+          }
+        }
+      }
+      return closedCount;
+    },
+
     dispose(): void {
       const native = getNativeSqlite();
       if (native?.sqliteCloseAll) {

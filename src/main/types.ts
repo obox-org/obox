@@ -16,6 +16,8 @@ export interface ElectronBrowserWindow {
   focus: () => void;
   isDestroyed: () => boolean;
   setTitle: (title: string) => void;
+  setIcon?: (icon: ElectronNativeImage | string) => void;
+  setIgnoreMouseEvents?: (ignore: boolean, options?: { forward?: boolean }) => void;
   setAlwaysOnTop: (flag: boolean, level?: string) => void;
   isAlwaysOnTop: () => boolean;
   setSize: (width: number, height: number, animate?: boolean) => void;
@@ -253,6 +255,7 @@ export interface ChildWindowOpenOptions {
   themeId?: string;
   locale?: string;
   fontSize?: number;
+  iconDataUrl?: string;
 }
 
 export interface LauncherDispatchPayload {

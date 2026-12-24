@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CustomWindowRecord, OpenNewWindowOptions, OpenWindowTarget } from '../../api/types';
+import { renderIconToPngDataUrl } from '../iconToDataUrl';
 import type { AppLaunchMode, OpenWindowInstance, WorkbenchSettings } from '../types';
 import type { RegisteredAppItem } from './useExtensionsState';
 
@@ -157,20 +158,24 @@ export function useWindowState(deps: {
       }
       // Keep a separate top-level window while sharing the desktop native extension host.
       if (mode === 'window' && electronBridge.isElectron) {
-        void electronBridge.openChildWindow({
-          id: `float-${entry.app.id}`,
-          title: rt(entry.app.name),
-          width: entry.app.defaultSize?.width ?? 860,
-          height: entry.app.defaultSize?.height ?? 600,
-          minWidth: 420,
-          minHeight: 300,
-          resizable: true,
-          appId: entry.app.id,
-          standaloneProcess: false,
-          themeId: settings['workbench.colorTheme'],
-          locale: settings['workbench.locale'],
-          fontSize: settings['workbench.fontSize'],
-        });
+        const iconSpec = entry.app.icon || 'AppWindow';
+        void renderIconToPngDataUrl(iconSpec).then((iconDataUrl) =>
+          electronBridge.openChildWindow({
+            id: `float-${entry.app.id}`,
+            title: rt(entry.app.name),
+            width: entry.app.defaultSize?.width ?? 860,
+            height: entry.app.defaultSize?.height ?? 600,
+            minWidth: 420,
+            minHeight: 300,
+            resizable: true,
+            appId: entry.app.id,
+            standaloneProcess: false,
+            themeId: settings['workbench.colorTheme'],
+            locale: settings['workbench.locale'],
+            fontSize: settings['workbench.fontSize'],
+            iconDataUrl,
+          }),
+        );
         return;
       }
       setOpenWindows((prev) => upsertAppWindow(prev, entry, mode, nextZ()));

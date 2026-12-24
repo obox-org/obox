@@ -160,6 +160,26 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
       };
     }
   });
+  ipcMain.handle('env:select-screen-region', async (_event, rawOpts) => {
+    if (!deps.onSelectScreenRegion) {
+      return { ok: false, canceled: true, error: 'Screen overlay manager is unavailable.' };
+    }
+    return deps.onSelectScreenRegion(asRecord<Record<string, unknown>>(rawOpts));
+  });
+  ipcMain.handle('screen-overlay:complete', (_event, rawPayload) => {
+    if (!deps.onCompleteScreenRegion) return false;
+    return deps.onCompleteScreenRegion(asRecord<Record<string, unknown>>(rawPayload));
+  });
+  ipcMain.handle('screen-overlay:cancel', (_event, rawSessionId) => {
+    if (!deps.onCancelScreenRegion) return false;
+    return deps.onCancelScreenRegion(
+      typeof rawSessionId === 'string' && rawSessionId.trim() ? rawSessionId.trim() : undefined,
+    );
+  });
+  ipcMain.handle('env:set-recording-indicator', (_event, rawOpts) => {
+    if (!deps.onSetRecordingIndicator) return false;
+    return deps.onSetRecordingIndicator(asRecord<Record<string, unknown>>(rawOpts));
+  });
   ipcMain.handle('system:launch-mstsc', (_event, rawOptions) =>
     launchWindowsMstsc(asRecord<MstscLaunchOptions>(rawOptions)),
   );

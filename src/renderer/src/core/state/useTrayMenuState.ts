@@ -16,6 +16,8 @@ function isMainWorkbenchWindow(): boolean {
     h !== '#launcher' &&
     h !== '#notification' &&
     h !== '#tray-menu' &&
+    h !== '#record-frame' &&
+    !h.startsWith('#screen-overlay') &&
     !h.startsWith('#window?')
   );
 }
@@ -75,7 +77,10 @@ export function useTrayMenuState(deps: {
         extensionId: item.extensionId,
         label: rt(item.label),
         icon: item.icon,
-        shortcut: shortcutByCommand.get(item.command) || item.shortcut || undefined,
+        shortcut:
+          (item.command ? shortcutByCommand.get(item.command) : undefined) ||
+          item.shortcut ||
+          undefined,
         command: item.command,
         args: item.args,
         order: item.order ?? 50,
@@ -84,6 +89,19 @@ export function useTrayMenuState(deps: {
         danger: item.danger,
         customHtml: item.customHtml,
         height: item.height,
+        actions: Array.isArray(item.actions)
+          ? item.actions
+              .filter((a) => Boolean(a && a.id && a.command))
+              .map((a) => ({
+                id: a.id,
+                label: rt(a.label),
+                icon: a.icon,
+                shortcut: shortcutByCommand.get(a.command) || a.shortcut || undefined,
+                command: a.command,
+                args: a.args,
+                danger: a.danger,
+              }))
+          : undefined,
       }));
   }, [manifestTrayMenus, oboxApi, rt, runtimeVersion, shortcutByCommand]);
 

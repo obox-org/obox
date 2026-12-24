@@ -129,6 +129,15 @@ function isLocalImageIcon(name: string): boolean {
   );
 }
 
+export function resolveWorkbenchIconComponent(name: string): ComponentType<LucideProps> | null {
+  if (!name || isLocalImageIcon(name)) return null;
+  return (
+    ICON_MAP[name] ??
+    NORMALIZED_ICON_MAP[name.trim().toLowerCase().replace(/[-_\s]+/g, '')] ??
+    null
+  );
+}
+
 export function WorkbenchIcon({
   name,
   className = 'w-5 h-5',
@@ -141,9 +150,7 @@ export function WorkbenchIcon({
   if (isLocalImageIcon(name)) {
     return <img src={name} alt="" className={`${className} object-contain`} aria-hidden="true" />;
   }
-  const Icon =
-    ICON_MAP[name] ??
-    NORMALIZED_ICON_MAP[name.trim().toLowerCase().replace(/[-_\s]+/g, '')];
+  const Icon = resolveWorkbenchIconComponent(name);
   if (Icon) {
     return <Icon className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
   }

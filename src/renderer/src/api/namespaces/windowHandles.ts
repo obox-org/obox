@@ -1,3 +1,4 @@
+import { renderIconToPngDataUrl } from '../../core/iconToDataUrl';
 import { EventEmitter } from '../primitives/EventEmitter';
 import type { OboxHostBridge } from '../runtime/hostBridge';
 import {
@@ -23,6 +24,7 @@ export async function openNativeChildWindowHandle(params: {
   onOpened: (handle: OboxWindowHandle) => void;
 }): Promise<OboxWindowHandle> {
   const { host, options, handles, onOpened } = params;
+  const iconDataUrl = options.icon ? await renderIconToPngDataUrl(options.icon) : undefined;
   const res = await host.electronBridge.openChildWindow({
     id: options.id,
     title: options.title,
@@ -43,6 +45,7 @@ export async function openNativeChildWindowHandle(params: {
     themeId: host.getActiveTheme().id,
     locale: host.getLocale(),
     fontSize: host.getSettings()['workbench.fontSize'],
+    iconDataUrl,
   });
 
   const existing = handles.get(res.id);

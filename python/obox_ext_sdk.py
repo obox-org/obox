@@ -1246,10 +1246,26 @@ class EnvAPI:
         self._bridge.record_call("env.launchMstsc", dict(options or {}))
         return {"ok": True}
 
+    def select_screen_region(self, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        res = _call_internal_host_bridge("POST", "/env/select-screen-region", dict(options or {}))
+        if res is not None:
+            return res
+        return {"ok": False, "canceled": True, "error": "Screen region overlay bridge unavailable"}
+
+    def set_recording_indicator(self, options: dict[str, Any]) -> bool:
+        payload = dict(options or {})
+        res = _call_internal_host_bridge("POST", "/env/recording-indicator", payload)
+        if res is not None:
+            return bool(res.get("ok", True))
+        self._bridge.record_call("env.setRecordingIndicator", payload)
+        return True
+
     openExternal = open_external
     openPath = open_path
     showItemInFolder = show_item_in_folder
     launchMstsc = launch_mstsc
+    selectScreenRegion = select_screen_region
+    setRecordingIndicator = set_recording_indicator
 
 
 # ============================================================================

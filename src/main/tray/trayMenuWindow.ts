@@ -5,6 +5,16 @@ import type {
   ElectronNativeImage,
 } from '../types';
 
+export interface TrayMenuActionPayload {
+  id: string;
+  label: string;
+  icon: string;
+  shortcut?: string;
+  command: string;
+  args?: unknown[];
+  danger?: boolean;
+}
+
 export interface TrayMenuItemPayload {
   id: string;
   extensionId?: string;
@@ -13,6 +23,7 @@ export interface TrayMenuItemPayload {
   shortcut?: string;
   command?: string;
   args?: unknown[];
+  actions?: TrayMenuActionPayload[];
   order?: number;
   separatorBefore?: boolean;
   separatorAfter?: boolean;
@@ -199,7 +210,11 @@ export function createTrayMenuWindowManager(deps: {
     let h = 16; // top/bottom container padding + border
     for (const item of items) {
       if (item.separatorBefore) h += 9;
-      h += typeof item.height === 'number' && item.height >= 24 ? Math.min(96, item.height) : 34;
+      if (Array.isArray(item.actions) && item.actions.length > 0) {
+        h += 62;
+      } else {
+        h += typeof item.height === 'number' && item.height >= 24 ? Math.min(96, item.height) : 34;
+      }
       if (item.separatorAfter) h += 9;
     }
     return Math.max(MIN_MENU_HEIGHT, Math.min(MAX_MENU_HEIGHT, h));

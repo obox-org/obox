@@ -42,6 +42,12 @@ export interface InternalHostBridgeOptions {
   getUserExtensionsDir?: () => string;
   onShowNotification?: (options: Record<string, unknown>) => Promise<{ ok: boolean; id: string }>;
   onCloseNotification?: (id: string) => boolean;
+  onSelectScreenRegion?: (options?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  onSetRecordingIndicator?: (options: Record<string, unknown>) => boolean | Promise<boolean>;
+  onWriteClipboardImage?: (dataUrl: string) => boolean;
+  onShowSaveDialog?: (
+    options?: Record<string, unknown>,
+  ) => Promise<{ canceled: boolean; filePath?: string }>;
 }
 
 const MIME_TYPES: Record<string, string> = {
@@ -430,6 +436,51 @@ export async function startInternalHostBridge(
             ? bridgeOptions.onCloseNotification(id)
             : false;
           sendJson(res, 200, { ok: closed });
+          return;
+        }
+        if (method === 'POST' && pathname === '/env/select-screen-region') {
+          const body = await readJsonBody(req);
+          if (bridgeOptions.onSelectScreenRegion) {
+            const result = await bridgeOptions.onSelectScreenRegion(body);
+            sendJson(res, 200, result);
+          } else {
+            sendJson(res, 200, {
+              ok: false,
+              canceled: true,
+              error: 'Screen region overlay handler unavailable',
+            });
+          }
+          return;
+        }
+        if (method === 'POST' && pathname === '/env/recording-indicator') {
+          const body = await readJsonBody(req);
+          const ok = bridgeOptions.onSetRecordingIndicator
+            ? await bridgeOptions.onSetRecordingIndicator(body)
+            : false;
+          sendJson(res, 200, { ok });
+          return;
+        }
+        if (method === 'POST' && pathname === '/env/clipboard-write-image') {
+          const body = await readJsonBody(req);
+          const dataUrl = String(body.dataUrl ?? body.value ?? '');
+          const ok = bridgeOptions.onWriteClipboardImage
+            ? bridgeOptions.onWriteClipboardImage(dataUrl)
+            : false;
+          sendJson(res, 200, { ok });
+          return;
+        }
+        if (method === 'POST' && pathname === '/env/show-save-dialog') {
+          const body = await readJsonBody(req);
+          const opts =
+            body.options && typeof body.options === 'object'
+              ? (body.options as Record<string, unknown>)
+              : body;
+          if (bridgeOptions.onShowSaveDialog) {
+            const result = await bridgeOptions.onShowSaveDialog(opts);
+            sendJson(res, 200, { ok: true, ...result });
+          } else {
+            sendJson(res, 200, { ok: false, canceled: true });
+          }
           return;
         }
 

@@ -513,32 +513,89 @@ export function installOixFileFromDisk(
   }
 }
 
+function cleanupUserRootTrash(resolvedBaseDir: string): void {
+  const trashDir = path.join(resolvedBaseDir, '.trash');
+  if (!fs.existsSync(trashDir)) return;
+  try {
+    for (const entry of fs.readdirSync(trashDir)) {
+      try {
+        fs.rmSync(path.join(trashDir, entry), { recursive: true, force: true });
+      } catch {
+        // Still locked; will be removed on next restart
+      }
+    }
+    if (fs.readdirSync(trashDir).length === 0) {
+      fs.rmdirSync(trashDir);
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+function moveUninstalledDirToTrash(
+  resolvedBaseDir: string,
+  safeFolder: string,
+  targetDir: string,
+): boolean {
+  try {
+    const trashDir = path.join(resolvedBaseDir, '.trash');
+    fs.mkdirSync(trashDir, { recursive: true });
+    const dest = path.join(
+      trashDir,
+      `${safeFolder}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.removed`,
+    );
+    fs.renameSync(targetDir, dest);
+    try {
+      fs.rmSync(dest, { recursive: true, force: true });
+    } catch {
+      // Directory is already moved out of user extensions scan path
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function uninstallUserExtensionFromDisk(
   userExtensionsDir: string,
   extensionIdOrFolder: string,
 ): { ok: boolean; error?: string } {
-  const native = getOboxNativeAddon();
-  if (native) {
-    try {
-      return native.uninstallUserExtension(userExtensionsDir, extensionIdOrFolder);
-    } catch {
-      // Fall back to JS implementation
-    }
-  }
-
   const safeFolder = sanitizeSegment(extensionIdOrFolder);
   if (!safeFolder || safeFolder.toLowerCase().endsWith('.obox')) {
     return { ok: false, error: '禁止卸载系统扩展。' };
   }
 
+  const native = getOboxNativeAddon();
+  if (native) {
+    try {
+      const nativeRes = native.uninstallUserExtension(userExtensionsDir, safeFolder);
+      if (nativeRes && nativeRes.ok) {
+        return nativeRes;
+      }
+    } catch {
+      // Fall back to JS implementation
+    }
+  }
+
   const resolvedBaseDir = path.resolve(userExtensionsDir);
+  cleanupUserRootTrash(resolvedBaseDir);
   const targetDir = path.resolve(resolvedBaseDir, safeFolder);
   if (targetDir === resolvedBaseDir || !targetDir.startsWith(`${resolvedBaseDir}${path.sep}`)) {
     return { ok: false, error: '非法的卸载路径。' };
   }
 
   if (fs.existsSync(targetDir)) {
-    fs.rmSync(targetDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(targetDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 80 });
+    } catch (err) {
+      if (moveUninstalledDirToTrash(resolvedBaseDir, safeFolder, targetDir)) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        error: `卸载扩展目录失败：${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
   }
   return { ok: true };
 }

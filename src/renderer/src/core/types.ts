@@ -246,13 +246,25 @@ export interface ResolvedKeybinding {
   order: number;
 }
 
+export interface TrayMenuActionItem {
+  id: string;
+  label: LocalizedText;
+  icon: string;
+  shortcut?: string;
+  command: string;
+  args?: unknown[];
+  danger?: boolean;
+}
+
 export interface TrayMenuContribution {
   id: string;
   label: LocalizedText;
   icon?: string;
   shortcut?: string;
-  command: string;
+  command?: string;
   args?: unknown[];
+  /** Optional single-row horizontal icon-only button bar with hover tooltips (name + shortcut) */
+  actions?: TrayMenuActionItem[];
   order?: number;
   separatorBefore?: boolean;
   separatorAfter?: boolean;

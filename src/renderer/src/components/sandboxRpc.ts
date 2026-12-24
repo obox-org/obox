@@ -15,7 +15,9 @@ import type {
   PyRunFileOptions,
   QuickPickItem,
   QuickPickOptions,
+  RecordingIndicatorOptions,
   SaveDialogOptions,
+  ScreenRegionSelectionOptions,
 } from '../api/types';
 import type {
   AppContribution,
@@ -239,6 +241,10 @@ export async function dispatchSandboxRpc(
       );
     case 'env.captureScreen':
       return obox.env.captureScreen(args[0] as CaptureScreenOptions | undefined);
+    case 'env.selectScreenRegion':
+      return obox.env.selectScreenRegion(args[0] as ScreenRegionSelectionOptions | undefined);
+    case 'env.setRecordingIndicator':
+      return obox.env.setRecordingIndicator((args[0] ?? { active: false }) as RecordingIndicatorOptions);
     case 'env.saveBase64File':
       return obox.env.saveBase64File(String(args[0] ?? ''), String(args[1] ?? ''));
     case 'env.openExternal':

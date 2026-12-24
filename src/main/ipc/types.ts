@@ -55,6 +55,10 @@ export interface RegisterIpcDeps {
   onResizeTrayMenu?: (width: number, height: number) => void;
   onTriggerTrayMenuItem?: (id: string) => boolean;
   onHideTrayMenu?: () => void;
+  onSelectScreenRegion?: (options?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  onCompleteScreenRegion?: (payload: Record<string, unknown>) => boolean;
+  onCancelScreenRegion?: (sessionId?: string) => boolean;
+  onSetRecordingIndicator?: (options: Record<string, unknown>) => boolean | Promise<boolean>;
   systemExtensionsDir: string;
   getUserExtensionsDir: () => string;
   setUserExtensionsDir: (dir: string) => void;

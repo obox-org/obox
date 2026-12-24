@@ -194,6 +194,14 @@ function createWebSystemAndFsFallback() {
       ok: false,
       error: 'Desktop screen capture requires the Electron desktop obox runtime.',
     }),
+    selectScreenRegion: async () => ({
+      ok: false,
+      canceled: true,
+      error: 'Multi-screen region overlay requires the Electron desktop obox runtime.',
+    }),
+    completeScreenRegionSelection: async () => false,
+    cancelScreenRegionSelection: async () => false,
+    setRecordingIndicator: async () => false,
     launchMstsc: async (options: { host?: string; port?: number }) => {
       const host = String(options?.host || '').trim();
       const port = Number(options?.port) || 3389;
@@ -274,10 +282,14 @@ function createWebExtensionsFallback() {
         i18nFiles: pkg.i18nFiles,
       };
     },
-    uninstallUserExtension: async (folderName: string) =>
-      folderName.toLowerCase().endsWith('.obox')
+    uninstallUserExtension: async (
+      payload: string | { folderName: string; extensionId?: string; appIds?: string[] },
+    ) => {
+      const folderName = typeof payload === 'string' ? payload : payload?.folderName ?? '';
+      return folderName.toLowerCase().endsWith('.obox')
         ? { ok: false, error: '禁止卸载系统扩展。' }
-        : { ok: true },
+        : { ok: true };
+    },
     onExtensionsChanged: () => () => {},
   };
 }

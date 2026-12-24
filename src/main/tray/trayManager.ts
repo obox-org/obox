@@ -174,7 +174,23 @@ export function createTrayManager(deps: {
     menuWindow.hide();
     const payload = buildMenuPayload();
     const found = payload.items.find((item) => item.id === itemId);
-    if (!found) return false;
+    if (!found) {
+      for (const item of payload.items) {
+        if (Array.isArray(item.actions)) {
+          const sub = item.actions.find((a) => a.id === itemId);
+          if (sub && sub.command) {
+            deps.onInvokeCommand({
+              id: sub.id,
+              command: sub.command,
+              args: sub.args,
+              extensionId: item.extensionId,
+            });
+            return true;
+          }
+        }
+      }
+      return false;
+    }
     if (found.builtInAction === 'open-main') {
       deps.onOpenMainWindow();
       return true;

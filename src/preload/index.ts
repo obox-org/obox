@@ -106,6 +106,14 @@ const api = {
     ipcRenderer.invoke('env:list-capture-sources', options ?? {}),
   captureScreen: (options?: Record<string, unknown>) =>
     ipcRenderer.invoke('env:capture-screen', options ?? {}),
+  selectScreenRegion: (options?: Record<string, unknown>) =>
+    ipcRenderer.invoke('env:select-screen-region', options ?? {}),
+  completeScreenRegionSelection: (payload: Record<string, unknown>) =>
+    ipcRenderer.invoke('screen-overlay:complete', payload ?? {}),
+  cancelScreenRegionSelection: (sessionId?: string) =>
+    ipcRenderer.invoke('screen-overlay:cancel', sessionId),
+  setRecordingIndicator: (options: Record<string, unknown>) =>
+    ipcRenderer.invoke('env:set-recording-indicator', options ?? {}),
   launchMstsc: (options: Record<string, unknown>) =>
     ipcRenderer.invoke('system:launch-mstsc', options),
 
@@ -131,8 +139,8 @@ const api = {
   pickAndInstallOix: () => ipcRenderer.invoke('extensions:pick-and-install-oix'),
   installOixBuffer: (fileName: string, bytes: Uint8Array) =>
     ipcRenderer.invoke('extensions:install-oix-buffer', { fileName, bytes }),
-  uninstallUserExtension: (folderName: string) =>
-    ipcRenderer.invoke('extensions:uninstall-user-extension', folderName),
+  uninstallUserExtension: (payload: string | Record<string, unknown>) =>
+    ipcRenderer.invoke('extensions:uninstall-user-extension', payload),
   onExtensionsChanged: (callback: (payload: unknown) => void) => {
     const handler = (_event: unknown, payload: unknown) => callback(payload);
     ipcRenderer.on('extensions:changed', handler);

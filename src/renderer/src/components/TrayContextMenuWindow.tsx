@@ -140,6 +140,7 @@ export function TrayMenuCard({
   onDismiss,
 }: TrayMenuCardProps) {
   const [activeIndex, setActiveIndex] = useState<number>(-1);
+  const [hoveredActions, setHoveredActions] = useState<Record<string, string | null>>({});
 
   const sanitizedHtmlMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -154,6 +155,7 @@ export function TrayMenuCard({
 
   useEffect(() => {
     setActiveIndex(-1);
+    setHoveredActions({});
   }, [items]);
 
   useEffect(() => {
@@ -186,12 +188,31 @@ export function TrayMenuCard({
       }
       if (e.key === 'Enter' && activeIndex >= 0 && activeIndex < items.length) {
         e.preventDefault();
-        onSelect(items[activeIndex]);
+        const target = items[activeIndex];
+        if (target.actions && target.actions.length > 0) {
+          const hoveredId = hoveredActions[target.id];
+          const chosen =
+            target.actions.find((a) => a.id === hoveredId) ?? target.actions[0];
+          if (chosen) {
+            onSelect({
+              id: chosen.id,
+              extensionId: target.extensionId,
+              label: chosen.label,
+              icon: chosen.icon,
+              shortcut: chosen.shortcut,
+              command: chosen.command,
+              args: chosen.args,
+              danger: chosen.danger,
+            });
+          }
+          return;
+        }
+        onSelect(target);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeIndex, items, onDismiss, onSelect]);
+  }, [activeIndex, hoveredActions, items, onDismiss, onSelect]);
 
   return (
     <div
@@ -216,6 +237,106 @@ export function TrayMenuCard({
             typeof item.height === 'number' && Number.isFinite(item.height)
               ? Math.max(24, Math.min(96, Math.round(item.height)))
               : undefined;
+
+          if (Array.isArray(item.actions) && item.actions.length > 0) {
+            const hoveredActionId = hoveredActions[item.id] ?? null;
+            const hoveredAction =
+              item.actions.find((a) => a.id === hoveredActionId) ?? null;
+            const hoveredShortcutParts = hoveredAction?.shortcut
+              ? formatKeybindingParts(hoveredAction.shortcut, platform)
+              : [];
+
+            return (
+              <Fragment key={item.id}>
+                {showTopSep && (
+                  <div role="separator" className="my-1 mx-1.5 h-px bg-[var(--wb-border)]" />
+                )}
+                <div
+                  role="group"
+                  aria-label={item.label}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onMouseLeave={() => {
+                    setActiveIndex(-1);
+                    setHoveredActions((prevMap) => ({ ...prevMap, [item.id]: null }));
+                  }}
+                  className="w-full px-1.5 pt-1 pb-0.5 rounded-lg flex flex-col gap-1"
+                >
+                  <div className="w-full flex items-center justify-between gap-1">
+                    {item.actions.map((action) => {
+                      const isBtnHovered = hoveredActionId === action.id;
+                      const btnTooltip = action.shortcut
+                        ? `${action.label} (${action.shortcut})`
+                        : action.label;
+                      return (
+                        <button
+                          key={action.id}
+                          type="button"
+                          role="menuitem"
+                          title={btnTooltip}
+                          aria-label={btnTooltip}
+                          onMouseEnter={() =>
+                            setHoveredActions((prevMap) => ({ ...prevMap, [item.id]: action.id }))
+                          }
+                          onFocus={() =>
+                            setHoveredActions((prevMap) => ({ ...prevMap, [item.id]: action.id }))
+                          }
+                          onClick={() =>
+                            onSelect({
+                              id: action.id,
+                              extensionId: item.extensionId,
+                              label: action.label,
+                              icon: action.icon,
+                              shortcut: action.shortcut,
+                              command: action.command,
+                              args: action.args,
+                              danger: action.danger,
+                            })
+                          }
+                          className={`flex-1 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer outline-none border ${
+                            action.danger
+                              ? isBtnHovered
+                                ? 'bg-red-500/15 border-red-500/35 text-red-400'
+                                : 'bg-[var(--wb-surface)]/75 border-transparent text-red-400 hover:bg-red-500/15'
+                              : isBtnHovered
+                                ? 'bg-[var(--wb-accent-soft)] border-[var(--wb-accent)]/40 text-[var(--wb-accent)]'
+                                : 'bg-[var(--wb-surface)]/75 border-transparent text-[var(--wb-text-secondary)] hover:bg-[var(--wb-surface-hover)] hover:text-[var(--wb-text)]'
+                          }`}
+                        >
+                          <WorkbenchIcon name={action.icon} className="w-4 h-4 shrink-0" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="h-[20px] px-1 flex items-center justify-between gap-1.5 text-[11px] leading-none">
+                    <span
+                      className={`truncate transition-colors ${
+                        hoveredAction
+                          ? 'text-[var(--wb-text)] font-medium'
+                          : 'text-[var(--wb-text-muted)]'
+                      }`}
+                    >
+                      {hoveredAction ? hoveredAction.label : item.label}
+                    </span>
+                    {hoveredShortcutParts.length > 0 && (
+                      <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-mono text-[var(--wb-text-muted)]">
+                        {hoveredShortcutParts.map((part, pIdx) => (
+                          <kbd
+                            key={`${hoveredAction?.id}-k-${pIdx}`}
+                            className="px-1 py-[1px] rounded border border-[var(--wb-border)] bg-[var(--wb-surface)] text-[var(--wb-text-secondary)] leading-none"
+                          >
+                            {part}
+                          </kbd>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {showBottomSep && (
+                  <div role="separator" className="my-1 mx-1.5 h-px bg-[var(--wb-border)]" />
+                )}
+              </Fragment>
+            );
+          }
 
           return (
             <Fragment key={item.id}>

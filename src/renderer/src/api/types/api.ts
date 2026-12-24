@@ -47,6 +47,11 @@ import type {
   PyPipActionResponse,
   PyRunFileOptions,
   PyWebAggResponse,
+  RecordingIndicatorOptions,
+  ScreenRegionDisplayInfo,
+  ScreenRegionRect,
+  ScreenRegionSelectionOptions,
+  ScreenRegionSelectionResult,
 } from '../../../../preload/index.d';
 
 export type {
@@ -75,6 +80,11 @@ export type {
   PyPackageListResponse,
   PyPipActionResponse,
   PyRunFileOptions,
+  RecordingIndicatorOptions,
+  ScreenRegionDisplayInfo,
+  ScreenRegionRect,
+  ScreenRegionSelectionOptions,
+  ScreenRegionSelectionResult,
 };
 import type {
   MplLoadProgress,
@@ -131,6 +141,10 @@ export interface OboxEnvAPI {
     thumbnailHeight?: number;
   }): Promise<CaptureSourcesResponse>;
   captureScreen(options?: CaptureScreenOptions): Promise<CaptureScreenResponse>;
+  selectScreenRegion(
+    options?: ScreenRegionSelectionOptions,
+  ): Promise<ScreenRegionSelectionResult>;
+  setRecordingIndicator(options: RecordingIndicatorOptions): Promise<boolean>;
   saveBase64File(filePath: string, base64Data: string): Promise<{ ok: boolean; bytes?: number; error?: string }>;
   openExternal(uri: string): Promise<boolean>;
   openPath(targetPath: string): Promise<{ ok: boolean; error?: string }>;

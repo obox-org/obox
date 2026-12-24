@@ -72,6 +72,18 @@ html.tray-menu-window #root {
   color-scheme: normal !important;
 }
 
+html.screen-overlay-window,
+html.screen-overlay-window body,
+html.screen-overlay-window #root {
+  width: 100vw !important;
+  height: 100vh !important;
+  overflow: hidden !important;
+  background: transparent !important;
+  background-color: rgba(0, 0, 0, 0) !important;
+  background-image: none !important;
+  color-scheme: normal !important;
+}
+
 .font-mono,
 code,
 pre,
@@ -117,9 +129,9 @@ pre,
 }
 
 /* Liquid Glass theme engine (`theme.glass === true`, e.g. iOS 27 Liquid Glass) */
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window),
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) body,
-html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window) #root {
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window):not(.screen-overlay-window),
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window):not(.screen-overlay-window) body,
+html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):not(.tray-menu-window):not(.screen-overlay-window) #root {
   background-color: var(--wb-bg);
   background-image: var(--wb-glass-backdrop);
   background-attachment: fixed;

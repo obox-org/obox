@@ -2033,6 +2033,18 @@ impl EnvApi {
             error: None,
         }))
     }
+
+    /// Opens the fullscreen multi-monitor dimmed mask overlay so the user can drag-select a live
+    /// region directly on any display (or pick a whole display / all displays).
+    pub fn select_screen_region(&self, options: Value) -> Result<Value, String> {
+        host_rpc("env.selectScreenRegion", options)
+    }
+
+    /// Shows or hides a click-through dashed red recording border around the live recording region.
+    pub fn set_recording_indicator(&self, options: Value) -> Result<bool, String> {
+        let resp = host_rpc("env.setRecordingIndicator", options)?;
+        Ok(resp.get("ok").and_then(Value::as_bool).unwrap_or(true))
+    }
 }
 
 // ============================================================================
@@ -3090,6 +3102,21 @@ impl KeybindingsApi {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct TrayMenuActionItem {
+    pub id: String,
+    pub label: Value,
+    pub icon: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danger: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct TrayMenuItemRegistration {
     pub id: String,
     pub label: Value,
@@ -3097,6 +3124,7 @@ pub struct TrayMenuItemRegistration {
     pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<String>,
+    #[serde(default)]
     pub command: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<Value>>,
@@ -3112,6 +3140,8 @@ pub struct TrayMenuItemRegistration {
     pub custom_html: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<TrayMenuActionItem>>,
 }
 
 #[derive(Clone, Default)]

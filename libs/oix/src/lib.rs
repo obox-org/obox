@@ -586,6 +586,50 @@ pub fn install_oix_file(user_extensions_dir: &Path, oix_file_path: &Path) -> Oix
     }
 }
 
+fn cleanup_user_root_trash(resolved_base: &Path) {
+    let trash_dir = resolved_base.join(".trash");
+    if !trash_dir.exists() {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(&trash_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let _ = fs::remove_dir_all(&p);
+            } else {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+    if let Ok(mut remaining) = fs::read_dir(&trash_dir) {
+        if remaining.next().is_none() {
+            let _ = fs::remove_dir(&trash_dir);
+        }
+    }
+}
+
+fn move_uninstalled_dir_to_trash(resolved_base: &Path, safe_folder: &str, target_dir: &Path) -> bool {
+    let trash_dir = resolved_base.join(".trash");
+    if fs::create_dir_all(&trash_dir).is_err() {
+        return false;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for attempt in 0..8u32 {
+        let dest = trash_dir.join(format!("{safe_folder}.{stamp}.{attempt}.removed"));
+        if !dest.exists() {
+            if fs::rename(target_dir, &dest).is_ok() {
+                let _ = fs::remove_dir_all(&dest);
+                return true;
+            }
+            break;
+        }
+    }
+    false
+}
+
 pub fn uninstall_user_extension(
     user_extensions_dir: &Path,
     extension_id_or_folder: &str,
@@ -599,11 +643,31 @@ pub fn uninstall_user_extension(
     }
     let resolved_base = fs::canonicalize(user_extensions_dir)
         .unwrap_or_else(|_| user_extensions_dir.to_path_buf());
+    cleanup_user_root_trash(&resolved_base);
     let Some(target_dir) = safe_join_within(&resolved_base, &safe_folder) else {
         return Err("非法的卸载路径。".to_string());
     };
     if target_dir.exists() {
-        fs::remove_dir_all(&target_dir).map_err(|e| format!("卸载扩展目录失败：{e}"))?;
+        let mut last_err: Option<std::io::Error> = None;
+        for attempt in 0..5u32 {
+            match fs::remove_dir_all(&target_dir) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 4 {
+                        std::thread::sleep(std::time::Duration::from_millis(80));
+                    }
+                }
+            }
+        }
+        // On Windows, if a native binary (.dll/.pyd) is still mapped in-process, NTFS still permits
+        // renaming the folder into hidden `.trash` (skipped by extension scanners) so uninstall takes effect immediately.
+        if move_uninstalled_dir_to_trash(&resolved_base, &safe_folder, &target_dir) {
+            return Ok(());
+        }
+        if let Some(e) = last_err {
+            return Err(format!("卸载扩展目录失败：{e}"));
+        }
     }
     Ok(())
 }

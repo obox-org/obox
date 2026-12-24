@@ -98,6 +98,7 @@ function registerChildWindowHandlers(deps: RegisterIpcDeps): void {
       asRecord<{
         id?: string;
         title?: string;
+        iconDataUrl?: string;
         alwaysOnTop?: boolean;
         action?: 'minimize' | 'maximize' | 'unmaximize';
       }>(rawPayload),

@@ -95,6 +95,8 @@ function isDefaultShellTitle(rawTitle: unknown): boolean {
 export function createChildWindowManager(deps: {
   app: ElectronModule['app'];
   BrowserWindow: ElectronModule['BrowserWindow'];
+  nativeImage?: ElectronModule['nativeImage'];
+  defaultIcon?: import('../types').ElectronNativeImage | string;
   preloadPath: string;
   rendererHtmlPath: string;
   getMainWindow: () => ElectronBrowserWindow | null;
@@ -103,6 +105,23 @@ export function createChildWindowManager(deps: {
   const childWindows = new Map<string, ElectronBrowserWindow>();
   const floatingProcesses = new Map<string, ChildProcess>();
   const windowBindings = new WeakMap<ElectronBrowserWindow, RecyclableChildBinding>();
+
+  const resolveWindowIcon = (iconDataUrl?: string) => {
+    if (
+      iconDataUrl &&
+      typeof iconDataUrl === 'string' &&
+      iconDataUrl.startsWith('data:image/') &&
+      deps.nativeImage
+    ) {
+      try {
+        const img = deps.nativeImage.createFromDataURL(iconDataUrl);
+        if (img && !img.isEmpty()) return img;
+      } catch {
+        // Fall through to default icon
+      }
+    }
+    return deps.defaultIcon;
+  };
 
   let pooledWindow: ElectronBrowserWindow | null = null;
   let poolIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -207,6 +226,8 @@ export function createChildWindowManager(deps: {
     const minHeight = opts.minHeight ?? 240;
 
     win.setTitle(nextTitle);
+    const resolvedIcon = resolveWindowIcon(opts.iconDataUrl);
+    if (resolvedIcon) win.setIcon?.(resolvedIcon);
     win.setResizable?.(opts.resizable ?? true);
     win.setMinimumSize?.(minWidth, minHeight);
     if (typeof opts.x === 'number' && typeof opts.y === 'number') {
@@ -279,6 +300,10 @@ export function createChildWindowManager(deps: {
           if (existingBinding) existingBinding.title = opts.title.trim();
           existing.setTitle(opts.title.trim());
         }
+        if (opts.iconDataUrl) {
+          const iconImg = resolveWindowIcon(opts.iconDataUrl);
+          if (iconImg) existing.setIcon?.(iconImg);
+        }
         if (existing.isMinimized?.()) existing.restore?.();
         if (!existing.isVisible()) existing.show();
         existing.focus();
@@ -286,6 +311,7 @@ export function createChildWindowManager(deps: {
       }
 
       const desiredTitle = (opts.title || opts.appId || 'obox').trim();
+      const resolvedIcon = resolveWindowIcon(opts.iconDataUrl);
 
       const canRecycle = !opts.modal && !opts.frame && !opts.url && !opts.html;
       let child = canRecycle ? takePooledWindow(windowId, opts) : null;
@@ -295,6 +321,7 @@ export function createChildWindowManager(deps: {
         const mainWindow = deps.getMainWindow();
         child = new deps.BrowserWindow({
           title: desiredTitle,
+          ...(resolvedIcon ? { icon: resolvedIcon } : {}),
           width: opts.width ?? 860,
           height: opts.height ?? 600,
           minWidth: opts.minWidth ?? 360,
@@ -435,6 +462,7 @@ export function createChildWindowManager(deps: {
     update(payload: {
       id?: string;
       title?: string;
+      iconDataUrl?: string;
       alwaysOnTop?: boolean;
       action?: 'minimize' | 'maximize' | 'unmaximize';
     }): boolean {
@@ -450,6 +478,10 @@ export function createChildWindowManager(deps: {
         const binding = windowBindings.get(win);
         if (binding) binding.title = trimmedTitle;
         win.setTitle(trimmedTitle);
+      }
+      if (typeof payload.iconDataUrl === 'string' && payload.iconDataUrl.startsWith('data:image/')) {
+        const iconImg = resolveWindowIcon(payload.iconDataUrl);
+        if (iconImg) win.setIcon?.(iconImg);
       }
       if (typeof payload.alwaysOnTop === 'boolean') win.setAlwaysOnTop(payload.alwaysOnTop);
       if (payload.action === 'minimize') win.minimize();

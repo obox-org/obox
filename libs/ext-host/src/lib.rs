@@ -1086,6 +1086,60 @@ unsafe extern "C" fn host_call_trampoline(
                     json!({ "ok": true })
                 }
             }
+            "env.selectScreenRegion" => {
+                if std::env::var("OBOX_HOST_BRIDGE_URL").is_ok() {
+                    call_internal_host_bridge_with_timeout(
+                        "POST",
+                        "/env/select-screen-region",
+                        Some(&params),
+                        300,
+                    )
+                } else {
+                    json!({
+                        "ok": false,
+                        "canceled": true,
+                        "error": "Screen region selection overlay requires Electron main bridge."
+                    })
+                }
+            }
+            "env.setRecordingIndicator" => {
+                if std::env::var("OBOX_HOST_BRIDGE_URL").is_ok() {
+                    call_internal_host_bridge("POST", "/env/recording-indicator", Some(&params))
+                } else {
+                    state.host_calls.push(NativeHostCall {
+                        method: method.clone(),
+                        params_json: params_str.clone(),
+                    });
+                    json!({ "ok": true })
+                }
+            }
+            "env.clipboard.writeImage" => {
+                if std::env::var("OBOX_HOST_BRIDGE_URL").is_ok() {
+                    call_internal_host_bridge("POST", "/env/clipboard-write-image", Some(&params))
+                } else {
+                    state.host_calls.push(NativeHostCall {
+                        method: method.clone(),
+                        params_json: params_str.clone(),
+                    });
+                    json!({ "ok": true })
+                }
+            }
+            "window.showSaveDialog" => {
+                if std::env::var("OBOX_HOST_BRIDGE_URL").is_ok() {
+                    call_internal_host_bridge_with_timeout(
+                        "POST",
+                        "/env/show-save-dialog",
+                        Some(&params),
+                        300,
+                    )
+                } else {
+                    state.host_calls.push(NativeHostCall {
+                        method: method.clone(),
+                        params_json: params_str.clone(),
+                    });
+                    json!({ "ok": false, "canceled": true })
+                }
+            }
 
             // ---------------- Debug Runtime Metrics ----------------
             "debug.getRuntimeMetrics" => json!({

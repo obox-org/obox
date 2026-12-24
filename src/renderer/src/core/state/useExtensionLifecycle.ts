@@ -497,6 +497,9 @@ function replayNativeHostCalls(
       case 'env.launchMstsc':
         void oboxApi.env.launchMstsc(params as never);
         break;
+      case 'env.setRecordingIndicator':
+        void oboxApi.env.setRecordingIndicator(params as never);
+        break;
 
       // ---------------- Apps & Themes ----------------
       case 'apps.open': {
@@ -597,19 +600,35 @@ function replayNativeHostCalls(
 
       // ---------------- Tray Menu ----------------
       case 'tray.registerMenuItem': {
-        const command = String(params.command ?? '');
-        const id = String(params.id ?? `${extId}:tray:${command}`);
-        if (command) {
+        const command = typeof params.command === 'string' ? params.command : '';
+        const rawActions = Array.isArray(params.actions) ? params.actions : [];
+        const actions = rawActions
+          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+          .map((a, idx) => ({
+            id: String(a.id ?? `${extId}:tray-act:${idx}`),
+            label:
+              typeof a.label === 'string' || (a.label && typeof a.label === 'object')
+                ? (a.label as TrayMenuContribution['label'])
+                : String(a.command ?? ''),
+            icon: String(a.icon ?? 'Circle'),
+            shortcut: typeof a.shortcut === 'string' ? a.shortcut : undefined,
+            command: String(a.command ?? ''),
+            args: Array.isArray(a.args) ? a.args : undefined,
+            danger: Boolean(a.danger),
+          }))
+          .filter((a) => Boolean(a.command));
+        const id = String(params.id ?? `${extId}:tray:${command || 'bar'}`);
+        if (command || actions.length > 0) {
           handles.trayDisposables.get(id)?.dispose();
           const item: TrayMenuContribution = {
             id,
             label:
               typeof params.label === 'string' || (params.label && typeof params.label === 'object')
                 ? (params.label as TrayMenuContribution['label'])
-                : command,
+                : command || id,
             icon: typeof params.icon === 'string' ? params.icon : undefined,
             shortcut: typeof params.shortcut === 'string' ? params.shortcut : undefined,
-            command,
+            command: command || undefined,
             args: Array.isArray(params.args) ? params.args : undefined,
             order: typeof params.order === 'number' ? params.order : 50,
             separatorBefore: Boolean(params.separatorBefore),
@@ -617,6 +636,7 @@ function replayNativeHostCalls(
             danger: Boolean(params.danger),
             customHtml: typeof params.customHtml === 'string' ? params.customHtml : undefined,
             height: typeof params.height === 'number' ? params.height : undefined,
+            actions: actions.length > 0 ? actions : undefined,
             extensionId: extId,
           };
           const disp = oboxApi.tray.registerMenuItem(item);

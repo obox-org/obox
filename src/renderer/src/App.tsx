@@ -9,6 +9,7 @@ import { NotificationCenterWindow } from './components/NotificationCenterWindow'
 import { OboxApiOverlays } from './components/OboxApiOverlays';
 import { QuickLauncherBar } from './components/QuickLauncherBar';
 import { SandboxMicroApp } from './components/SandboxMicroApp';
+import { RecordingFrameWindow, ScreenOverlayWindow } from './components/ScreenOverlayWindow';
 import { StatusBar } from './components/StatusBar';
 import { SystemTrayDock } from './components/SystemTrayDock';
 import { TitleBar } from './components/TitleBar';
@@ -17,6 +18,7 @@ import { WindowManager } from './components/WindowManager';
 import { WorkbenchProvider, useWorkbench } from './core/ExtensionHost';
 import { usePaletteActions } from './core/hooks/usePaletteActions';
 import { WorkbenchIcon } from './core/iconRegistry';
+import { renderIconToPngDataUrl } from './core/iconToDataUrl';
 
 /**
  * Standalone top-level window view when Electron opens an independent floating window process
@@ -31,10 +33,22 @@ function ChildAppWindowShell({
   windowId?: string;
   initialTitle?: string;
 }) {
-  const { registeredApps, activeTheme, locale, electronBridge, getExtensionContext, rt, t } =
-    useWorkbench();
+  const {
+    registeredApps,
+    extensions,
+    activeTheme,
+    locale,
+    electronBridge,
+    getExtensionContext,
+    rt,
+    t,
+  } = useWorkbench();
   const entry = registeredApps.find((item) => item.app.id === appId);
   const app = entry?.app;
+  const parentExt = entry
+    ? extensions.find((rec) => rec.manifest.id === entry.extensionId)
+    : undefined;
+  const resolvedIcon = app?.icon || parentExt?.manifest.icon || 'AppWindow';
   const extContext = entry ? getExtensionContext(entry.extensionId) : null;
   const windowTitle = (app ? rt(app.name) : initialTitle) || appId;
 
@@ -43,12 +57,34 @@ function ChildAppWindowShell({
 
   useEffect(() => {
     document.title = windowTitle;
-    if (windowId && electronBridge.isElectron) {
-      void electronBridge
-        .updateChildWindow({ id: windowId, title: windowTitle })
-        .catch(() => {});
-    }
-  }, [electronBridge, windowId, windowTitle]);
+    let cancelled = false;
+    void renderIconToPngDataUrl(resolvedIcon, { accentColor: activeTheme.tokens.accent }).then(
+      (iconDataUrl) => {
+        if (cancelled) return;
+        if (iconDataUrl) {
+          let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+          if (!link) {
+            link = document.createElement('link');
+            link.rel = 'icon';
+            document.head.appendChild(link);
+          }
+          link.href = iconDataUrl;
+        }
+        if (windowId && electronBridge.isElectron) {
+          void electronBridge
+            .updateChildWindow({
+              id: windowId,
+              title: windowTitle,
+              ...(iconDataUrl ? { iconDataUrl } : {}),
+            })
+            .catch(() => {});
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTheme.tokens.accent, electronBridge, resolvedIcon, windowId, windowTitle]);
 
   useEffect(() => {
     void electronBridge
@@ -78,9 +114,10 @@ function ChildAppWindowShell({
         className="h-9 shrink-0 px-3 flex items-center justify-between gap-2 bg-[var(--wb-titlebar)] border-b border-[var(--wb-border)] select-none electron-drag"
       >
         <div className="flex items-center gap-2 min-w-0">
-          {app && (
-            <WorkbenchIcon name={app.icon} className="w-4 h-4 text-[var(--wb-accent)] shrink-0" />
-          )}
+          <WorkbenchIcon
+            name={resolvedIcon}
+            className="w-4 h-4 text-[var(--wb-accent)] shrink-0"
+          />
           <span className="text-xs font-semibold truncate">{windowTitle}</span>
         </div>
 
@@ -202,6 +239,12 @@ function OboxWorkbenchShell() {
     if (locationHash === '#launcher') return { type: 'launcher' as const };
     if (locationHash === '#notification') return { type: 'notification' as const };
     if (locationHash === '#tray-menu') return { type: 'tray-menu' as const };
+    if (locationHash === '#record-frame' || locationHash.startsWith('#record-frame?')) {
+      return { type: 'record-frame' as const };
+    }
+    if (locationHash === '#screen-overlay' || locationHash.startsWith('#screen-overlay?')) {
+      return { type: 'screen-overlay' as const };
+    }
     if (locationHash.startsWith('#window?')) {
       const params = new URLSearchParams(locationHash.slice('#window?'.length));
       const appId = params.get('appId');
@@ -235,6 +278,14 @@ function OboxWorkbenchShell() {
 
   if (routeMode.type === 'tray-menu') {
     return <TrayContextMenuWindow />;
+  }
+
+  if (routeMode.type === 'screen-overlay') {
+    return <ScreenOverlayWindow />;
+  }
+
+  if (routeMode.type === 'record-frame') {
+    return <RecordingFrameWindow />;
   }
 
   if (routeMode.type === 'child') {

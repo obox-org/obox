@@ -53,6 +53,8 @@ export function createEnvNamespace(host: OboxHostBridge) {
           : undefined,
       ),
     captureScreen: (options) => host.electronBridge.captureScreen(options),
+    selectScreenRegion: (options) => host.electronBridge.selectScreenRegion(options),
+    setRecordingIndicator: (options) => host.electronBridge.setRecordingIndicator(options),
     saveBase64File: async (filePath: string, base64Data: string) => ({
       ok: await host.electronBridge.fsWriteBase64File(filePath, base64Data),
     }),

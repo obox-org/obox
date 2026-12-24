@@ -44,6 +44,12 @@ import {
 } from './windows/childWindowManager';
 import { createLauncherWindowManager } from './windows/launcherWindowManager';
 import { createNotificationWindowManager } from './windows/notificationWindowManager';
+import {
+  createScreenOverlayManager,
+  type RecordingIndicatorOptions,
+  type ScreenRegionSelectionOptions,
+  type ScreenRegionSelectionResult,
+} from './windows/screenOverlayWindow';
 
 export { scanExtensionsDirectoryOnDisk } from './extensions/scanner';
 export type { RawScannedExtensionEntry } from './types';
@@ -484,6 +490,8 @@ async function bootstrapFloatingWindowProcess(
   const childManager = createChildWindowManager({
     app,
     BrowserWindow,
+    nativeImage: electron.nativeImage,
+    defaultIcon: icons.appIconImage ?? icons.appIconPath ?? undefined,
     preloadPath,
     rendererHtmlPath,
     getMainWindow: () => floatingWin,
@@ -521,6 +529,26 @@ async function bootstrapFloatingWindowProcess(
     onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
   });
 
+  const screenOverlayManager = createScreenOverlayManager({
+    app,
+    BrowserWindow,
+    screen: electron.screen,
+    preloadPath,
+    rendererHtmlPath,
+  });
+
+  const writeClipboardImageFromDataUrl = (rawDataUrl: string): boolean => {
+    const raw = String(rawDataUrl ?? '').trim();
+    if (!raw || !electron.nativeImage || typeof clipboard.writeImage !== 'function') {
+      return false;
+    }
+    const dataUrl = raw.startsWith('data:') ? raw : `data:image/png;base64,${raw}`;
+    const img = electron.nativeImage.createFromDataURL(dataUrl);
+    if (!img || img.isEmpty()) return false;
+    clipboard.writeImage(img);
+    return true;
+  };
+
   updateInternalHostBridgeOptions({
     app,
     systemExtensionsDir,
@@ -528,10 +556,19 @@ async function bootstrapFloatingWindowProcess(
     onShowNotification: (opts) =>
       notificationManager.show(opts as unknown as DesktopNotificationOptions),
     onCloseNotification: (id) => notificationManager.close(id),
+    onSelectScreenRegion: async (opts) =>
+      (await screenOverlayManager.selectRegion(
+        opts as unknown as ScreenRegionSelectionOptions,
+      )) as unknown as Record<string, unknown>,
+    onSetRecordingIndicator: (opts) =>
+      screenOverlayManager.setRecordingIndicator(opts as unknown as RecordingIndicatorOptions),
+    onWriteClipboardImage: writeClipboardImageFromDataUrl,
+    onShowSaveDialog: (opts) => dialog.showSaveDialog(opts ?? {}),
   });
 
   const cleanupAndQuit = () => {
     memoryReclaim.dispose();
+    screenOverlayManager.destroy();
     notificationManager.destroy();
     childManager.destroyAll();
     sqliteManager.dispose();
@@ -579,6 +616,15 @@ async function bootstrapFloatingWindowProcess(
     onCloseNotification: (id) => notificationManager.close(id),
     onResizeNotificationWindow: (w, h) => notificationManager.resize(w, h),
     onDispatchNotificationAction: (event) => notificationManager.dispatchAction(event),
+    onSelectScreenRegion: async (opts) =>
+      (await screenOverlayManager.selectRegion(
+        opts as unknown as ScreenRegionSelectionOptions,
+      )) as unknown as Record<string, unknown>,
+    onCompleteScreenRegion: (payload) =>
+      screenOverlayManager.completeSelection(payload as unknown as ScreenRegionSelectionResult),
+    onCancelScreenRegion: (sessionId) => screenOverlayManager.cancelSelection(sessionId),
+    onSetRecordingIndicator: (opts) =>
+      screenOverlayManager.setRecordingIndicator(opts as unknown as RecordingIndicatorOptions),
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
     setUserExtensionsDir: (dir: string) => {
@@ -596,6 +642,20 @@ async function bootstrapFloatingWindowProcess(
     return !trimmed || trimmed === 'obox' || trimmed.startsWith('obox —') || trimmed.startsWith('obox -');
   };
 
+  let resolvedFloatingIcon: import('./types').ElectronNativeImage | string | undefined =
+    icons.appIconImage ?? icons.appIconPath ?? undefined;
+  if (
+    typeof floatingOpts.iconDataUrl === 'string' &&
+    floatingOpts.iconDataUrl.startsWith('data:image/')
+  ) {
+    try {
+      const customImg = electron.nativeImage.createFromDataURL(floatingOpts.iconDataUrl);
+      if (customImg && !customImg.isEmpty()) resolvedFloatingIcon = customImg;
+    } catch {
+      // Keep default icon
+    }
+  }
+
   floatingWin = new BrowserWindow({
     title: desiredFloatingTitle,
     width: floatingOpts.width ?? 860,
@@ -612,9 +672,7 @@ async function bootstrapFloatingWindowProcess(
       : {}),
     backgroundColor: '#121417',
     show: true,
-    ...(icons.appIconImage || icons.appIconPath
-      ? { icon: icons.appIconImage ?? icons.appIconPath }
-      : {}),
+    ...(resolvedFloatingIcon ? { icon: resolvedFloatingIcon } : {}),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -705,6 +763,15 @@ async function bootstrapFloatingWindowProcess(
         desiredFloatingTitle = msg.payload.title.trim();
         floatingWin.setTitle(desiredFloatingTitle);
       }
+      const nextIconUrl = (msg.payload as { iconDataUrl?: string }).iconDataUrl;
+      if (typeof nextIconUrl === 'string' && nextIconUrl.startsWith('data:image/')) {
+        try {
+          const customImg = electron.nativeImage.createFromDataURL(nextIconUrl);
+          if (customImg && !customImg.isEmpty()) floatingWin.setIcon?.(customImg);
+        } catch {
+          // Ignore icon update error
+        }
+      }
       if (typeof msg.payload.alwaysOnTop === 'boolean') {
         floatingWin.setAlwaysOnTop(msg.payload.alwaysOnTop);
       }
@@ -794,6 +861,8 @@ export async function bootstrapOboxMain(): Promise<void> {
   const childManager = createChildWindowManager({
     app,
     BrowserWindow,
+    nativeImage: electron.nativeImage,
+    defaultIcon: icons.appIconImage ?? icons.appIconPath ?? undefined,
     preloadPath,
     rendererHtmlPath,
     getMainWindow: () => mainWindow,
@@ -829,6 +898,26 @@ export async function bootstrapOboxMain(): Promise<void> {
     onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
   });
 
+  const screenOverlayManager = createScreenOverlayManager({
+    app,
+    BrowserWindow,
+    screen,
+    preloadPath,
+    rendererHtmlPath,
+  });
+
+  const writeClipboardImageFromDataUrl = (rawDataUrl: string): boolean => {
+    const raw = String(rawDataUrl ?? '').trim();
+    if (!raw || !electron.nativeImage || typeof clipboard.writeImage !== 'function') {
+      return false;
+    }
+    const dataUrl = raw.startsWith('data:') ? raw : `data:image/png;base64,${raw}`;
+    const img = electron.nativeImage.createFromDataURL(dataUrl);
+    if (!img || img.isEmpty()) return false;
+    clipboard.writeImage(img);
+    return true;
+  };
+
   updateInternalHostBridgeOptions({
     app,
     systemExtensionsDir,
@@ -836,6 +925,14 @@ export async function bootstrapOboxMain(): Promise<void> {
     onShowNotification: (opts) =>
       notificationManager.show(opts as unknown as DesktopNotificationOptions),
     onCloseNotification: (id) => notificationManager.close(id),
+    onSelectScreenRegion: async (opts) =>
+      (await screenOverlayManager.selectRegion(
+        opts as unknown as ScreenRegionSelectionOptions,
+      )) as unknown as Record<string, unknown>,
+    onSetRecordingIndicator: (opts) =>
+      screenOverlayManager.setRecordingIndicator(opts as unknown as RecordingIndicatorOptions),
+    onWriteClipboardImage: writeClipboardImageFromDataUrl,
+    onShowSaveDialog: (opts) => dialog.showSaveDialog(opts ?? {}),
   });
 
   const webServerManager = createWebServerManager({
@@ -871,6 +968,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     memoryReclaim.dispose();
     shortcutManager.dispose();
     webServerManager.dispose();
+    screenOverlayManager.destroy();
     notificationManager.destroy();
     childManager.destroyAll();
     sqliteManager.dispose();
@@ -1078,6 +1176,15 @@ export async function bootstrapOboxMain(): Promise<void> {
     onResizeTrayMenu: (w, h) => trayManager.resizeMenu(w, h),
     onTriggerTrayMenuItem: (id) => trayManager.triggerItem(id),
     onHideTrayMenu: () => trayManager.hideMenu(),
+    onSelectScreenRegion: async (opts) =>
+      (await screenOverlayManager.selectRegion(
+        opts as unknown as ScreenRegionSelectionOptions,
+      )) as unknown as Record<string, unknown>,
+    onCompleteScreenRegion: (payload) =>
+      screenOverlayManager.completeSelection(payload as unknown as ScreenRegionSelectionResult),
+    onCancelScreenRegion: (sessionId) => screenOverlayManager.cancelSelection(sessionId),
+    onSetRecordingIndicator: (opts) =>
+      screenOverlayManager.setRecordingIndicator(opts as unknown as RecordingIndicatorOptions),
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
     setUserExtensionsDir: (dir: string) => {

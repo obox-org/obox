@@ -287,7 +287,22 @@ def _save_fig_png_fast(fig, dpi):
     return buf.getvalue()
 
 
-def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn=False):
+def _encode_canvas_png_fast(canvas):
+    """Fast compress_level=1 PNG encoder for silky interactive pan/zoom updates."""
+    try:
+        rgba = canvas.buffer_rgba()
+        from PIL import Image as _PilImage
+        img = _PilImage.fromarray(rgba, mode="RGBA")
+        bio = io.BytesIO()
+        img.save(bio, format="PNG", compress_level=1)
+        return bio.getvalue()
+    except Exception:
+        bio = io.BytesIO()
+        canvas.print_png(bio)
+        return bio.getvalue()
+
+
+def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn=False, fast_interactive=False):
     """Collects WebAgg socket output and resolves pending draw/refresh frames without dropping frames."""
     msgs = ws.drain()
     needs_refresh = force_frame or any(
@@ -297,6 +312,27 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn
         for m in msgs
     )
     has_binary = any(m.get("kind") == "binary" and m.get("data") for m in msgs)
+
+    if fast_interactive and needs_refresh and not has_binary:
+        try:
+            if not already_drawn:
+                # Render the Agg buffer directly without triggering slow default level-6 PNG encoding
+                from matplotlib.backends.backend_agg import FigureCanvasAgg as _AggCanvas
+                _AggCanvas.draw(canvas)
+            png_bytes = _encode_canvas_png_fast(canvas)
+            if png_bytes:
+                ws.drain()
+                msgs.append({"kind": "json", "data": {"type": "image_mode", "mode": "full"}})
+                msgs.append(
+                    {
+                        "kind": "binary",
+                        "mime": "image/png",
+                        "data": base64.b64encode(png_bytes).decode("ascii"),
+                    }
+                )
+                has_binary = True
+        except Exception:
+            has_binary = False
 
     if needs_refresh and not has_binary:
         if force_frame:
@@ -329,11 +365,7 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn
                 msgs.extend(ws.drain())
             has_binary = any(m.get("kind") == "binary" and m.get("data") for m in msgs)
             if not has_binary:
-                buf = canvas.get_diff_image()
-                if not buf:
-                    bio = io.BytesIO()
-                    canvas.print_png(bio)
-                    buf = bio.getvalue()
+                buf = _encode_canvas_png_fast(canvas)
                 if buf:
                     msgs.append({"kind": "json", "data": {"type": "image_mode", "mode": "full"}})
                     msgs.append(
@@ -373,7 +405,7 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn
             for m in filtered
         )
         if not has_mode:
-            cur_mode = "full" if force_frame else str(getattr(canvas, "_current_image_mode", "full") or "full")
+            cur_mode = "full" if (force_frame or fast_interactive) else str(getattr(canvas, "_current_image_mode", "full") or "full")
             if cur_mode not in ("full", "diff"):
                 cur_mode = "full"
             filtered.insert(0, {"kind": "json", "data": {"type": "image_mode", "mode": cur_mode}})
@@ -540,7 +572,8 @@ def _apply_2d_wheel_zoom(manager, canvas, fig, event):
         xdata, ydata = inv.transform((x_disp, y_disp))
         x0, x1 = target_ax.get_xlim()
         y0, y1 = target_ax.get_ylim()
-        scale = 0.84 if step > 0 else 1.19
+        clamped_step = max(-12.0, min(12.0, step))
+        scale = 0.86 ** clamped_step
         new_x0 = xdata - (xdata - x0) * scale
         new_x1 = xdata + (x1 - xdata) * scale
         new_y0 = ydata - (ydata - y0) * scale
@@ -610,7 +643,15 @@ def _handle_event(cmd):
             _apply_2d_wheel_zoom(manager, canvas, fig, event)
 
     force_frame = ev_type in ("refresh", "resize")
-    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame, already_drawn=False)
+    fast_interactive = ev_type in ("motion_notify", "scroll", "button_release")
+    messages = _flush_webagg_messages(
+        manager,
+        canvas,
+        ws,
+        force_frame=force_frame,
+        already_drawn=False,
+        fast_interactive=fast_interactive,
+    )
     css_w, css_h, dpr = _canvas_metrics(canvas)
 
     return {
