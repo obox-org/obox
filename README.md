@@ -49,7 +49,12 @@
 - **右下角桌面提醒 API (`obox.window.showNotification`)**：支持透明无边框桌面右下角弹窗提醒，既支持**固定结构化格式**（标题、副标题、正文、语气色条、操作按钮），也支持**自定义 HTML 界面**（`customHtml` + `window.oboxNotification` 交互桥），已在 `@obox/api`、HTML/Vite 沙箱、Rust SDK 与 Python SDK 全量支持。
 - **Vite 编译前端支持**：微应用扩展可直接用 Vue 3 / React / Svelte + Vite 编译输出 `dist/`（`entry: "dist/index.html"`），加载时由本机环回静态资源服务自动加载 `dist/assets/*.js`、`*.css` 等全部静态资源，并自动注入 `window.obox` 与 `--wb-*` 主题变量。
 
-### 7. 极致内存控制与三端扩展生态
+### 7. 内置超低内存 Web 服务系统扩展 (`web.obox`)
+- 集成于 `extensions/web/`（打包为 `web.obox`），**仅显示在底部状态栏**，点击一键启动、再次点击立即关闭并回收连接与内存，图标颜色随状态切换（已停止/运行中/切换中/异常），鼠标悬停可查看当前状态与监听地址。
+- **设置 → Web 服务**：支持自定义监听 `Host`（默认 `127.0.0.1`，可设为 `0.0.0.0`）与端口（默认 `18080`）。
+- 浏览器访问后可将全部已启用的微前端应用改为**网页模态框**打开，所有业务调用（SQLite3、内置 Python、代理网络请求、单轮 AI、原生 Rust/Python 扩展命令、桌面提醒等）均由 Electron 后台主进程执行，并提供会话令牌与同源校验保护。
+
+### 8. 极致内存控制与三端扩展生态
 - 严格限制 V8 堆内存上限、启用独立窗口复用、离屏图片/Canvas 释放、状态缓存裁剪与长列表虚拟化。
 - 独立无边框透明快捷搜索窗（`#launcher`），支持可插拔搜索提供者与微应用扩展：
   - 待办微应用（Rust + Vue 3 + Vite + SQLite3）：[`obox-org/todo`](https://github.com/obox-org/todo/releases)
@@ -78,8 +83,8 @@ npm run build
 
 ## 目录说明
 
-- `extensions/`：仅包含三个核心系统扩展（`apps`、`extensions`、`settings`，`author: "obox"`）；所有用户扩展通过独立仓库开发并打包为 `.oix` 安装至 `~/obox/extensions/`。
-- `src/main/`：Electron 主进程（窗口、托盘、代理引擎 `netProxy.ts`、单轮 AI 服务 `aiService.ts`、Python 3.14t + `pip` 桥接 `pyRuntime.ts`、本机环回鉴权桥 `internalBridge.ts`）。
+- `extensions/`：仅包含四个核心系统扩展（`apps`、`extensions`、`settings`、`web`，`author: "obox"`）；所有用户扩展通过独立仓库开发并打包为 `.oix` 安装至 `~/obox/extensions/`。
+- `src/main/`：Electron 主进程（窗口、托盘、代理引擎 `netProxy.ts`、单轮 AI 服务 `aiService.ts`、Python 3.14t + `pip` 桥接 `pyRuntime.ts`、内置 Web 服务 `webServer.ts`、本机环回鉴权桥 `internalBridge.ts`）。
 - `src/renderer/src/api/`：`@obox/api` 完整前端扩展 SDK。
 - `libs/ext-sdk/` & `libs/ext-host/`：Rust 扩展 SDK 与原生宿主动态库加载器。
 - `python/obox_ext_sdk.py`：Python 扩展 SDK。

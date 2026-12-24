@@ -246,6 +246,17 @@ export interface OboxElectronAPI {
     dbName?: string;
   }) => Promise<DbGetResponse>;
   dbClose: (payload: { extensionId: string; dbName?: string }) => Promise<DbCloseResponse>;
+
+  // Built-in Web Service System Extension (`web.obox`)
+  webServerGetStatus: () => Promise<WebServerStatus>;
+  webServerStart: (options?: WebServerStartOptions) => Promise<WebServerStatus>;
+  webServerStop: () => Promise<WebServerStatus>;
+  webServerToggle: (options?: WebServerStartOptions) => Promise<WebServerStatus>;
+  webServerSyncState: (state: WebServerSyncedState) => Promise<boolean>;
+  onWebServerStatusChange: (callback: (status: WebServerStatus) => void) => () => void;
+  onWebServerSettingUpdated: (
+    callback: (payload: { key: string; value: unknown }) => void,
+  ) => () => void;
 }
 
 export interface DebugProcessMetrics {
@@ -779,6 +790,35 @@ export interface MstscLaunchResult {
   address?: string;
   rdpFile?: string;
   error?: string;
+}
+
+export type WebServerState = 'stopped' | 'starting' | 'running' | 'stopping' | 'error';
+
+export interface WebServerStatus {
+  state: WebServerState;
+  running: boolean;
+  host: string;
+  port: number;
+  url: string | null;
+  startedAt: number | null;
+  error?: string;
+}
+
+export interface WebServerStartOptions {
+  host?: string;
+  port?: number;
+}
+
+export interface WebServerSyncedState {
+  locale?: string;
+  theme?: {
+    themeId: string;
+    themeType: 'dark' | 'light';
+    glass?: boolean;
+    tokens: Record<string, string>;
+  };
+  disabledExtensionIds?: string[];
+  settings?: Record<string, unknown>;
 }
 
 declare global {

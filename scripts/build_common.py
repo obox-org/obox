@@ -30,9 +30,9 @@ COMPILED_EXT_DIR = ROOT_DIR / "build" / "ext-compiled"
 OIX_OUTPUT_DIR = ROOT_DIR / "dist-oix"
 USER_INSTALL_DIR = Path.home() / "obox" / "extensions"
 
-# Only Apps Hub, Extension Manager, and Settings (with Obsidian Slate & Paper Studio themes)
-# are System Extensions. Every other extension is a User Extension.
-SYSTEM_EXTENSION_NAMES: frozenset[str] = frozenset({"apps", "extensions", "settings"})
+# Only Apps Hub, Extension Manager, Settings (with Obsidian Slate & Paper Studio themes),
+# and Web Server are System Extensions. Every other extension is a User Extension.
+SYSTEM_EXTENSION_NAMES: frozenset[str] = frozenset({"apps", "extensions", "settings", "web"})
 REQUIRED_SYSTEM_THEMES: frozenset[str] = frozenset({"obsidian-slate", "paper-studio"})
 IGNORED_DIR_NAMES: frozenset[str] = frozenset(
     {"node_modules", "__pycache__", ".git", ".vscode", "target", "dist"}

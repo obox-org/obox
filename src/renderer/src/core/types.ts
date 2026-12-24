@@ -115,7 +115,7 @@ export interface ThemeContribution {
 
 export interface SettingSchemaContribution {
   key: string;
-  section: 'appearance' | 'localization' | 'windows' | 'extensions';
+  section: 'appearance' | 'localization' | 'windows' | 'web' | 'extensions';
   title: LocalizedText;
   description: LocalizedText;
   type: 'boolean' | 'string' | 'number' | 'select';
@@ -285,6 +285,8 @@ export interface WorkbenchSettings {
   'ai.maxTokens': number;
   'ai.temperature': number;
   'ai.systemPrompt': string;
+  'web.host': string;
+  'web.port': number;
   [customKey: string]: unknown;
 }
 

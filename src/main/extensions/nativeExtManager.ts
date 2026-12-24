@@ -353,5 +353,24 @@ export function createNativeExtensionManager(deps: {
     return false;
   };
 
-  return { activate, invokeCommand, deactivate, releaseOwner, dispose, isLoaded };
+  const invokeCommandById = async (
+    commandId: string,
+    argsJson: string,
+    contextJson?: string,
+  ): Promise<NativeExtActionOutcome | null> => {
+    for (const entry of activeEntries.values()) {
+      if (entry.outcome.registeredCommands.includes(commandId)) {
+        return invokeCommand({
+          extensionId: entry.extensionId,
+          runtime: entry.runtime,
+          commandId,
+          argsJson,
+          contextJson,
+        });
+      }
+    }
+    return null;
+  };
+
+  return { activate, invokeCommand, invokeCommandById, deactivate, releaseOwner, dispose, isLoaded };
 }

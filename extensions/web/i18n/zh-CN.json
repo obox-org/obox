@@ -1,0 +1,13 @@
+{
+  "ext.name": "Web 服务",
+  "ext.desc": "内置超低内存 Web 门户服务：点击底部状态栏图标一键启停，以网页模态框形式运行微前端应用，所有业务在 Electron 后台主进程处理。",
+  "status.label": "Web 服务",
+  "cmd.toggle": "启动 / 关闭 Web 服务",
+  "cmd.start": "启动 Web 服务",
+  "cmd.stop": "关闭 Web 服务",
+  "cmd.openBrowser": "在浏览器中打开 Web 门户",
+  "setting.host.title": "监听主机地址 (Host)",
+  "setting.host.desc": "Web 服务绑定的网络地址，默认 127.0.0.1（仅本机访问）；设为 0.0.0.0 可允许局域网访问。重启服务后生效。",
+  "setting.port.title": "监听端口 (Port)",
+  "setting.port.desc": "Web 服务监听的 TCP 端口号（1–65535），默认 18080。修改后重新启动 Web 服务生效。"
+}

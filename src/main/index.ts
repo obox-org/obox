@@ -27,6 +27,7 @@ import {
   startInternalHostBridge,
   updateInternalHostBridgeOptions,
 } from './system/internalBridge';
+import { createWebServerManager } from './system/webServer';
 import { createTrayManager } from './tray/trayManager';
 import type {
   DesktopNotificationOptions,
@@ -805,6 +806,23 @@ export async function bootstrapOboxMain(): Promise<void> {
     onCloseNotification: (id) => notificationManager.close(id),
   });
 
+  const webServerManager = createWebServerManager({
+    app,
+    shell,
+    clipboard,
+    systemExtensionsDir,
+    getUserExtensionsDir: () => activeUserExtensionsDir,
+    nativeExtManager,
+    sqliteManager,
+    onShowNotification: (opts) =>
+      notificationManager.show(opts as unknown as DesktopNotificationOptions),
+    onCloseNotification: (id) => notificationManager.close(id),
+    onStatusChanged: (nextStatus) => broadcastToAllWindows('web-server:status-changed', nextStatus),
+    onSettingUpdated: (key, value) =>
+      broadcastToAllWindows('web-server:setting-updated', { key, value }),
+    onMemoryReclaimHint: () => memoryReclaim.schedule(500),
+  });
+
   const watchExtensionsDir = (dir: string) => {
     activeWatcher?.close();
     activeWatcher = createDirectoryWatcher(dir, () => {
@@ -819,6 +837,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     if (cleanedUp) return;
     cleanedUp = true;
     memoryReclaim.dispose();
+    webServerManager.dispose();
     notificationManager.destroy();
     childManager.destroyAll();
     sqliteManager.dispose();
@@ -987,6 +1006,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     collectAllExtensions,
     nativeExtManager,
     sqliteManager,
+    webServerManager,
   });
 
   if (process.platform === 'darwin' && icons.appIconImage && app.dock) {

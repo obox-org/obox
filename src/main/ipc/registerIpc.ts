@@ -3,6 +3,7 @@ import { registerExtensionsIpcHandlers } from './extensionsIpc';
 import { registerNativeIpcHandlers } from './nativeIpc';
 import { registerSystemIpcHandlers } from './systemIpc';
 import type { RegisterIpcDeps } from './types';
+import { registerWebServerIpcHandlers } from './webServerIpc';
 import { registerWindowIpcHandlers } from './windowIpc';
 
 export type { ExtensionScanBundle, RegisterIpcDeps } from './types';
@@ -13,4 +14,5 @@ export function registerAllIpcHandlers(deps: RegisterIpcDeps): void {
   registerExtensionsIpcHandlers(deps);
   registerNativeIpcHandlers(deps);
   registerDbIpcHandlers(deps);
+  registerWebServerIpcHandlers(deps);
 }

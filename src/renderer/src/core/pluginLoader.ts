@@ -404,8 +404,9 @@ export function parseExtensionManifest(
             item.section === 'appearance' ||
             item.section === 'localization' ||
             item.section === 'windows' ||
+            item.section === 'web' ||
             item.section === 'extensions'
-              ? (item.section as 'appearance' | 'localization' | 'windows' | 'extensions')
+              ? (item.section as 'appearance' | 'localization' | 'windows' | 'web' | 'extensions')
               : ('extensions' as const),
           title: resolveNlsValue(item.title, i18nBundles, String(item.key)),
           description: resolveNlsValue(item.description, i18nBundles, ''),

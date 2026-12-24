@@ -28,6 +28,8 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   'ai.maxTokens': 4096,
   'ai.temperature': 0.7,
   'ai.systemPrompt': '',
+  'web.host': '127.0.0.1',
+  'web.port': 18080,
 };
 
 function loadStoredSettings(): WorkbenchSettings {

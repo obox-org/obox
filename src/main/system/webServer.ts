@@ -1,0 +1,1132 @@
+/**
+ * obox — Ultra-Low-Memory Electron Main-Process Web Service (`web.obox`)
+ *
+ * Architecture & Memory Invariants:
+ *  - Pure Node.js `node:http` (zero Express/framework overhead, zero background timers).
+ *  - Zero memory footprint when stopped (`server === null`, `sockets.size === 0`, no caches).
+ *  - Streams static extension assets directly from disk (`fs.createReadStream`) with strict
+ *    `realpath` path confinement and explicit denial of `<extensionDir>/data/`.
+ *  - All micro-frontend business logic (`db.*`, `python.*`, `net.*`, `ai.*`, `commands.*`,
+ *    `window.showNotification`, `env.*`, `workspace.*`) executes directly in Electron's main
+ *    background process via `POST /api/rpc`.
+ *  - Protects `/api/*` with a per-session 192-bit CSRF token (`X-Obox-Web-Token`) + same-origin
+ *    verification, and never exposes `ai.apiKey` or proxy secrets.
+ */
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import type net from 'node:net';
+import path from 'node:path';
+import { injectOboxShim } from '../../shared/sandboxShim';
+import type { ExtensionSqliteManager } from '../db/sqliteManager';
+import type { createNativeExtensionManager } from '../extensions/nativeExtManager';
+import { scanExtensionsDirectoryOnDiskAsync } from '../extensions/scanner';
+import {
+  callPythonFileFunction,
+  compilePythonToPyd,
+  execPythonNative,
+  getPythonRuntimeInfo,
+  installPythonPackage,
+  invokeMatplotlibWebAgg,
+  listPythonPackages,
+  runPythonFile,
+  uninstallPythonPackage,
+  type MainPyCallFileOptions,
+  type MainPyCompilePydOptions,
+  type MainPyRunFileOptions,
+} from '../python/pyRuntime';
+import type { ElectronModule, RawScannedExtensionEntry } from '../types';
+import { isSafeExternalUrl } from '../windows/childWindowManager';
+import {
+  getAiPublicConfig,
+  listAiModels,
+  runSingleTurnAiChat,
+  type AiChatRequest,
+} from './aiService';
+import { launchWindowsMstsc, type MstscLaunchOptions } from './mstscLauncher';
+import { getProxyConfig, proxiedFetch, type NetFetchOptions } from './netProxy';
+import { renderWebPortalHtml } from './webPortalHtml';
+
+export type WebServerState = 'stopped' | 'starting' | 'running' | 'stopping' | 'error';
+
+export interface WebServerStatus {
+  state: WebServerState;
+  running: boolean;
+  host: string;
+  port: number;
+  url: string | null;
+  startedAt: number | null;
+  error?: string;
+}
+
+export interface WebServerStartOptions {
+  host?: string;
+  port?: number;
+}
+
+export interface WebServerSyncedState {
+  locale?: string;
+  theme?: {
+    themeId: string;
+    themeType: 'dark' | 'light';
+    glass?: boolean;
+    tokens: Record<string, string>;
+  };
+  disabledExtensionIds?: string[];
+  settings?: Record<string, unknown>;
+}
+
+export interface WebServerManagerDeps {
+  app?: ElectronModule['app'];
+  shell: ElectronModule['shell'];
+  clipboard: ElectronModule['clipboard'];
+  systemExtensionsDir: string;
+  getUserExtensionsDir: () => string;
+  nativeExtManager: ReturnType<typeof createNativeExtensionManager>;
+  sqliteManager: ExtensionSqliteManager;
+  onShowNotification: (options: Record<string, unknown>) => Promise<{ ok: boolean; id: string }>;
+  onCloseNotification: (id: string) => boolean;
+  onStatusChanged: (status: WebServerStatus) => void;
+  onSettingUpdated?: (key: string, value: unknown) => void;
+  onMemoryReclaimHint?: () => void;
+}
+
+const DEFAULT_HOST = '127.0.0.1';
+const DEFAULT_PORT = 18080;
+const MAX_RPC_BODY_BYTES = 16 * 1024 * 1024;
+const BLOCKED_SETTING_KEYS = new Set(['ai.apiKey', 'ai.apikey']);
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.cjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function validateHost(raw?: string): string {
+  const host = String(raw ?? DEFAULT_HOST).trim();
+  if (!host) return DEFAULT_HOST;
+  if (host.length > 253 || /[\s/\\?#"'<>]/.test(host)) {
+    throw new Error(`Invalid host address: ${host}`);
+  }
+  const ipv4Ok = /^(\d{1,3}\.){3}\d{1,3}$/.test(host) && host.split('.').every((n) => Number(n) <= 255);
+  const ipv6Ok = /^\[?[0-9a-fA-F:]+\]?$/.test(host) && host.includes(':');
+  const hostnameOk = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(host);
+  if (!ipv4Ok && !ipv6Ok && !hostnameOk) {
+    throw new Error(`Unsupported host format: ${host}`);
+  }
+  return host.replace(/^\[|\]$/g, '');
+}
+
+function validatePort(raw?: number): number {
+  const port = raw === undefined || raw === null || Number.isNaN(Number(raw))
+    ? DEFAULT_PORT
+    : Math.trunc(Number(raw));
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Port must be an integer between 1 and 65535 (received ${String(raw)})`);
+  }
+  return port;
+}
+
+function formatServerUrl(host: string, port: number): string {
+  const displayHost = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? 'localhost' : host.includes(':') ? `[${host}]` : host;
+  return `http://${displayHost}:${port}`;
+}
+
+function safeTimingEqual(aStr: string, bStr: string): boolean {
+  const a = Buffer.from(aStr, 'utf-8');
+  const b = Buffer.from(bStr, 'utf-8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function rewriteViteHtmlAssets(html: string): string {
+  return html.replace(
+    /\b(src|href)=(["'])\/(?!\/|app\/|api\/)([^"']*)\2/gi,
+    (_match, attr: string, quote: string, target: string) => `${attr}=${quote}./${target}${quote}`,
+  );
+}
+
+function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+  const body = Buffer.from(JSON.stringify(payload), 'utf-8');
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(body.byteLength),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(body);
+}
+
+function sendText(res: http.ServerResponse, status: number, text: string): void {
+  const body = Buffer.from(text, 'utf-8');
+  res.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': String(body.byteLength),
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(body);
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > MAX_RPC_BODY_BYTES) {
+        req.destroy(new Error('Request payload exceeds limit'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as unknown;
+        resolve(parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {});
+      } catch {
+        reject(new Error('Invalid JSON payload'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function parseI18nBundles(raw: Record<string, string>): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  for (const [locale, text] of Object.entries(raw || {})) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (parsed && typeof parsed === 'object') {
+        out[locale] = parsed as Record<string, string>;
+      }
+    } catch {
+      // Ignore malformed locale bundle
+    }
+  }
+  return out;
+}
+
+function resolveLocalized(
+  raw: unknown,
+  bundles: Record<string, Record<string, string>>,
+  locale: string,
+  fallback: string,
+): string {
+  if (typeof raw === 'string') {
+    if (raw.startsWith('%') && raw.endsWith('%') && raw.length > 2) {
+      const key = raw.slice(1, -1);
+      return bundles[locale]?.[key] ?? bundles['zh-CN']?.[key] ?? bundles['en-US']?.[key] ?? fallback;
+    }
+    return raw || fallback;
+  }
+  if (raw && typeof raw === 'object') {
+    const map = raw as Record<string, unknown>;
+    const pick = map[locale] ?? map['zh-CN'] ?? map['en-US'] ?? Object.values(map)[0];
+    if (typeof pick === 'string' && pick) return pick;
+  }
+  return fallback;
+}
+
+function sanitizeSettingsMap(raw: Record<string, unknown> | undefined): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+  if (!raw) return clean;
+  for (const [key, val] of Object.entries(raw)) {
+    if (BLOCKED_SETTING_KEYS.has(key) || key.toLowerCase().includes('apikey') || key.toLowerCase().includes('secret')) {
+      continue;
+    }
+    clean[key] = val;
+  }
+  return clean;
+}
+
+interface CatalogAppItem {
+  id: string;
+  name: string;
+  shortDescription: string;
+  icon: string;
+  category: string;
+  extensionId: string;
+  defaultSize?: { width: number; height: number };
+  appUrl?: string;
+  remoteUrl?: string;
+  inlineHtml?: string;
+  i18nBundles?: Record<string, Record<string, string>>;
+}
+
+export function createWebServerManager(deps: WebServerManagerDeps) {
+  let server: http.Server | null = null;
+  let csrfToken: string | null = null;
+  const activeSockets = new Set<net.Socket>();
+
+  let status: WebServerStatus = {
+    state: 'stopped',
+    running: false,
+    host: DEFAULT_HOST,
+    port: DEFAULT_PORT,
+    url: null,
+    startedAt: null,
+  };
+
+  let syncedState: WebServerSyncedState = {
+    locale: 'zh-CN',
+    theme: {
+      themeId: 'obsidian-slate',
+      themeType: 'dark',
+      glass: false,
+      tokens: {},
+    },
+    disabledExtensionIds: [],
+    settings: {},
+  };
+
+  const emitStatus = (next: WebServerStatus) => {
+    status = next;
+    deps.onStatusChanged({ ...status });
+  };
+
+  const getStatus = (): WebServerStatus => ({ ...status });
+
+  const updateSyncedState = (patch: WebServerSyncedState): void => {
+    syncedState = {
+      locale: patch.locale ?? syncedState.locale,
+      theme: patch.theme ?? syncedState.theme,
+      disabledExtensionIds: Array.isArray(patch.disabledExtensionIds)
+        ? patch.disabledExtensionIds.map(String)
+        : syncedState.disabledExtensionIds,
+      settings: patch.settings ? sanitizeSettingsMap(patch.settings) : syncedState.settings,
+    };
+  };
+
+  const scanEntriesOnDemand = async (): Promise<RawScannedExtensionEntry[]> => {
+    const systemDir = deps.systemExtensionsDir;
+    const userDir = deps.getUserExtensionsDir();
+    const sameDir = path.resolve(userDir) === path.resolve(systemDir);
+    const [rawSystem, rawUser] = await Promise.all([
+      scanExtensionsDirectoryOnDiskAsync(systemDir, 'system'),
+      sameDir ? Promise.resolve([]) : scanExtensionsDirectoryOnDiskAsync(userDir, 'user'),
+    ]);
+    return [...rawSystem.filter((e) => e.origin === 'system'), ...rawUser];
+  };
+
+  const buildCatalog = async (): Promise<CatalogAppItem[]> => {
+    const locale = syncedState.locale || 'zh-CN';
+    const disabled = new Set(syncedState.disabledExtensionIds ?? []);
+    const entries = await scanEntriesOnDemand();
+    const apps: CatalogAppItem[] = [];
+
+    for (const entry of entries) {
+      if (!entry.manifestRaw) continue;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(entry.manifestRaw) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const extId = typeof parsed.id === 'string' ? parsed.id.trim() : '';
+      if (!extId || disabled.has(extId)) continue;
+
+      const contributes = parsed.contributes as { apps?: unknown[] } | undefined;
+      if (!Array.isArray(contributes?.apps) || contributes.apps.length === 0) continue;
+
+      const bundles = parseI18nBundles(entry.i18nFiles);
+      const extName = resolveLocalized(parsed.name, bundles, locale, extId);
+      const extDesc = resolveLocalized(parsed.description, bundles, locale, '');
+      const extCategory = typeof parsed.category === 'string' ? parsed.category : 'utilities';
+
+      contributes.apps.forEach((rawApp, idx) => {
+        if (!rawApp || typeof rawApp !== 'object') return;
+        const item = rawApp as Record<string, unknown>;
+        const rawEntry = typeof item.entry === 'string' ? item.entry.trim().replace(/^\.\//, '').replace(/\/+$/, '') : '';
+        if (rawEntry.endsWith('.tsx')) {
+          // Built-in React TSX component apps belong to desktop renderer; web portal serves HTML/Vite/remote micro-frontends
+          return;
+        }
+        const remoteUrl = typeof item.remoteUrl === 'string' && isSafeExternalUrl(item.remoteUrl)
+          ? item.remoteUrl
+          : undefined;
+
+        const normalizedHtmlEntry = rawEntry
+          ? /\.(html?|xhtml)$/i.test(rawEntry)
+            ? rawEntry
+            : `${rawEntry}/index.html`
+          : undefined;
+
+        let appUrl: string | undefined;
+        let inlineHtml: string | undefined;
+
+        if (!remoteUrl) {
+          const candidateEntry =
+            (normalizedHtmlEntry && entry.entryFiles[normalizedHtmlEntry] && normalizedHtmlEntry) ||
+            (normalizedHtmlEntry && rawEntry && normalizedHtmlEntry) ||
+            (entry.entryFiles['dist/index.html'] && 'dist/index.html') ||
+            (entry.entryFiles['index.html'] && 'index.html') ||
+            undefined;
+
+          if (candidateEntry) {
+            const encodedRel = candidateEntry.split('/').map((s) => encodeURIComponent(s)).join('/');
+            appUrl = `/app/${entry.origin}/${encodeURIComponent(entry.folderName)}/${encodedRel}`;
+          } else if (typeof item.inlineHtml === 'string' && item.inlineHtml.trim()) {
+            inlineHtml = injectOboxShim(item.inlineHtml);
+          } else {
+            return;
+          }
+        }
+
+        const defaultSize =
+          item.defaultSize &&
+          typeof item.defaultSize === 'object' &&
+          typeof (item.defaultSize as { width?: unknown }).width === 'number' &&
+          typeof (item.defaultSize as { height?: unknown }).height === 'number'
+            ? {
+                width: Number((item.defaultSize as { width: number }).width),
+                height: Number((item.defaultSize as { height: number }).height),
+              }
+            : { width: 880, height: 600 };
+
+        apps.push({
+          id: typeof item.id === 'string' ? item.id : `${extId}.app.${idx}`,
+          name: resolveLocalized(item.name, bundles, locale, extName),
+          shortDescription: resolveLocalized(item.shortDescription, bundles, locale, extDesc),
+          icon: typeof item.icon === 'string' ? item.icon : 'AppWindow',
+          category: extCategory,
+          extensionId: extId,
+          defaultSize,
+          appUrl,
+          remoteUrl,
+          inlineHtml,
+          i18nBundles: Object.keys(bundles).length > 0 ? bundles : undefined,
+        });
+      });
+    }
+
+    return apps;
+  };
+
+  const ensureNativeCommandReady = async (
+    commandId: string,
+    args: unknown[],
+    callerExtensionId: string,
+  ): Promise<unknown> => {
+    const argsJson = JSON.stringify(args);
+    const direct = await deps.nativeExtManager.invokeCommandById(commandId, argsJson);
+    if (direct) {
+      if (!direct.ok) throw new Error(direct.error || `Command "${commandId}" failed`);
+      return direct.resultJson ? (JSON.parse(direct.resultJson) as unknown) : undefined;
+    }
+
+    // Lazily activate a native Rust/Python extension declaring this command in its manifest
+    const entries = await scanEntriesOnDemand();
+    const disabled = new Set(syncedState.disabledExtensionIds ?? []);
+    for (const entry of entries) {
+      if (!entry.manifestRaw) continue;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(entry.manifestRaw) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const extId = typeof parsed.id === 'string' ? parsed.id.trim() : '';
+      const runtime = typeof parsed.runtime === 'string' ? parsed.runtime.trim().toLowerCase() : '';
+      if (!extId || disabled.has(extId) || (runtime !== 'rust' && runtime !== 'python')) continue;
+
+      const contributes = parsed.contributes as { commands?: Array<{ command?: string }> } | undefined;
+      const declaresCmd =
+        (Array.isArray(contributes?.commands) &&
+          contributes.commands.some((c) => c?.command === commandId)) ||
+        (callerExtensionId && extId === callerExtensionId);
+      if (!declaresCmd) continue;
+
+      const contextJson = JSON.stringify({
+        extensionId: extId,
+        extensionPath: entry.extensionDir,
+        dataDir: path.join(entry.extensionDir, 'data'),
+        locale: syncedState.locale || 'zh-CN',
+        settings: syncedState.settings ?? {},
+      });
+      const act = await deps.nativeExtManager.activate(
+        {
+          extensionId: extId,
+          folderName: entry.folderName,
+          extensionDir: entry.extensionDir,
+          runtime,
+          entryRel: typeof parsed.main === 'string' ? parsed.main : undefined,
+          contextJson,
+        },
+        -1, // Background web server owner token
+      );
+      if (!act.ok) continue;
+
+      const invoked = await deps.nativeExtManager.invokeCommand({
+        extensionId: extId,
+        runtime,
+        commandId,
+        argsJson,
+        contextJson,
+      });
+      if (!invoked.ok) throw new Error(invoked.error || `Command "${commandId}" failed`);
+      return invoked.resultJson ? (JSON.parse(invoked.resultJson) as unknown) : undefined;
+    }
+
+    throw new Error(`Command "${commandId}" is not registered in the Electron background host.`);
+  };
+
+  const dispatchMainProcessRpc = async (
+    extensionId: string,
+    method: string,
+    args: unknown[],
+  ): Promise<unknown> => {
+    // 1. SQLite3 database API (strictly confined to extensionId's data/ dir)
+    if (method.startsWith('db.')) {
+      const safeExtId = extensionId.trim();
+      if (!safeExtId) {
+        throw new Error('Extension identity is required for SQLite3 database access.');
+      }
+      switch (method) {
+        case 'db.open': {
+          const dbName = typeof args[0] === 'string' && args[0].trim() ? args[0].trim() : 'data.db';
+          const info = deps.sqliteManager.open(safeExtId, dbName);
+          return { ok: true, extensionId: safeExtId, dbName, dbPath: info.dbPath, engine: info.engine };
+        }
+        case 'db.exec':
+          return deps.sqliteManager.exec(
+            safeExtId,
+            String(args[0] ?? ''),
+            typeof args[1] === 'string' ? args[1] : undefined,
+          );
+        case 'db.run':
+          return deps.sqliteManager.run(
+            safeExtId,
+            String(args[0] ?? ''),
+            Array.isArray(args[1]) ? args[1] : [],
+            typeof args[2] === 'string' ? args[2] : undefined,
+          );
+        case 'db.query':
+          return deps.sqliteManager.query(
+            safeExtId,
+            String(args[0] ?? ''),
+            Array.isArray(args[1]) ? args[1] : [],
+            typeof args[2] === 'string' ? args[2] : undefined,
+          );
+        case 'db.get':
+          return deps.sqliteManager.get(
+            safeExtId,
+            String(args[0] ?? ''),
+            Array.isArray(args[1]) ? args[1] : [],
+            typeof args[2] === 'string' ? args[2] : undefined,
+          );
+        case 'db.close':
+          return deps.sqliteManager.close(
+            safeExtId,
+            typeof args[0] === 'string' ? args[0] : undefined,
+          );
+        default:
+          throw new Error(`Unknown DB RPC method: ${method}`);
+      }
+    }
+
+    // 2. Embedded Python 3.14t + PyO3 + Nuitka + Matplotlib WebAgg
+    if (method.startsWith('python.')) {
+      switch (method) {
+        case 'python.getRuntimeInfo':
+          return getPythonRuntimeInfo(deps.app);
+        case 'python.exec': {
+          const opts = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as Record<string, unknown>;
+          return execPythonNative(
+            String(args[0] ?? ''),
+            {
+              globals: opts.globals as Record<string, unknown> | undefined,
+              timeoutMs: typeof opts.timeoutMs === 'number' ? opts.timeoutMs : undefined,
+              forceNative: typeof opts.forceNative === 'boolean' ? opts.forceNative : undefined,
+            },
+            deps.app,
+          );
+        }
+        case 'python.callFile':
+          return callPythonFileFunction((args[0] ?? {}) as MainPyCallFileOptions, deps.app);
+        case 'python.runFile':
+          return runPythonFile(
+            String(args[0] ?? ''),
+            (args[1] ?? {}) as MainPyRunFileOptions,
+            deps.app,
+          );
+        case 'python.compileToPyd':
+          return compilePythonToPyd((args[0] ?? {}) as MainPyCompilePydOptions, deps.app);
+        case 'python.listPackages':
+          return listPythonPackages(deps.app);
+        case 'python.installPackage':
+          return installPythonPackage(String(args[0] ?? ''), deps.app);
+        case 'python.uninstallPackage':
+          return uninstallPythonPackage(String(args[0] ?? ''), deps.app);
+        case 'python.matplotlib.webaggCommand':
+          return invokeMatplotlibWebAgg((args[0] ?? {}) as Record<string, unknown>, deps.app);
+        case 'python.matplotlib.renderPng':
+          return invokeMatplotlibWebAgg({ op: 'render_png', ...((args[0] as Record<string, unknown>) ?? {}) }, deps.app);
+        case 'python.matplotlib.toolbarAction':
+          return invokeMatplotlibWebAgg({ op: 'toolbar', action: String(args[0] ?? 'home') }, deps.app);
+        case 'python.matplotlib.getToolbarState':
+          return invokeMatplotlibWebAgg({ op: 'get_state' }, deps.app);
+        case 'python.matplotlib.adjustSubplots':
+          return invokeMatplotlibWebAgg({ op: 'subplots', params: args[0] ?? {} }, deps.app);
+        case 'python.matplotlib.toggleGrid':
+          return invokeMatplotlibWebAgg({ op: 'grid', enabled: Boolean(args[0]) }, deps.app);
+        case 'python.matplotlib.exportPngBase64':
+          return invokeMatplotlibWebAgg({ op: 'export_png', dpi: typeof args[0] === 'number' ? args[0] : 200 }, deps.app);
+        case 'python.matplotlib.dispose':
+          return invokeMatplotlibWebAgg({ op: 'dispose' }, deps.app);
+        default:
+          throw new Error(`Unknown Python RPC method: ${method}`);
+      }
+    }
+
+    // 3. Proxy-aware Network, Single-Turn AI, Commands, Notifications, Environment & Config
+    switch (method) {
+      case 'commands.executeCommand':
+        return ensureNativeCommandReady(String(args[0] ?? ''), args.slice(1), extensionId);
+      case 'net.fetch':
+        return proxiedFetch(String(args[0] ?? ''), (args[1] ?? {}) as NetFetchOptions);
+      case 'net.getProxyConfig':
+        return getProxyConfig();
+      case 'ai.chat': {
+        const req = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as AiChatRequest;
+        return runSingleTurnAiChat({
+          prompt: String(req.prompt ?? ''),
+          systemPrompt: typeof req.systemPrompt === 'string' ? req.systemPrompt : undefined,
+          images: Array.isArray(req.images) ? req.images : undefined,
+          model: typeof req.model === 'string' ? req.model : undefined,
+          maxTokens: typeof req.maxTokens === 'number' ? req.maxTokens : undefined,
+          temperature: typeof req.temperature === 'number' ? req.temperature : undefined,
+          contextLength: typeof req.contextLength === 'number' ? req.contextLength : undefined,
+        });
+      }
+      case 'ai.getConfig':
+        return getAiPublicConfig();
+      case 'ai.listModels':
+        return listAiModels();
+      case 'window.showNotification': {
+        const opts = (args[0] && typeof args[0] === 'object'
+          ? args[0]
+          : { body: String(args[0] ?? '') }) as Record<string, unknown>;
+        return deps.onShowNotification({ ...opts, source: opts.source || extensionId });
+      }
+      case 'window.closeNotification':
+        return deps.onCloseNotification(String(args[0] ?? ''));
+      case 'env.getRuntimeInfo':
+        return {
+          platform: process.platform,
+          isElectron: true,
+          language: syncedState.locale || 'zh-CN',
+        };
+      case 'env.clipboard.readText':
+        return deps.clipboard.readText();
+      case 'env.clipboard.writeText':
+        deps.clipboard.writeText(String(args[0] ?? ''));
+        return true;
+      case 'env.openExternal': {
+        const target = String(args[0] ?? '');
+        if (!isSafeExternalUrl(target)) return false;
+        await deps.shell.openExternal(target);
+        return true;
+      }
+      case 'env.openPath': {
+        const targetPath = String(args[0] ?? '').trim();
+        if (!targetPath || !fs.existsSync(targetPath)) return { ok: false, error: 'Path does not exist' };
+        const errMsg = await deps.shell.openPath(targetPath);
+        return errMsg ? { ok: false, error: errMsg } : { ok: true };
+      }
+      case 'env.showItemInFolder': {
+        const targetPath = String(args[0] ?? '').trim();
+        if (!targetPath || !fs.existsSync(targetPath)) return false;
+        deps.shell.showItemInFolder(targetPath);
+        return true;
+      }
+      case 'env.launchMstsc':
+        return launchWindowsMstsc((args[0] ?? {}) as MstscLaunchOptions);
+      case 'workspace.getConfig': {
+        const section = typeof args[0] === 'string' && args[0] ? args[0] : '';
+        const key = String(args[1] ?? '');
+        const fullKey = section ? `${section}.${key}` : key;
+        if (BLOCKED_SETTING_KEYS.has(fullKey) || fullKey.toLowerCase().includes('apikey')) {
+          return undefined;
+        }
+        return syncedState.settings?.[fullKey];
+      }
+      case 'workspace.updateConfig': {
+        const section = typeof args[0] === 'string' && args[0] ? args[0] : '';
+        const key = String(args[1] ?? '');
+        const fullKey = section ? `${section}.${key}` : key;
+        if (
+          !fullKey ||
+          BLOCKED_SETTING_KEYS.has(fullKey) ||
+          fullKey.toLowerCase().includes('apikey') ||
+          fullKey.startsWith('proxy.')
+        ) {
+          throw new Error(`Updating protected setting "${fullKey}" is not permitted over Web RPC.`);
+        }
+        syncedState.settings = { ...(syncedState.settings ?? {}), [fullKey]: args[2] };
+        deps.onSettingUpdated?.(fullKey, args[2]);
+        return true;
+      }
+      default:
+        throw new Error(`Unsupported Web RPC method: ${method}`);
+    }
+  };
+
+  const isAuthorizedApiRequest = (req: http.IncomingMessage): boolean => {
+    if (!csrfToken) return false;
+    const headerToken = req.headers['x-obox-web-token'];
+    const provided = typeof headerToken === 'string' ? headerToken : '';
+    if (!safeTimingEqual(provided, csrfToken)) return false;
+
+    // Verify Origin matches Host when present (prevents cross-site browser CSRF)
+    const origin = req.headers.origin;
+    const host = req.headers.host;
+    if (typeof origin === 'string' && origin && typeof host === 'string' && host) {
+      try {
+        const parsedOrigin = new URL(origin);
+        if (parsedOrigin.host !== host) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handleStaticAppAsset = (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    pathname: string,
+  ): void => {
+    const method = (req.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') {
+      sendText(res, 405, 'Method Not Allowed');
+      return;
+    }
+
+    // Expected: /app/<origin>/<folderName>/<relPath...>
+    const rawSegments = pathname.slice('/app/'.length).split('/');
+    if (rawSegments.length < 2) {
+      sendText(res, 404, 'Not Found');
+      return;
+    }
+
+    const [origin, encodedFolder, ...encodedRel] = rawSegments;
+    let folderName = '';
+    let relSegments: string[] = [];
+    try {
+      folderName = decodeURIComponent(encodedFolder);
+      relSegments = encodedRel.map((seg) => decodeURIComponent(seg)).filter((seg) => seg.length > 0);
+    } catch {
+      sendText(res, 400, 'Bad Request');
+      return;
+    }
+
+    if (!folderName || folderName.includes('..') || folderName.includes('/') || folderName.includes('\\')) {
+      sendText(res, 403, 'Forbidden');
+      return;
+    }
+
+    if (relSegments.length === 0) relSegments = ['index.html'];
+
+    // Strictly block `<extensionDir>/data/` (SQLite DBs, caches, private runtime files)
+    if (
+      relSegments[0].toLowerCase() === 'data' ||
+      relSegments.some((seg) => seg === '..' || seg === '.' || seg.includes('\0'))
+    ) {
+      sendText(res, 403, 'Forbidden');
+      return;
+    }
+
+    const baseRoot =
+      origin === 'system'
+        ? deps.systemExtensionsDir
+        : origin === 'user'
+          ? deps.getUserExtensionsDir()
+          : undefined;
+    if (!baseRoot) {
+      sendText(res, 404, 'Not Found');
+      return;
+    }
+
+    const resolvedBase = path.resolve(baseRoot);
+    const extDir = path.resolve(resolvedBase, folderName);
+    if (extDir === resolvedBase || !extDir.startsWith(`${resolvedBase}${path.sep}`)) {
+      sendText(res, 403, 'Forbidden');
+      return;
+    }
+
+    let filePath = path.resolve(extDir, ...relSegments);
+    if (filePath !== extDir && !filePath.startsWith(`${extDir}${path.sep}`)) {
+      sendText(res, 403, 'Forbidden');
+      return;
+    }
+
+    try {
+      if (!fs.existsSync(filePath)) {
+        sendText(res, 404, 'Not Found');
+        return;
+      }
+      let st = fs.statSync(filePath);
+      if (st.isDirectory()) {
+        const dirIndex = path.join(filePath, 'index.html');
+        if (!fs.existsSync(dirIndex) || !fs.statSync(dirIndex).isFile()) {
+          sendText(res, 404, 'Not Found');
+          return;
+        }
+        filePath = dirIndex;
+        st = fs.statSync(filePath);
+      }
+      if (!st.isFile()) {
+        sendText(res, 404, 'Not Found');
+        return;
+      }
+
+      const realExtDir = fs.realpathSync(extDir);
+      const realFilePath = fs.realpathSync(filePath);
+      if (!realFilePath.startsWith(`${realExtDir}${path.sep}`)) {
+        sendText(res, 403, 'Forbidden');
+        return;
+      }
+
+      const ext = path.extname(realFilePath).toLowerCase();
+      const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+
+      if (ext === '.html' || ext === '.htm') {
+        const rawHtml = fs.readFileSync(realFilePath, 'utf-8');
+        const finalHtml = injectOboxShim(rewriteViteHtmlAssets(rawHtml));
+        const body = Buffer.from(finalHtml, 'utf-8');
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Content-Length': String(body.byteLength),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        if (method === 'HEAD') res.end();
+        else res.end(body);
+        return;
+      }
+
+      // Stream static files directly from disk for minimal RAM usage
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': String(st.size),
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (method === 'HEAD') {
+        res.end();
+        return;
+      }
+      const stream = fs.createReadStream(realFilePath);
+      stream.on('error', () => {
+        if (!res.headersSent) sendText(res, 500, 'Read Error');
+        else res.destroy();
+      });
+      stream.pipe(res);
+    } catch {
+      sendText(res, 500, 'Internal Error');
+    }
+  };
+
+  const handleRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
+    void (async () => {
+      const rawUrl = req.url || '/';
+      const pathname = rawUrl.split('?')[0];
+      const method = (req.method || 'GET').toUpperCase();
+
+      if (pathname === '/' || pathname === '/index.html') {
+        if (method !== 'GET' && method !== 'HEAD') {
+          sendText(res, 405, 'Method Not Allowed');
+          return;
+        }
+        const html = renderWebPortalHtml({
+          csrfToken: csrfToken ?? '',
+          locale: syncedState.locale || 'zh-CN',
+          themeType: syncedState.theme?.themeType ?? 'dark',
+          themeId: syncedState.theme?.themeId ?? 'obsidian-slate',
+          glass: Boolean(syncedState.theme?.glass),
+          tokens: syncedState.theme?.tokens ?? {},
+          serverAddress: status.url || `${status.host}:${status.port}`,
+        });
+        const body = Buffer.from(html, 'utf-8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': String(body.byteLength),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'SAMEORIGIN',
+        });
+        if (method === 'HEAD') res.end();
+        else res.end(body);
+        return;
+      }
+
+      if (pathname.startsWith('/app/')) {
+        handleStaticAppAsset(req, res, pathname);
+        return;
+      }
+
+      if (pathname === '/api/health' && method === 'GET') {
+        sendJson(res, 200, { ok: true, running: status.running, uptime: Math.round(process.uptime()) });
+        return;
+      }
+
+      if (pathname === '/api/catalog' && method === 'GET') {
+        if (!isAuthorizedApiRequest(req)) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' });
+          return;
+        }
+        try {
+          const apps = await buildCatalog();
+          sendJson(res, 200, {
+            ok: true,
+            locale: syncedState.locale || 'zh-CN',
+            theme: syncedState.theme,
+            apps,
+          });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/rpc' && method === 'POST') {
+        if (!isAuthorizedApiRequest(req)) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' });
+          return;
+        }
+        try {
+          const body = await readJsonBody(req);
+          const extensionId = typeof body.extensionId === 'string' ? body.extensionId : '';
+          const rpcMethod = typeof body.method === 'string' ? body.method : '';
+          const args = Array.isArray(body.args) ? body.args : [];
+          if (!rpcMethod) {
+            sendJson(res, 400, { ok: false, error: 'Missing RPC method' });
+            return;
+          }
+          const result = await dispatchMainProcessRpc(extensionId, rpcMethod, args);
+          sendJson(res, 200, { ok: true, result });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      sendText(res, 404, 'Not Found');
+    })();
+  };
+
+  const stop = async (): Promise<WebServerStatus> => {
+    const prevHost = status.host;
+    const prevPort = status.port;
+    if (!server) {
+      const next: WebServerStatus = {
+        state: 'stopped',
+        running: false,
+        host: prevHost,
+        port: prevPort,
+        url: null,
+        startedAt: null,
+      };
+      emitStatus(next);
+      return next;
+    }
+
+    const closingServer = server;
+    server = null;
+    csrfToken = null;
+    emitStatus({
+      ...status,
+      state: 'stopping',
+      running: false,
+      error: undefined,
+    });
+
+    // Destroy active keep-alive sockets immediately so port & memory release instantaneously
+    for (const sock of activeSockets) {
+      try {
+        sock.destroy();
+      } catch {
+        // Ignore socket destroy error
+      }
+    }
+    activeSockets.clear();
+
+    await new Promise<void>((resolve) => {
+      try {
+        closingServer.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
+
+    const stoppedStatus: WebServerStatus = {
+      state: 'stopped',
+      running: false,
+      host: prevHost,
+      port: prevPort,
+      url: null,
+      startedAt: null,
+    };
+    emitStatus(stoppedStatus);
+    deps.onMemoryReclaimHint?.();
+    return stoppedStatus;
+  };
+
+  const start = async (options?: WebServerStartOptions): Promise<WebServerStatus> => {
+    let host: string;
+    let port: number;
+    try {
+      host = validateHost(options?.host ?? status.host);
+      port = validatePort(options?.port ?? status.port);
+    } catch (err) {
+      const errStatus: WebServerStatus = {
+        state: 'error',
+        running: false,
+        host: String(options?.host ?? status.host),
+        port: Number(options?.port ?? status.port) || DEFAULT_PORT,
+        url: null,
+        startedAt: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      emitStatus(errStatus);
+      return errStatus;
+    }
+
+    if (server && status.running && status.host === host && status.port === port) {
+      return getStatus();
+    }
+    if (server) {
+      await stop();
+    }
+
+    emitStatus({
+      state: 'starting',
+      running: false,
+      host,
+      port,
+      url: null,
+      startedAt: null,
+    });
+
+    const nextServer = http.createServer(handleRequest);
+    nextServer.keepAliveTimeout = 5000;
+    nextServer.headersTimeout = 10000;
+    nextServer.requestTimeout = 120000;
+
+    nextServer.on('connection', (socket: net.Socket) => {
+      activeSockets.add(socket);
+      socket.once('close', () => {
+        activeSockets.delete(socket);
+      });
+    });
+
+    const nextToken = crypto.randomBytes(24).toString('hex');
+
+    return new Promise<WebServerStatus>((resolve) => {
+      const onError = (err: NodeJS.ErrnoException) => {
+        try {
+          nextServer.close();
+        } catch {
+          // Ignore close error
+        }
+        const message =
+          err.code === 'EADDRINUSE'
+            ? `Port ${port} is already in use`
+            : err.code === 'EACCES'
+              ? `Permission denied binding ${host}:${port}`
+              : err.message || 'Failed to start Web server';
+        const errStatus: WebServerStatus = {
+          state: 'error',
+          running: false,
+          host,
+          port,
+          url: null,
+          startedAt: null,
+          error: message,
+        };
+        emitStatus(errStatus);
+        resolve(errStatus);
+      };
+
+      nextServer.once('error', onError);
+      nextServer.listen(port, host, () => {
+        nextServer.removeListener('error', onError);
+        nextServer.unref();
+        server = nextServer;
+        csrfToken = nextToken;
+        const url = formatServerUrl(host, port);
+        const runningStatus: WebServerStatus = {
+          state: 'running',
+          running: true,
+          host,
+          port,
+          url,
+          startedAt: Date.now(),
+        };
+        emitStatus(runningStatus);
+        resolve(runningStatus);
+      });
+    });
+  };
+
+  const toggle = async (options?: WebServerStartOptions): Promise<WebServerStatus> => {
+    if (server || status.running || status.state === 'starting') {
+      return stop();
+    }
+    return start(options);
+  };
+
+  const dispose = (): void => {
+    if (server) {
+      for (const sock of activeSockets) {
+        try {
+          sock.destroy();
+        } catch {
+          // Ignore
+        }
+      }
+      activeSockets.clear();
+      try {
+        server.close();
+      } catch {
+        // Ignore
+      }
+      server = null;
+      csrfToken = null;
+    }
+  };
+
+  return {
+    getStatus,
+    start,
+    stop,
+    toggle,
+    updateSyncedState,
+    dispose,
+  };
+}
+
+export type WebServerManager = ReturnType<typeof createWebServerManager>;

@@ -1,0 +1,69 @@
+{
+  "id": "web.obox",
+  "name": "%ext.name%",
+  "description": "%ext.desc%",
+  "version": "1.0.0",
+  "author": "obox",
+  "publisher": "obox",
+  "system": true,
+  "locked": true,
+  "icon": "Globe",
+  "category": "system",
+  "main": "extensions.js",
+  "contributes": {
+    "statusBar": [
+      {
+        "id": "web.obox.status",
+        "alignment": "right",
+        "priority": 60,
+        "text": "%status.label%",
+        "widgetEntry": "src/WebStatusWidget.tsx",
+        "command": "web.toggle"
+      }
+    ],
+    "commands": [
+      {
+        "command": "web.toggle",
+        "title": "%cmd.toggle%",
+        "category": "%ext.name%",
+        "icon": "Globe"
+      },
+      {
+        "command": "web.start",
+        "title": "%cmd.start%",
+        "category": "%ext.name%",
+        "icon": "Play"
+      },
+      {
+        "command": "web.stop",
+        "title": "%cmd.stop%",
+        "category": "%ext.name%",
+        "icon": "Square"
+      },
+      {
+        "command": "web.openBrowser",
+        "title": "%cmd.openBrowser%",
+        "category": "%ext.name%",
+        "icon": "ExternalLink"
+      }
+    ],
+    "settings": [
+      {
+        "key": "web.host",
+        "section": "web",
+        "title": "%setting.host.title%",
+        "description": "%setting.host.desc%",
+        "type": "string",
+        "defaultValue": "127.0.0.1"
+      },
+      {
+        "key": "web.port",
+        "section": "web",
+        "title": "%setting.port.title%",
+        "description": "%setting.port.desc%",
+        "type": "number",
+        "defaultValue": 18080
+      }
+    ]
+  }
+}

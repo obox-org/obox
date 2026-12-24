@@ -1,0 +1,13 @@
+{
+  "ext.name": "Web サービス",
+  "ext.desc": "超低メモリの内蔵 Web ポータルサービス：下部ステータスバーからワンクリックで起動・停止し、マイクロフロントエンドアプリをモーダル表示しつつ全業務処理を Electron バックグラウンドで実行します。",
+  "status.label": "Web サービス",
+  "cmd.toggle": "Web サービスを起動 / 停止",
+  "cmd.start": "Web サービスを起動",
+  "cmd.stop": "Web サービスを停止",
+  "cmd.openBrowser": "ブラウザで Web ポータルを開く",
+  "setting.host.title": "待受ホスト (Host)",
+  "setting.host.desc": "Web サービスがバインドするアドレス。既定値は 127.0.0.1（ローカル限定）、0.0.0.0 で LAN 公開が可能です。次回起動時に反映されます。",
+  "setting.port.title": "待受ポート (Port)",
+  "setting.port.desc": "Web サービスの TCP ポート番号（1〜65535）。既定値は 18080 です。次回起動時に反映されます。"
+}

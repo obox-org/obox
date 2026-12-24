@@ -6,10 +6,11 @@ This file defines the architectural boundaries, memory/performance invariants, s
 
 ## 1. Repository Boundaries & Extension Policy
 
-- **Core System Extensions Only**: `./extensions/` MUST ONLY contain the three locked system extensions (`author: "obox"`, `system: true`, `locked: true`):
+- **Core System Extensions Only**: `./extensions/` MUST ONLY contain the four locked system extensions (`author: "obox"`, `system: true`, `locked: true`):
   - `extensions/apps` → packaged as `<obox>/extensions/apps.obox`
   - `extensions/extensions` → packaged as `<obox>/extensions/extensions.obox`
   - `extensions/settings` → packaged as `<obox>/extensions/settings.obox`
+  - `extensions/web` → packaged as `<obox>/extensions/web.obox`
 - **No User Extensions in Core Repo**: User extensions (`author !== "obox"`, such as file search, app search, matplotlib examples, or standalone theme packs) MUST live in their own independent repositories and be distributed as `.oix` archives installed into `~/obox/extensions/{name}.{author}`.
 - **No Online Marketplace**: obox installs third-party extensions strictly from local `.oix` files. Never add remote extension marketplaces or auto-download registries.
 

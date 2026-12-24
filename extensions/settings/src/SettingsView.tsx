@@ -34,6 +34,7 @@ type SettingCategory =
   | 'proxy'
   | 'ai'
   | 'python'
+  | 'web'
   | 'extensions';
 
 interface SettingDescriptor {
@@ -132,6 +133,7 @@ const SIDEBAR_CATEGORIES: { id: SettingCategory; labelKey: string }[] = [
   { id: 'proxy', labelKey: 'settings.cat.proxy' },
   { id: 'ai', labelKey: 'settings.cat.ai' },
   { id: 'python', labelKey: 'settings.cat.python' },
+  { id: 'web', labelKey: 'settings.cat.web' },
   { id: 'extensions', labelKey: 'settings.cat.extensions' },
 ];
 

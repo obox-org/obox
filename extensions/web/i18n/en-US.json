@@ -1,0 +1,13 @@
+{
+  "ext.name": "Web Server",
+  "ext.desc": "Ultra-low-memory built-in Web portal server: toggle from the bottom status bar to serve micro-frontend apps inside web modal dialogs while all business logic runs in the Electron background process.",
+  "status.label": "Web Server",
+  "cmd.toggle": "Toggle Web Server",
+  "cmd.start": "Start Web Server",
+  "cmd.stop": "Stop Web Server",
+  "cmd.openBrowser": "Open Web Portal in Browser",
+  "setting.host.title": "Bind Host",
+  "setting.host.desc": "Network interface address for the Web server. Defaults to 127.0.0.1 (loopback only); set to 0.0.0.0 for LAN access. Takes effect on next start.",
+  "setting.port.title": "Bind Port",
+  "setting.port.desc": "TCP port number (1–65535) for the Web server. Defaults to 18080. Takes effect on next start."
+}

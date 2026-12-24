@@ -218,6 +218,30 @@ const api = {
     ipcRenderer.invoke('db:get', payload),
   dbClose: (payload: { extensionId: string; dbName?: string }) =>
     ipcRenderer.invoke('db:close', payload),
+
+  // Built-in Web Service System Extension (`web.obox`)
+  webServerGetStatus: () => ipcRenderer.invoke('web-server:get-status'),
+  webServerStart: (options?: { host?: string; port?: number }) =>
+    ipcRenderer.invoke('web-server:start', options ?? {}),
+  webServerStop: () => ipcRenderer.invoke('web-server:stop'),
+  webServerToggle: (options?: { host?: string; port?: number }) =>
+    ipcRenderer.invoke('web-server:toggle', options ?? {}),
+  webServerSyncState: (state: Record<string, unknown>) =>
+    ipcRenderer.invoke('web-server:sync-state', state ?? {}),
+  onWebServerStatusChange: (callback: (status: unknown) => void) => {
+    const handler = (_event: unknown, status: unknown) => callback(status);
+    ipcRenderer.on('web-server:status-changed', handler);
+    return () => ipcRenderer.removeListener('web-server:status-changed', handler);
+  },
+  onWebServerSettingUpdated: (callback: (payload: { key: string; value: unknown }) => void) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      if (payload && typeof payload === 'object') {
+        callback(payload as { key: string; value: unknown });
+      }
+    };
+    ipcRenderer.on('web-server:setting-updated', handler);
+    return () => ipcRenderer.removeListener('web-server:setting-updated', handler);
+  },
 };
 
 contextBridge.exposeInMainWorld('electronAPI', api);

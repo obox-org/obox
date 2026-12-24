@@ -6,6 +6,7 @@ System Extensions bundled with obox (strictly limited to):
   - apps.obox       (应用中心 / Apps Hub)
   - extensions.obox (扩展管理 / Extension Manager)
   - settings.obox   (设置 / Settings + Obsidian Slate & Paper Studio themes)
+  - web.obox        (Web 服务 / Built-in Web Portal Service)
 
 All other extensions under ./extensions/ are User Extensions and must be built
 individually via `python3 scripts/build_ext.py <name>`.

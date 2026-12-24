@@ -1,5 +1,6 @@
 import type { ExtensionSqliteManager } from '../db/sqliteManager';
 import type { createNativeExtensionManager } from '../extensions/nativeExtManager';
+import type { WebServerManager } from '../system/webServer';
 import type { ElectronBrowserWindow, ElectronModule, WindowPreferences } from '../types';
 import type { createChildWindowManager } from '../windows/childWindowManager';
 
@@ -43,6 +44,7 @@ export interface RegisterIpcDeps {
   collectAllExtensions: () => Promise<ExtensionScanBundle>;
   nativeExtManager: ReturnType<typeof createNativeExtensionManager>;
   sqliteManager: ExtensionSqliteManager;
+  webServerManager?: WebServerManager;
 }
 
 export function asRecord<T extends object>(value: unknown): Partial<T> {

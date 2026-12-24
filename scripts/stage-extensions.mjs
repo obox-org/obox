@@ -35,7 +35,7 @@ const stagedSystem = [];
 const skippedUser = [];
 const installedUser = [];
 
-const SYSTEM_EXTENSION_NAMES = new Set(['apps', 'extensions', 'settings']);
+const SYSTEM_EXTENSION_NAMES = new Set(['apps', 'extensions', 'settings', 'web']);
 
 for (const dirent of entries) {
   if (!dirent.isDirectory() || dirent.name.startsWith('.')) continue;

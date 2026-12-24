@@ -7,6 +7,8 @@ import type {
   NetFetchOptions,
   OboxElectronAPI,
   ProxyConfig,
+  WebServerStartOptions,
+  WebServerStatus,
 } from '../../../../preload/index.d';
 import { parseOixBuffer } from '../oixParser';
 import {
@@ -529,6 +531,86 @@ function createWebNetAndAiFallback() {
   };
 }
 
+function createWebServerFallback() {
+  let status: WebServerStatus = {
+    state: 'stopped',
+    running: false,
+    host: '127.0.0.1',
+    port: 18080,
+    url: null,
+    startedAt: null,
+  };
+  const listeners = new Set<(next: WebServerStatus) => void>();
+  const emit = (next: WebServerStatus) => {
+    status = next;
+    listeners.forEach((cb) => cb({ ...status }));
+  };
+
+  return {
+    webServerGetStatus: async () => ({ ...status }),
+    webServerStart: async (options?: WebServerStartOptions) => {
+      const host = String(options?.host || status.host || '127.0.0.1').trim() || '127.0.0.1';
+      const port = Number(options?.port || status.port || 18080);
+      const next: WebServerStatus = {
+        state: 'error',
+        running: false,
+        host,
+        port,
+        url: null,
+        startedAt: null,
+        error: 'Web 服务需要在 Electron 桌面版 obox 后台进程中启动。',
+      };
+      emit(next);
+      return next;
+    },
+    webServerStop: async () => {
+      const next: WebServerStatus = {
+        state: 'stopped',
+        running: false,
+        host: status.host,
+        port: status.port,
+        url: null,
+        startedAt: null,
+      };
+      emit(next);
+      return next;
+    },
+    webServerToggle: async (options?: WebServerStartOptions) => {
+      if (status.running) {
+        const next: WebServerStatus = {
+          state: 'stopped',
+          running: false,
+          host: status.host,
+          port: status.port,
+          url: null,
+          startedAt: null,
+        };
+        emit(next);
+        return next;
+      }
+      const host = String(options?.host || status.host || '127.0.0.1').trim() || '127.0.0.1';
+      const port = Number(options?.port || status.port || 18080);
+      const next: WebServerStatus = {
+        state: 'error',
+        running: false,
+        host,
+        port,
+        url: null,
+        startedAt: null,
+        error: 'Web 服务需要在 Electron 桌面版 obox 后台进程中启动。',
+      };
+      emit(next);
+      return next;
+    },
+    webServerSyncState: async () => true,
+    onWebServerStatusChange: (cb: (next: WebServerStatus) => void) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    onWebServerSettingUpdated: () => () => {},
+  };
+}
+
 export function createWebElectronBridge(): OboxElectronAPI {
   return {
     isElectron: false,
@@ -539,5 +621,6 @@ export function createWebElectronBridge(): OboxElectronAPI {
     ...createWebRuntimeAndNativeFallback(),
     ...createWebSqliteFallback(),
     ...createWebNetAndAiFallback(),
+    ...createWebServerFallback(),
   };
 }
