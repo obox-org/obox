@@ -276,6 +276,37 @@ interface CatalogAppItem {
   i18nBundles?: Record<string, Record<string, string>>;
 }
 
+interface CatalogActivityBarItem {
+  id: string;
+  title: string;
+  icon: string;
+  order: number;
+  position: 'top' | 'bottom';
+  actionType: 'view' | 'app';
+  targetId: string;
+  extensionId: string;
+}
+
+interface CatalogExtensionItem {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  author: string;
+  icon: string;
+  category: string;
+  runtime: string;
+  system: boolean;
+  enabled: boolean;
+  appCount: number;
+}
+
+interface WebCatalogPayload {
+  apps: CatalogAppItem[];
+  activityBar: CatalogActivityBarItem[];
+  extensions: CatalogExtensionItem[];
+}
+
 export function createWebServerManager(deps: WebServerManagerDeps) {
   let server: http.Server | null = null;
   let csrfToken: string | null = null;
@@ -331,11 +362,13 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
     return [...rawSystem.filter((e) => e.origin === 'system'), ...rawUser];
   };
 
-  const buildCatalog = async (): Promise<CatalogAppItem[]> => {
+  const buildCatalog = async (): Promise<WebCatalogPayload> => {
     const locale = syncedState.locale || 'zh-CN';
     const disabled = new Set(syncedState.disabledExtensionIds ?? []);
     const entries = await scanEntriesOnDemand();
     const apps: CatalogAppItem[] = [];
+    const activityBar: CatalogActivityBarItem[] = [];
+    const extensions: CatalogExtensionItem[] = [];
 
     for (const entry of entries) {
       if (!entry.manifestRaw) continue;
@@ -346,17 +379,70 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
         continue;
       }
       const extId = typeof parsed.id === 'string' ? parsed.id.trim() : '';
-      if (!extId || disabled.has(extId)) continue;
+      if (!extId) continue;
 
-      const contributes = parsed.contributes as { apps?: unknown[] } | undefined;
-      if (!Array.isArray(contributes?.apps) || contributes.apps.length === 0) continue;
-
+      const isEnabled = !disabled.has(extId);
       const bundles = parseI18nBundles(entry.i18nFiles);
       const extName = resolveLocalized(parsed.name, bundles, locale, extId);
       const extDesc = resolveLocalized(parsed.description, bundles, locale, '');
       const extCategory = typeof parsed.category === 'string' ? parsed.category : 'utilities';
+      const extIcon = typeof parsed.icon === 'string' ? parsed.icon : 'Blocks';
+      const extVersion = typeof parsed.version === 'string' ? parsed.version : '1.0.0';
+      const extAuthor =
+        typeof parsed.author === 'string'
+          ? parsed.author
+          : typeof parsed.publisher === 'string'
+            ? parsed.publisher
+            : 'unknown';
+      const extRuntime = typeof parsed.runtime === 'string' ? parsed.runtime : 'js';
+      const isSystem = Boolean(parsed.system) || entry.origin === 'system';
 
-      contributes.apps.forEach((rawApp, idx) => {
+      const contributes = parsed.contributes as
+        | { apps?: unknown[]; activityBar?: unknown[] }
+        | undefined;
+      const rawApps = Array.isArray(contributes?.apps) ? contributes.apps : [];
+
+      extensions.push({
+        id: extId,
+        name: extName,
+        description: extDesc,
+        version: extVersion,
+        author: extAuthor,
+        icon: extIcon,
+        category: extCategory,
+        runtime: extRuntime,
+        system: isSystem,
+        enabled: isEnabled,
+        appCount: rawApps.length,
+      });
+
+      if (!isEnabled) continue;
+
+      if (Array.isArray(contributes?.activityBar)) {
+        contributes.activityBar.forEach((rawNav, idx) => {
+          if (!rawNav || typeof rawNav !== 'object') return;
+          const nav = rawNav as Record<string, unknown>;
+          const targetId = typeof nav.targetId === 'string' ? nav.targetId.trim() : '';
+          if (!targetId) return;
+          const actionType = nav.actionType === 'app' ? 'app' : 'view';
+          const position = nav.position === 'bottom' ? 'bottom' : 'top';
+          const order = typeof nav.order === 'number' && Number.isFinite(nav.order) ? nav.order : 50 + idx;
+          activityBar.push({
+            id: typeof nav.id === 'string' && nav.id.trim() ? nav.id.trim() : `${extId}.nav.${idx}`,
+            title: resolveLocalized(nav.title, bundles, locale, extName),
+            icon: typeof nav.icon === 'string' && nav.icon.trim() ? nav.icon.trim() : extIcon,
+            order,
+            position,
+            actionType,
+            targetId,
+            extensionId: extId,
+          });
+        });
+      }
+
+      if (rawApps.length === 0) continue;
+
+      rawApps.forEach((rawApp, idx) => {
         if (!rawApp || typeof rawApp !== 'object') return;
         const item = rawApp as Record<string, unknown>;
         const rawEntry = typeof item.entry === 'string' ? item.entry.trim().replace(/^\.\//, '').replace(/\/+$/, '') : '';
@@ -422,7 +508,18 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
       });
     }
 
-    return apps;
+    // Drop activityBar app shortcuts whose target micro-app isn't servable in Web mode
+    const servableAppIds = new Set(apps.map((a) => a.id));
+    const filteredActivityBar = activityBar.filter(
+      (item) => item.actionType === 'view' || servableAppIds.has(item.targetId),
+    );
+    filteredActivityBar.sort((a, b) => a.order - b.order);
+
+    return {
+      apps,
+      activityBar: filteredActivityBar,
+      extensions,
+    };
   };
 
   const ensureNativeCommandReady = async (
@@ -899,12 +996,15 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
           return;
         }
         try {
-          const apps = await buildCatalog();
+          const catalog = await buildCatalog();
           sendJson(res, 200, {
             ok: true,
             locale: syncedState.locale || 'zh-CN',
             theme: syncedState.theme,
-            apps,
+            serverAddress: status.url || `${status.host}:${status.port}`,
+            apps: catalog.apps,
+            activityBar: catalog.activityBar,
+            extensions: catalog.extensions,
           });
         } catch (err) {
           sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });

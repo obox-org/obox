@@ -7,9 +7,23 @@ const WEBAGG_BOOTSTRAP_PY: &str = r##"
 import base64
 import io
 import json
+import os
 import sys
 import time
 import traceback
+
+if not os.environ.get("MPLCONFIGDIR"):
+    try:
+        _mpl_cache = os.path.join(os.path.expanduser("~"), ".obox", "mpl-cache")
+        os.makedirs(_mpl_cache, exist_ok=True)
+        os.environ["MPLCONFIGDIR"] = _mpl_cache
+    except Exception:
+        pass
+
+try:
+    import numpy as _obox_np  # noqa: F401
+except Exception:
+    _obox_np = None
 
 import matplotlib
 matplotlib.use("Agg", force=True)
@@ -19,12 +33,35 @@ from matplotlib.backends.backend_webagg_core import (
     FigureManagerWebAgg,
 )
 
+plt.rcParams["figure.max_open_warning"] = 0
+plt.rcParams["path.simplify"] = True
+plt.rcParams["agg.path.chunksize"] = 10000
+
+_THEME_RC_KEYS = (
+    "figure.facecolor",
+    "axes.facecolor",
+    "axes.edgecolor",
+    "axes.labelcolor",
+    "axes.titlecolor",
+    "text.color",
+    "xtick.color",
+    "ytick.color",
+    "grid.color",
+    "grid.alpha",
+    "legend.facecolor",
+    "legend.edgecolor",
+    "savefig.facecolor",
+    "savefig.edgecolor",
+)
+_BASE_THEME_RC = {k: plt.rcParams[k] for k in _THEME_RC_KEYS if k in plt.rcParams}
+
 _STATE = {
     "manager": None,
     "canvas": None,
     "ws": None,
     "fig": None,
     "figure_count": 0,
+    "warmed": False,
 }
 
 
@@ -44,6 +81,8 @@ class _OboxWebAggSocket:
 
     def send_binary(self, blob):
         raw = bytes(blob) if not isinstance(blob, bytes) else blob
+        if not raw:
+            return
         self.messages.append(
             {
                 "kind": "binary",
@@ -148,14 +187,14 @@ def _sanitize_mpl_color(raw, fallback):
                 return f"#{r:02x}{g:02x}{b:02x}"
         except Exception:
             return fallback
+    if s.startswith("#") and len(s) in (4, 5, 7, 9):
+        return s
     try:
         from matplotlib import colors as _mcolors
         if _mcolors.is_color_like(s):
             return s
     except Exception:
         pass
-    if s.startswith("#") and len(s) in (4, 5, 7, 9):
-        return s
     return fallback
 
 
@@ -171,8 +210,7 @@ def _set_canvas_dpr(canvas, dpr):
 
 
 def _apply_theme(theme):
-    plt.rcdefaults()
-    plt.rcParams["figure.max_open_warning"] = 0
+    plt.rcParams.update(_BASE_THEME_RC)
     if not isinstance(theme, dict) or theme.get("classic"):
         return
 
@@ -209,8 +247,31 @@ def _apply_theme(theme):
     )
 
 
-def _flush_webagg_messages(manager, canvas, ws, force_frame=False):
-    """Collects WebAgg socket output and resolves pending draw/refresh frames in one round-trip."""
+def _save_fig_png_fast(fig, dpi):
+    buf = io.BytesIO()
+    try:
+        fig.savefig(
+            buf,
+            format="png",
+            dpi=dpi,
+            facecolor=fig.get_facecolor(),
+            edgecolor="none",
+            pil_kwargs={"compress_level": 1},
+        )
+    except TypeError:
+        buf = io.BytesIO()
+        fig.savefig(
+            buf,
+            format="png",
+            dpi=dpi,
+            facecolor=fig.get_facecolor(),
+            edgecolor="none",
+        )
+    return buf.getvalue()
+
+
+def _flush_webagg_messages(manager, canvas, ws, force_frame=False, already_drawn=False):
+    """Collects WebAgg socket output and resolves pending draw/refresh frames in one pass."""
     msgs = ws.drain()
     needs_refresh = force_frame or any(
         m.get("kind") == "json"
@@ -218,25 +279,34 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False):
         and m["data"].get("type") in ("draw", "refresh")
         for m in msgs
     )
-    has_binary = any(m.get("kind") == "binary" for m in msgs)
+    has_binary = any(m.get("kind") == "binary" and m.get("data") for m in msgs)
 
     if needs_refresh and not has_binary:
-        try:
-            canvas.draw()
-        except Exception:
-            pass
+        if force_frame:
+            try:
+                setattr(canvas, "_force_full", True)
+            except Exception:
+                pass
+        if not already_drawn:
+            try:
+                canvas.draw()
+                ws.drain()
+            except Exception:
+                pass
         try:
             manager.handle_json({"type": "refresh"})
         except Exception:
             pass
         msgs.extend(ws.drain())
-        has_binary = any(m.get("kind") == "binary" for m in msgs)
+        has_binary = any(m.get("kind") == "binary" and m.get("data") for m in msgs)
 
     if force_frame and not has_binary:
         try:
             setattr(canvas, "_force_full", True)
+            if not already_drawn:
+                canvas.draw()
             buf = canvas.get_diff_image()
-            if buf is None:
+            if not buf:
                 bio = io.BytesIO()
                 canvas.print_png(bio)
                 buf = bio.getvalue()
@@ -252,7 +322,7 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False):
         except Exception:
             pass
 
-    if any(m.get("kind") == "binary" for m in msgs):
+    if any(m.get("kind") == "binary" and m.get("data") for m in msgs):
         try:
             manager.handle_json({"type": "ack"})
             ws.drain()
@@ -269,6 +339,17 @@ def _flush_webagg_messages(manager, canvas, ws, force_frame=False):
             and m["data"].get("type") in ("draw", "refresh")
         )
     ]
+
+    if force_frame and any(m.get("kind") == "binary" and m.get("data") for m in filtered):
+        has_mode = any(
+            m.get("kind") == "json"
+            and isinstance(m.get("data"), dict)
+            and m["data"].get("type") == "image_mode"
+            for m in filtered
+        )
+        if not has_mode:
+            filtered.insert(0, {"kind": "json", "data": {"type": "image_mode", "mode": "full"}})
+
     return filtered
 
 
@@ -286,6 +367,19 @@ def _dispose_current():
     _STATE["fig"] = None
     _STATE["figure_count"] = 0
     plt.close("all")
+
+
+def _handle_warmup():
+    started = time.perf_counter()
+    if not _STATE.get("warmed"):
+        try:
+            from matplotlib import font_manager as _fm
+            _fm.findfont("DejaVu Sans")
+        except Exception:
+            pass
+        _STATE["warmed"] = True
+    duration_ms = int(round((time.perf_counter() - started) * 1000))
+    return {"ok": True, "warmed": True, "durationMs": duration_ms, "messages": []}
 
 
 def _handle_render(cmd):
@@ -345,14 +439,16 @@ def _handle_render(cmd):
         except Exception:
             pass
 
+        setattr(canvas, "_force_full", True)
         canvas.draw()
-        messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True)
+        messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True, already_drawn=True)
 
         _STATE["manager"] = manager
         _STATE["canvas"] = canvas
         _STATE["ws"] = ws
         _STATE["fig"] = fig
         _STATE["figure_count"] = figure_count
+        _STATE["warmed"] = True
 
         css_w, css_h, dpr = _canvas_metrics(canvas)
         toolbar_state = _extract_toolbar_state(manager)
@@ -396,7 +492,7 @@ def _handle_event(cmd):
     except Exception as exc:
         return {"ok": False, "error": str(exc), "messages": []}
     force_frame = ev_type in ("refresh", "resize", "scroll")
-    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame)
+    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame, already_drawn=False)
     css_w, css_h, dpr = _canvas_metrics(canvas)
 
     return {
@@ -434,7 +530,7 @@ def _handle_toolbar(cmd):
             fn()
 
     force_frame = action in ("home", "back", "forward")
-    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame)
+    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=force_frame, already_drawn=False)
     css_w, css_h, dpr = _canvas_metrics(canvas)
 
     return {
@@ -472,7 +568,7 @@ def _handle_subplots(cmd):
         left=left, right=right, bottom=bottom, top=top, wspace=wspace, hspace=hspace
     )
     canvas.draw()
-    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True)
+    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True, already_drawn=True)
     css_w, css_h, dpr = _canvas_metrics(canvas)
 
     return {
@@ -497,7 +593,7 @@ def _handle_grid(cmd):
     for ax in fig.get_axes():
         ax.grid(enabled)
     canvas.draw()
-    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True)
+    messages = _flush_webagg_messages(manager, canvas, ws, force_frame=True, already_drawn=True)
     css_w, css_h, dpr = _canvas_metrics(canvas)
 
     return {
@@ -517,9 +613,8 @@ def _handle_export_png(cmd):
 
     dpi = int(cmd.get("dpi") or 200)
     dpi = max(72, min(dpi, 600))
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=dpi, facecolor=fig.get_facecolor())
-    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    png_bytes = _save_fig_png_fast(fig, dpi)
+    b64 = base64.b64encode(png_bytes).decode("ascii")
     return {
         "ok": True,
         "pngBase64": b64,
@@ -538,7 +633,7 @@ def _handle_render_png(cmd):
     extra_globals = cmd.get("globals")
 
     prev_fignums = set(plt.get_fignums())
-    prev_rc = plt.rcParams.copy()
+    prev_theme_rc = {k: plt.rcParams[k] for k in _THEME_RC_KEYS if k in plt.rcParams}
     _apply_theme(theme)
 
     stdout_buf = io.StringIO()
@@ -599,19 +694,12 @@ def _handle_render_png(cmd):
                 except Exception:
                     pass
 
-            buf = io.BytesIO()
-            fig.savefig(
-                buf,
-                format="png",
-                dpi=dpi,
-                facecolor=fig.get_facecolor(),
-                edgecolor="none",
-            )
-            png_bytes = buf.getvalue()
+            png_bytes = _save_fig_png_fast(fig, dpi)
             png_b64 = base64.b64encode(png_bytes).decode("ascii")
             w_in, h_in = fig.get_size_inches()
             px_w = max(1, int(round(float(w_in) * dpi)))
             px_h = max(1, int(round(float(h_in) * dpi)))
+            _STATE["warmed"] = True
         elif ok and not target_nums:
             ok = False
             error_msg = "Matplotlib script executed without creating any figure."
@@ -626,7 +714,7 @@ def _handle_render_png(cmd):
             except Exception:
                 pass
         try:
-            plt.rcParams.update(prev_rc)
+            plt.rcParams.update(prev_theme_rc)
         except Exception:
             pass
 
@@ -652,7 +740,9 @@ def dispatch(cmd_json):
     try:
         cmd = json.loads(cmd_json) if cmd_json else {}
         op = cmd.get("op")
-        if op == "render":
+        if op == "warmup":
+            res = _handle_warmup()
+        elif op == "render":
             res = _handle_render(cmd)
         elif op == "render_png":
             res = _handle_render_png(cmd)

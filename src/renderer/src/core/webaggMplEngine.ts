@@ -110,6 +110,7 @@ interface ActiveWebAggSurface {
   cssHeight: number;
   dpr: number;
   imageMode: 'full' | 'diff';
+  hasFrame: boolean;
   onCoordinatesChange?: (coords: string) => void;
   onToolbarStateChange?: (state: MplToolbarState) => void;
   dispose: () => void;
@@ -165,20 +166,21 @@ function resizeCanvasElements(
 
   surface.wrapper.style.width = `${safeW}px`;
   surface.wrapper.style.height = `${safeH}px`;
-
-  if (surface.canvas.width !== pxW || surface.canvas.height !== pxH) {
-    surface.canvas.width = pxW;
-    surface.canvas.height = pxH;
-  }
   surface.canvas.style.width = `${safeW}px`;
   surface.canvas.style.height = `${safeH}px`;
-
-  if (surface.rubberband.width !== pxW || surface.rubberband.height !== pxH) {
-    surface.rubberband.width = pxW;
-    surface.rubberband.height = pxH;
-  }
   surface.rubberband.style.width = `${safeW}px`;
   surface.rubberband.style.height = `${safeH}px`;
+
+  if (!surface.hasFrame) {
+    if (surface.canvas.width !== pxW || surface.canvas.height !== pxH) {
+      surface.canvas.width = pxW;
+      surface.canvas.height = pxH;
+    }
+    if (surface.rubberband.width !== pxW || surface.rubberband.height !== pxH) {
+      surface.rubberband.width = pxW;
+      surface.rubberband.height = pxH;
+    }
+  }
 }
 
 function drawPngToCanvas(
@@ -194,23 +196,44 @@ function drawPngToCanvas(
       img.src = '';
     };
     img.onload = () => {
-      const ctx = surface.canvas.getContext('2d');
-      if (ctx) {
-        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      let ctx = surface.canvas.getContext('2d');
+      if (ctx && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        const dimsChanged =
+          surface.canvas.width !== img.naturalWidth ||
+          surface.canvas.height !== img.naturalHeight;
+        if (dimsChanged) {
           if (
-            surface.canvas.width !== img.naturalWidth ||
-            surface.canvas.height !== img.naturalHeight
+            mode === 'diff' &&
+            surface.hasFrame &&
+            surface.canvas.width > 0 &&
+            surface.canvas.height > 0
           ) {
+            const tmp = document.createElement('canvas');
+            tmp.width = surface.canvas.width;
+            tmp.height = surface.canvas.height;
+            const tmpCtx = tmp.getContext('2d');
+            if (tmpCtx) tmpCtx.drawImage(surface.canvas, 0, 0);
             surface.canvas.width = img.naturalWidth;
             surface.canvas.height = img.naturalHeight;
             surface.rubberband.width = img.naturalWidth;
             surface.rubberband.height = img.naturalHeight;
+            ctx = surface.canvas.getContext('2d');
+            if (ctx) ctx.drawImage(tmp, 0, 0);
+          } else {
+            surface.canvas.width = img.naturalWidth;
+            surface.canvas.height = img.naturalHeight;
+            surface.rubberband.width = img.naturalWidth;
+            surface.rubberband.height = img.naturalHeight;
+            ctx = surface.canvas.getContext('2d');
           }
         }
-        if (mode === 'full') {
-          ctx.clearRect(0, 0, surface.canvas.width, surface.canvas.height);
+        if (ctx) {
+          if (mode === 'full' || !surface.hasFrame) {
+            ctx.clearRect(0, 0, surface.canvas.width, surface.canvas.height);
+          }
+          ctx.drawImage(img, 0, 0);
+          surface.hasFrame = true;
         }
-        ctx.drawImage(img, 0, 0);
       }
       cleanup();
       resolve();
@@ -352,6 +375,7 @@ function mountWebAggSurface(
   const releaseBackingStore = () => {
     if (disposed || bufferReleased) return;
     bufferReleased = true;
+    surface.hasFrame = false;
     canvas.width = 1;
     canvas.height = 1;
     rubberband.width = 1;
@@ -366,7 +390,7 @@ function mountWebAggSurface(
       if (bufferReleased) {
         bufferReleased = false;
         void getElectronBridge()
-          .pyWebAggCommand({ op: 'get_state' })
+          .pyWebAggCommand({ op: 'event', event: { type: 'refresh' } })
           .then((res) => {
             if (!disposed && res.ok) {
               return applyWebAggResponse(surface, res);
@@ -406,10 +430,12 @@ function mountWebAggSurface(
     cssHeight: 420,
     dpr,
     imageMode: 'full',
+    hasFrame: false,
     onCoordinatesChange: callbacks.onCoordinatesChange,
     onToolbarStateChange: callbacks.onToolbarStateChange,
     dispose: () => {
       disposed = true;
+      surface.hasFrame = false;
       clearOffscreenTimer();
       if (io) {
         io.disconnect();
@@ -485,6 +511,9 @@ function mountWebAggSurface(
   };
 
   let pointerActive = false;
+  let lastMotionAt = 0;
+  let lastMotionX = -1;
+  let lastMotionY = -1;
 
   const onMouseDown = (ev: MouseEvent) => {
     pointerActive = true;
@@ -493,6 +522,7 @@ function mountWebAggSurface(
   };
 
   const onMouseMove = (ev: MouseEvent) => {
+    if (!surface.hasFrame) return;
     const rect = rubberband.getBoundingClientRect();
     const inside =
       ev.clientX >= rect.left &&
@@ -500,6 +530,15 @@ function mountWebAggSurface(
       ev.clientY >= rect.top &&
       ev.clientY <= rect.bottom;
     if (!inside && !pointerActive) return;
+    const now = Date.now();
+    const minInterval = pointerActive ? 35 : 75;
+    const mx = Math.round(ev.clientX - rect.left);
+    const my = Math.round(ev.clientY - rect.top);
+    if (mx === lastMotionX && my === lastMotionY) return;
+    if (now - lastMotionAt < minInterval) return;
+    lastMotionAt = now;
+    lastMotionX = mx;
+    lastMotionY = my;
     enqueueEvent(getMousePayload('motion_notify', ev), true);
   };
 

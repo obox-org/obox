@@ -137,10 +137,12 @@ export const SANDBOX_OBOX_SHIM = `<script>
     s.cssWidth = sw; s.cssHeight = sh; s.dpr = sd;
     s.wrapper.style.width = sw + 'px';
     s.wrapper.style.height = sh + 'px';
-    if (s.canvas.width !== pw || s.canvas.height !== ph) { s.canvas.width = pw; s.canvas.height = ph; }
     s.canvas.style.width = sw + 'px'; s.canvas.style.height = sh + 'px';
-    if (s.rubberband.width !== pw || s.rubberband.height !== ph) { s.rubberband.width = pw; s.rubberband.height = ph; }
     s.rubberband.style.width = sw + 'px'; s.rubberband.style.height = sh + 'px';
+    if (!s.hasFrame) {
+      if (s.canvas.width !== pw || s.canvas.height !== ph) { s.canvas.width = pw; s.canvas.height = ph; }
+      if (s.rubberband.width !== pw || s.rubberband.height !== ph) { s.rubberband.width = pw; s.rubberband.height = ph; }
+    }
   }
   function drawMplPng(s, b64, mode) {
     return new Promise(function(resolve) {
@@ -148,13 +150,29 @@ export const SANDBOX_OBOX_SHIM = `<script>
       function done() { img.onload = null; img.onerror = null; img.src = ''; resolve(); }
       img.onload = function() {
         var ctx = s.canvas.getContext('2d');
-        if (ctx) {
-          if (img.naturalWidth > 0 && img.naturalHeight > 0 && (s.canvas.width !== img.naturalWidth || s.canvas.height !== img.naturalHeight)) {
-            s.canvas.width = img.naturalWidth; s.canvas.height = img.naturalHeight;
-            s.rubberband.width = img.naturalWidth; s.rubberband.height = img.naturalHeight;
+        if (ctx && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          var dimsChanged = s.canvas.width !== img.naturalWidth || s.canvas.height !== img.naturalHeight;
+          if (dimsChanged) {
+            if (mode === 'diff' && s.hasFrame && s.canvas.width > 0 && s.canvas.height > 0) {
+              var tmp = document.createElement('canvas');
+              tmp.width = s.canvas.width; tmp.height = s.canvas.height;
+              var tctx = tmp.getContext('2d');
+              if (tctx) tctx.drawImage(s.canvas, 0, 0);
+              s.canvas.width = img.naturalWidth; s.canvas.height = img.naturalHeight;
+              s.rubberband.width = img.naturalWidth; s.rubberband.height = img.naturalHeight;
+              ctx = s.canvas.getContext('2d');
+              if (ctx) ctx.drawImage(tmp, 0, 0);
+            } else {
+              s.canvas.width = img.naturalWidth; s.canvas.height = img.naturalHeight;
+              s.rubberband.width = img.naturalWidth; s.rubberband.height = img.naturalHeight;
+              ctx = s.canvas.getContext('2d');
+            }
           }
-          if (mode === 'full') ctx.clearRect(0, 0, s.canvas.width, s.canvas.height);
-          ctx.drawImage(img, 0, 0);
+          if (ctx) {
+            if (mode === 'full' || !s.hasFrame) ctx.clearRect(0, 0, s.canvas.width, s.canvas.height);
+            ctx.drawImage(img, 0, 0);
+            s.hasFrame = true;
+          }
         }
         done();
       };
@@ -228,13 +246,15 @@ export const SANDBOX_OBOX_SHIM = `<script>
     wrapper.appendChild(rubberband);
     container.appendChild(wrapper);
     var disposed = false, inFlight = false, pendingMotion = null, queue = [], pointerActive = false;
+    var lastMotionAt = 0, lastMotionX = -1, lastMotionY = -1;
     var s = {
       wrapper: wrapper, canvas: canvas, rubberband: rubberband,
-      cssWidth: 640, cssHeight: 420, dpr: dpr, imageMode: 'full',
+      cssWidth: 640, cssHeight: 420, dpr: dpr, imageMode: 'full', hasFrame: false,
       onCoordinatesChange: opts.onCoordinatesChange,
       onToolbarStateChange: opts.onToolbarStateChange,
       dispose: function() {
         disposed = true;
+        s.hasFrame = false;
         rubberband.removeEventListener('mousedown', onDown);
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
@@ -273,9 +293,16 @@ export const SANDBOX_OBOX_SHIM = `<script>
     }
     function onDown(ev) { pointerActive = true; wrapper.focus({ preventScroll: true }); enqueue(mousePayload('button_press', ev), false); }
     function onMove(ev) {
+      if (!s.hasFrame) return;
       var r = rubberband.getBoundingClientRect();
       var inside = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
       if (!inside && !pointerActive) return;
+      var now = Date.now();
+      var minInterval = pointerActive ? 35 : 75;
+      var mx = Math.round(ev.clientX - r.left), my = Math.round(ev.clientY - r.top);
+      if (mx === lastMotionX && my === lastMotionY) return;
+      if (now - lastMotionAt < minInterval) return;
+      lastMotionAt = now; lastMotionX = mx; lastMotionY = my;
       enqueue(mousePayload('motion_notify', ev), true);
     }
     function onUp(ev) { if (!pointerActive) return; pointerActive = false; enqueue(mousePayload('button_release', ev), false); }

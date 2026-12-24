@@ -54,6 +54,20 @@ fn detect_matplotlib_usage(code: &str) -> bool {
 }
 
 fn probe_package_version(py: Python<'_>, pkg_name: &str) -> Option<String> {
+    if let Ok(sys_mod) = PyModule::import(py, "sys") {
+        if let Ok(modules) = sys_mod.getattr("modules") {
+            if let Ok(loaded) = modules.get_item(pkg_name) {
+                if let Ok(ver) = loaded
+                    .getattr("__version__")
+                    .and_then(|v| v.extract::<String>())
+                {
+                    if !ver.trim().is_empty() {
+                        return Some(ver);
+                    }
+                }
+            }
+        }
+    }
     if let Ok(meta) = PyModule::import(py, "importlib.metadata") {
         if let Ok(ver) = meta
             .call_method1("version", (pkg_name,))
@@ -64,9 +78,14 @@ fn probe_package_version(py: Python<'_>, pkg_name: &str) -> Option<String> {
             }
         }
     }
-    let module = PyModule::import(py, pkg_name).ok()?;
-    let ver = module.getattr("__version__").ok()?;
-    ver.extract::<String>().ok()
+    if let Ok(util) = PyModule::import(py, "importlib.util") {
+        if let Ok(spec) = util.call_method1("find_spec", (pkg_name,)) {
+            if !spec.is_none() {
+                return Some("installed".to_string());
+            }
+        }
+    }
+    None
 }
 
 /// Applies paths declared in `python/3.14t/python314t._pth` onto `sys.path` if not already present.
