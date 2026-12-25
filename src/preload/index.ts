@@ -30,8 +30,11 @@ const api = {
   showLauncher: () => ipcRenderer.invoke('window:show-launcher'),
   hideLauncher: () => ipcRenderer.invoke('window:hide-launcher'),
   resizeLauncher: (height: number) => ipcRenderer.invoke('window:resize-launcher', height),
-  updateWindowPreferences: (prefs: { closeAction?: 'tray' | 'quit'; quickLauncherEnabled?: boolean }) =>
-    ipcRenderer.invoke('window:update-preferences', prefs),
+  updateWindowPreferences: (prefs: {
+    closeAction?: 'tray' | 'quit';
+    quickLauncherEnabled?: boolean;
+    quickLauncherOpenOnClose?: boolean;
+  }) => ipcRenderer.invoke('window:update-preferences', prefs),
   dispatchLauncherAction: (payload: Record<string, unknown>) =>
     ipcRenderer.invoke('launcher:dispatch-action', payload),
   onLauncherAction: (callback: (payload: unknown) => void) => {

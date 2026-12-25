@@ -33,13 +33,20 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
   ipcMain.handle('window:show-launcher', async () => deps.onEnterLauncherMode());
   ipcMain.handle('window:hide-launcher', () => deps.onHideLauncher());
   ipcMain.handle('window:update-preferences', (_event, rawPrefs) => {
-    const prefs = asRecord<{ closeAction?: string; quickLauncherEnabled?: boolean }>(rawPrefs);
+    const prefs = asRecord<{
+      closeAction?: string;
+      quickLauncherEnabled?: boolean;
+      quickLauncherOpenOnClose?: boolean;
+    }>(rawPrefs);
     deps.onUpdateWindowPreferences({
       ...(prefs.closeAction === 'quit' || prefs.closeAction === 'tray'
         ? { closeAction: prefs.closeAction }
         : {}),
       ...(typeof prefs.quickLauncherEnabled === 'boolean'
         ? { quickLauncherEnabled: prefs.quickLauncherEnabled }
+        : {}),
+      ...(typeof prefs.quickLauncherOpenOnClose === 'boolean'
+        ? { quickLauncherOpenOnClose: prefs.quickLauncherOpenOnClose }
         : {}),
     });
   });

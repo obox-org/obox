@@ -60,6 +60,7 @@ const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_WINDOW_PREFERENCES: WindowPreferences = {
   closeAction: 'tray',
   quickLauncherEnabled: true,
+  quickLauncherOpenOnClose: false,
 };
 
 function getWindowPreferencesPath(app: ElectronModule['app']): string {
@@ -75,6 +76,10 @@ function loadWindowPreferences(app: ElectronModule['app']): WindowPreferences {
       closeAction: parsed.closeAction === 'quit' ? 'quit' : 'tray',
       quickLauncherEnabled:
         typeof parsed.quickLauncherEnabled === 'boolean' ? parsed.quickLauncherEnabled : true,
+      quickLauncherOpenOnClose:
+        typeof parsed.quickLauncherOpenOnClose === 'boolean'
+          ? parsed.quickLauncherOpenOnClose
+          : false,
     };
   } catch {
     return { ...DEFAULT_WINDOW_PREFERENCES };
@@ -1026,7 +1031,6 @@ export async function bootstrapOboxMain(): Promise<void> {
       launcherManager.hide();
       return;
     }
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.hide();
     await launcherManager.show();
   };
 
@@ -1038,7 +1042,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
       mainWindow.hide();
     }
-    if (windowPreferences.quickLauncherEnabled) {
+    if (windowPreferences.quickLauncherEnabled && windowPreferences.quickLauncherOpenOnClose) {
       await launcherManager.show();
     } else {
       launcherManager.hide();
@@ -1062,7 +1066,6 @@ export async function bootstrapOboxMain(): Promise<void> {
 
   const showMainWindow = () => {
     if (isQuitting) return;
-    launcherManager.hide();
     if (!mainWindow || mainWindow.isDestroyed()) {
       openMainWindow();
       return;
@@ -1136,6 +1139,10 @@ export async function bootstrapOboxMain(): Promise<void> {
         typeof patch.quickLauncherEnabled === 'boolean'
           ? patch.quickLauncherEnabled
           : windowPreferences.quickLauncherEnabled,
+      quickLauncherOpenOnClose:
+        typeof patch.quickLauncherOpenOnClose === 'boolean'
+          ? patch.quickLauncherOpenOnClose
+          : windowPreferences.quickLauncherOpenOnClose,
     };
     saveWindowPreferences(app, windowPreferences);
     trayManager.setQuickLauncherEnabled(windowPreferences.quickLauncherEnabled);

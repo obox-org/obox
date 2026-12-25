@@ -13,9 +13,11 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_SETTINGS,
+  GLASS_TINT_PRESETS,
   SUPPORTED_LOCALES,
   useWorkbench,
   type AppLaunchMode,
+  type GlassTintPreset,
   type LocaleCode,
   type SearchIndexStatus,
   type SearchProviderContribution,
@@ -63,6 +65,13 @@ const SETTING_DESCRIPTORS: SettingDescriptor[] = [
     descKey: 'setting.theme.desc',
   },
   {
+    key: 'workbench.glassTint',
+    namespace: 'Workbench · Appearance',
+    categories: ['appearance'],
+    titleKey: 'setting.glassTint.title',
+    descKey: 'setting.glassTint.desc',
+  },
+  {
     key: 'window.closeAction',
     namespace: 'Window · Tray',
     categories: ['common', 'windows'],
@@ -75,6 +84,13 @@ const SETTING_DESCRIPTORS: SettingDescriptor[] = [
     categories: ['common', 'windows'],
     titleKey: 'setting.quickLauncher.title',
     descKey: 'setting.quickLauncher.desc',
+  },
+  {
+    key: 'window.quickLauncher.openOnClose',
+    namespace: 'Window · Quick Search',
+    categories: ['common', 'windows'],
+    titleKey: 'setting.quickLauncherOpenOnClose.title',
+    descKey: 'setting.quickLauncherOpenOnClose.desc',
   },
   {
     key: 'apps.defaultLaunchMode',
@@ -251,11 +267,6 @@ function SearchIndexProviderCard({
               {statusBadgeText}
             </span>
           </div>
-          {provider.extensionId && (
-            <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
-              {provider.extensionId}
-            </div>
-          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -766,8 +777,11 @@ export default function SettingsView() {
                       {rt(theme.label)}
                     </span>
                     <span className="text-[11px] text-[var(--wb-text-muted)] shrink-0">
-                      {theme.glass ? 'Glass · ' : ''}
-                      {theme.type === 'dark' ? t('common.dark') : t('common.light')}
+                      {theme.glassAdaptive
+                        ? t('common.adaptive')
+                        : theme.type === 'dark'
+                          ? t('common.dark')
+                          : t('common.light')}
                     </span>
                   </div>
                 </button>
@@ -775,6 +789,35 @@ export default function SettingsView() {
             })}
           </div>
         );
+
+      case 'workbench.glassTint': {
+        const currentTint = (settings['workbench.glassTint'] ?? 'auto') as GlassTintPreset;
+        return (
+          <div className="flex items-center gap-2 flex-wrap">
+            {GLASS_TINT_PRESETS.map((preset) => {
+              const selected = currentTint === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => updateSetting('workbench.glassTint', preset.id)}
+                  className={`px-3 py-1.5 rounded-md border text-xs font-medium transition-colors inline-flex items-center gap-2 cursor-pointer ${
+                    selected
+                      ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
+                      : 'border-[var(--wb-border-strong)] bg-[var(--wb-surface)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
+                  }`}
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0"
+                    style={{ background: preset.swatch }}
+                  />
+                  <span>{rt(preset.label)}</span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      }
 
       case 'window.closeAction':
         return (
@@ -836,16 +879,25 @@ export default function SettingsView() {
       case 'workbench.statusBar.visible':
       case 'apps.backdropBlur':
       case 'window.quickLauncher.enabled':
+      case 'window.quickLauncher.openOnClose':
       case 'localization.use24HourClock':
       case 'extensions.allowDynamicMicroApps': {
         const checked = Boolean(settings[desc.key]);
+        const disabled =
+          desc.key === 'window.quickLauncher.openOnClose' &&
+          !Boolean(settings['window.quickLauncher.enabled']);
         return (
-          <label className="inline-flex items-center gap-2.5 text-xs text-[var(--wb-text)] cursor-pointer select-none">
+          <label
+            className={`inline-flex items-center gap-2.5 text-xs text-[var(--wb-text)] select-none ${
+              disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+            }`}
+          >
             <input
               type="checkbox"
               checked={checked}
+              disabled={disabled}
               onChange={(e) => updateSetting(desc.key, e.target.checked)}
-              className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer"
+              className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer disabled:cursor-not-allowed"
             />
             <span>{t(desc.descKey)}</span>
           </label>
@@ -1082,7 +1134,7 @@ export default function SettingsView() {
                       {`${t('settings.cat.userExtensions')} - ${rt(selectedUserExtension.manifest.name)}`}
                     </h2>
                     <div className="text-[11px] font-mono text-[var(--wb-text-muted)] mt-0.5">
-                      {selectedUserExtension.manifest.id} · v{selectedUserExtension.manifest.version}
+                      v{selectedUserExtension.manifest.version}
                     </div>
                   </div>
                 </div>
@@ -1155,6 +1207,7 @@ export default function SettingsView() {
                       item.key === 'workbench.statusBar.visible' ||
                       item.key === 'apps.backdropBlur' ||
                       item.key === 'window.quickLauncher.enabled' ||
+                      item.key === 'window.quickLauncher.openOnClose' ||
                       item.key === 'localization.use24HourClock' ||
                       item.key === 'extensions.allowDynamicMicroApps';
 
@@ -1166,7 +1219,6 @@ export default function SettingsView() {
                         <div className="flex items-start justify-between gap-4">
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 text-xs flex-wrap">
-                              <span className="text-[var(--wb-text-muted)]">{item.namespace}:</span>
                               <span className="font-semibold text-[var(--wb-text)]">
                                 {t(item.titleKey)}
                               </span>
@@ -1196,10 +1248,6 @@ export default function SettingsView() {
                         </div>
 
                         <div className="pt-0.5">{renderControl(item)}</div>
-
-                        <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
-                          {String(item.key)}
-                        </div>
                       </div>
                     );
                   })}
@@ -1218,7 +1266,7 @@ export default function SettingsView() {
                             <div className="flex items-center gap-2 text-xs flex-wrap">
                               <span className="text-[var(--wb-text-muted)]">
                                 {schema.extensionName
-                                  ? `${t('settings.cat.userExtensions')} - ${rt(schema.extensionName)}:`
+                                  ? `${rt(schema.extensionName)}:`
                                   : `${t('settings.cat.userExtensions')}:`}
                               </span>
                               <span className="font-semibold text-[var(--wb-text)]">
@@ -1250,10 +1298,6 @@ export default function SettingsView() {
                         </div>
 
                         <div className="pt-0.5">{renderExtensionControl(schema)}</div>
-
-                        <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
-                          {schema.key}
-                        </div>
                       </div>
                     );
                   })}

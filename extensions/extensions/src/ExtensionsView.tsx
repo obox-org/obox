@@ -43,6 +43,12 @@ export default function ExtensionsView() {
   const [detailTab, setDetailTab] = useState<'overview' | 'manifest'>('overview');
 
   const [isDragging, setIsDragging] = useState(false);
+  const [pendingUninstall, setPendingUninstall] = useState<{
+    id: string;
+    name: string;
+    version: string;
+  } | null>(null);
+  const [uninstalling, setUninstalling] = useState(false);
   const [oixStatus, setOixStatus] = useState<{
     tone: 'error' | 'success' | 'warning';
     message: string;
@@ -50,6 +56,17 @@ export default function ExtensionsView() {
     requiresRestart?: boolean;
   } | null>(null);
   const oixInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleConfirmUninstall = async () => {
+    if (!pendingUninstall || uninstalling) return;
+    setUninstalling(true);
+    try {
+      await uninstallExtension(pendingUninstall.id);
+      setPendingUninstall(null);
+    } finally {
+      setUninstalling(false);
+    }
+  };
 
   const filteredExtensions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -589,7 +606,13 @@ npm run pack:oix -- <extensionName>`}
                     {!selectedRecord.manifest.system && (
                       <button
                         type="button"
-                        onClick={() => void uninstallExtension(selectedRecord.manifest.id)}
+                        onClick={() =>
+                          setPendingUninstall({
+                            id: selectedRecord.manifest.id,
+                            name: rt(selectedRecord.manifest.name),
+                            version: selectedRecord.manifest.version,
+                          })
+                        }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border)] text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -838,6 +861,63 @@ npm run pack:oix -- <extensionName>`}
           </div>
         )}
       </main>
+
+      {pendingUninstall && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!uninstalling) setPendingUninstall(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] shadow-2xl p-5 flex flex-col gap-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold text-[var(--wb-text)]">
+                  {isZh ? '确认卸载扩展' : 'Confirm Extension Uninstall'}
+                </h3>
+                <p className="text-xs text-[var(--wb-text-secondary)] mt-1.5 leading-relaxed">
+                  {isZh
+                    ? `确定要卸载「${pendingUninstall.name}」（v${pendingUninstall.version}）吗？卸载后将移除该扩展程序文件，是否继续？`
+                    : `Are you sure you want to uninstall "${pendingUninstall.name}" (v${pendingUninstall.version})? Its extension files will be removed. Continue?`}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--wb-border)]">
+              <button
+                type="button"
+                disabled={uninstalling}
+                onClick={() => setPendingUninstall(null)}
+                className="px-3.5 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isZh ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={uninstalling}
+                onClick={() => void handleConfirmUninstall()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-red-500 hover:bg-red-600 text-white transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {uninstalling
+                  ? isZh
+                    ? '正在卸载...'
+                    : 'Uninstalling...'
+                  : isZh
+                    ? '继续卸载'
+                    : 'Continue Uninstall'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

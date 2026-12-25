@@ -363,10 +363,7 @@ export function AiSettingsPanel() {
         </div>
 
         <div className="flex flex-col gap-2 pt-3 border-t border-[var(--wb-border)]">
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <span className="text-[11px] font-mono text-[var(--wb-text-muted)]">
-              obox.ai.chat({'{ prompt, images?, systemPrompt?, model?, contextLength? }'})
-            </span>
+          <div className="flex items-center justify-end gap-3 flex-wrap">
             <button
               type="button"
               disabled={testingChat}
@@ -399,10 +396,6 @@ export function AiSettingsPanel() {
             </div>
           )}
         </div>
-      </div>
-
-      <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
-        ai.provider · ai.baseUrl · ai.model · ai.contextLength · ai.maxTokens · ai.temperature
       </div>
     </div>
   );

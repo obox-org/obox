@@ -7,6 +7,7 @@ const STORAGE_SETTINGS_KEY = 'obox.settings.v1';
 export const DEFAULT_SETTINGS: WorkbenchSettings = {
   'workbench.locale': 'zh-CN',
   'workbench.colorTheme': 'obsidian-slate',
+  'workbench.glassTint': 'auto',
   'workbench.fontSize': 14,
   'workbench.statusBar.visible': true,
   'workbench.activityBar.tooltipDelay': 150,
@@ -14,6 +15,7 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   'apps.backdropBlur': true,
   'window.closeAction': 'tray',
   'window.quickLauncher.enabled': true,
+  'window.quickLauncher.openOnClose': false,
   'localization.use24HourClock': true,
   'extensions.allowDynamicMicroApps': true,
   'proxy.enabled': false,

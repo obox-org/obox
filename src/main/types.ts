@@ -269,4 +269,5 @@ export type WindowCloseAction = 'tray' | 'quit';
 export interface WindowPreferences {
   closeAction: WindowCloseAction;
   quickLauncherEnabled: boolean;
+  quickLauncherOpenOnClose: boolean;
 }

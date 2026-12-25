@@ -39,7 +39,7 @@ import { useOverlaysState } from './state/useOverlaysState';
 import { DEFAULT_SETTINGS, useSettingsState } from './state/useSettingsState';
 import { useTrayMenuState } from './state/useTrayMenuState';
 import { useWindowState } from './state/useWindowState';
-import { FALLBACK_THEME, applyThemeToDocument } from './themes';
+import { FALLBACK_THEME, applyThemeToDocument, attachLiquidGlassMotion } from './themes';
 import type { TrayMenuItemIpcPayload } from '../../../preload/index.d';
 import type {
   ActivityBarContribution,
@@ -355,9 +355,37 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     );
   }, [contributions.registeredThemes, settingsState.settings]);
 
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true,
+  );
+
   useEffect(() => {
-    applyThemeToDocument(activeTheme, settingsState.settings['workbench.fontSize']);
-  }, [activeTheme, settingsState.settings]);
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (event: MediaQueryListEvent) => setSystemPrefersDark(event.matches);
+    setSystemPrefersDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    applyThemeToDocument(activeTheme, settingsState.settings['workbench.fontSize'], {
+      glassTint: settingsState.settings['workbench.glassTint'],
+      prefersDark: systemPrefersDark,
+    });
+  }, [
+    activeTheme,
+    settingsState.settings['workbench.fontSize'],
+    settingsState.settings['workbench.glassTint'],
+    systemPrefersDark,
+  ]);
+
+  useEffect(() => {
+    const enableDynamicGlass = Boolean(activeTheme.glass) && activeTheme.glassDynamic !== false;
+    return attachLiquidGlassMotion(enableDynamicGlass);
+  }, [activeTheme.glass, activeTheme.glassDynamic]);
 
   useEffect(() => {
     if (
@@ -372,11 +400,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     void electronBridge.updateWindowPreferences({
       closeAction: settingsState.settings['window.closeAction'],
       quickLauncherEnabled: Boolean(settingsState.settings['window.quickLauncher.enabled']),
+      quickLauncherOpenOnClose: Boolean(settingsState.settings['window.quickLauncher.openOnClose']),
     });
   }, [
     electronBridge,
     settingsState.settings['window.closeAction'],
     settingsState.settings['window.quickLauncher.enabled'],
+    settingsState.settings['window.quickLauncher.openOnClose'],
   ]);
 
   useEffect(() => {

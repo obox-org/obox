@@ -9,14 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       platforms:
-        description: 'Target platforms (all, win, mac, linux)'
+        description: 'Target platforms (all, win, linux)'
         required: false
         default: 'all'
         type: choice
         options:
           - all
           - win
-          - mac
           - linux
 
 permissions:
@@ -53,26 +52,6 @@ jobs:
             arch_label: arm64
             rust_target: aarch64-pc-windows-msvc
             runner: windows-latest
-
-          # macOS x86_64 (Intel) -> DMG
-          - os_label: macOS
-            platform: darwin
-            platform_group: mac
-            builder_flag: --mac dmg
-            arch: x64
-            arch_label: x86_64
-            rust_target: x86_64-apple-darwin
-            runner: macos-15
-
-          # macOS ARM64 (Apple Silicon) -> DMG (swaps embedded Python 3.14t & wheels to arm64)
-          - os_label: macOS
-            platform: darwin
-            platform_group: mac
-            builder_flag: --mac dmg
-            arch: arm64
-            arch_label: arm64
-            rust_target: aarch64-apple-darwin
-            runner: macos-15
 
           # Linux x86_64 -> AppImage & DEB
           - os_label: Linux
@@ -203,7 +182,6 @@ jobs:
           name: obox-${{ matrix.platform }}-${{ matrix.arch_label }}
           path: |
             release/*-setup.exe
-            release/*.dmg
             release/*.AppImage
             release/*.deb
             release/*.blockmap

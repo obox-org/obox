@@ -348,7 +348,10 @@ function OboxWorkbenchShell() {
           isCompactPreview={compactPreview}
           onToggleCompactPreview={() => setCompactPreview((prev) => !prev)}
           onEnterLauncherMode={() => {
-            setLauncherBarVisible(Boolean(settings['window.quickLauncher.enabled']));
+            setLauncherBarVisible(
+              Boolean(settings['window.quickLauncher.enabled']) &&
+                Boolean(settings['window.quickLauncher.openOnClose']),
+            );
             setLauncherOnlyMode(true);
           }}
         />

@@ -101,6 +101,7 @@ nsis:
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
   installerHeaderIcon: build/icon.ico
+  include: resources/nsis/installer.nsh
 mac:
   icon: resources/icon.png
   target:

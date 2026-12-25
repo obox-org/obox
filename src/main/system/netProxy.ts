@@ -77,8 +77,9 @@ export function getProxyConfig(): ProxyConfig {
 export function parseProxyUrl(rawUrl: string): URL | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
+  const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `http://${trimmed}`;
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(candidate);
     if (!ALLOWED_PROXY_PROTOCOLS.has(parsed.protocol)) return null;
     if (!parsed.hostname) return null;
     return parsed;
@@ -193,6 +194,74 @@ function defaultPortForProtocol(protocol: string): number {
   return 80;
 }
 
+function getCandidateProxyHosts(hostname: string): string[] {
+  const clean = hostname.replace(/^\[|\]$/g, '');
+  if (clean.toLowerCase() === 'localhost') {
+    return ['127.0.0.1', '::1'];
+  }
+  return [clean];
+}
+
+function isTlsProtocolMismatchError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const code = (err as { code?: string } | null)?.code ?? '';
+  return (
+    /wrong version number|packet length too long|http request|unknown protocol|ssl3_get_record|disconnected before secure tls connection/i.test(
+      msg,
+    ) ||
+    code === 'EPROTO' ||
+    code === 'ERR_SSL_WRONG_VERSION_NUMBER' ||
+    code === 'ERR_SSL_HTTP_REQUEST' ||
+    code === 'ERR_SSL_PACKET_LENGTH_TOO_LONG'
+  );
+}
+
+function isConnectionRefusedError(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code ?? '';
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return code === 'ECONNREFUSED' || /ECONNREFUSED/i.test(msg);
+}
+
+function connectTcpWithFallback(
+  hostname: string,
+  port: number,
+  timeoutMs: number,
+  label: string,
+): Promise<net.Socket> {
+  const hosts = getCandidateProxyHosts(hostname);
+  const tryHost = (idx: number): Promise<net.Socket> =>
+    new Promise<net.Socket>((resolve, reject) => {
+      const host = hosts[idx];
+      let settled = false;
+      const sock = net.createConnection({ host, port });
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        sock.destroy();
+        reject(new Error(`${label} timed out (${host}:${port})`));
+      }, timeoutMs);
+      sock.once('connect', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(sock);
+      });
+      sock.once('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        sock.destroy();
+        if (idx + 1 < hosts.length && isConnectionRefusedError(err)) {
+          tryHost(idx + 1).then(resolve, reject);
+          return;
+        }
+        reject(err);
+      });
+    });
+
+  return tryHost(0);
+}
+
 function readExactBytes(socket: net.Socket, count: number, timeoutMs: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -250,21 +319,12 @@ async function openSocks5Tunnel(
   const proxyHost = proxyUrl.hostname;
   const proxyPort = Number(proxyUrl.port) || 1080;
 
-  const socket = await new Promise<net.Socket>((resolve, reject) => {
-    const sock = net.createConnection({ host: proxyHost, port: proxyPort });
-    const timer = setTimeout(() => {
-      sock.destroy();
-      reject(new Error(`SOCKS5 proxy connection timed out (${proxyHost}:${proxyPort})`));
-    }, timeoutMs);
-    sock.once('connect', () => {
-      clearTimeout(timer);
-      resolve(sock);
-    });
-    sock.once('error', (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-  });
+  const socket = await connectTcpWithFallback(
+    proxyHost,
+    proxyPort,
+    timeoutMs,
+    'SOCKS5 proxy connection',
+  );
 
   try {
     const hasAuth = Boolean(proxyUrl.username || proxyUrl.password);
@@ -305,12 +365,13 @@ async function openSocks5Tunnel(
     portBuf.writeUInt16BE(targetPort, 0);
 
     let addrPayload: Buffer;
-    const ipVer = net.isIP(targetHost);
+    const cleanTargetHost = targetHost.replace(/^\[|\]$/g, '');
+    const ipVer = net.isIP(cleanTargetHost);
     if (ipVer === 4) {
-      const octets = targetHost.split('.').map((n) => Number(n) & 0xff);
+      const octets = cleanTargetHost.split('.').map((n) => Number(n) & 0xff);
       addrPayload = Buffer.concat([Buffer.from([0x01]), Buffer.from(octets)]);
     } else {
-      const hostBuf = Buffer.from(targetHost, 'utf-8');
+      const hostBuf = Buffer.from(cleanTargetHost, 'utf-8');
       if (hostBuf.length > 255) {
         throw new Error('Target hostname too long for SOCKS5');
       }
@@ -353,37 +414,64 @@ function buildProxyAuthHeader(proxyUrl: URL): string | undefined {
   return `Basic ${Buffer.from(creds, 'utf-8').toString('base64')}`;
 }
 
-function openHttpConnectTunnel(
-  proxyUrl: URL,
+function openHttpConnectTunnelOnce(
+  proxyHost: string,
+  proxyPort: number,
+  isHttpsProxy: boolean,
+  proxyAuth: string | undefined,
   targetHost: string,
   targetPort: number,
   strictSSL: boolean,
   timeoutMs: number,
 ): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
-    const isHttpsProxy = proxyUrl.protocol === 'https:';
-    const proxyPort = Number(proxyUrl.port) || defaultPortForProtocol(proxyUrl.protocol);
+    let settled = false;
+    const authority = `${targetHost}:${targetPort}`;
     const headers: Record<string, string> = {
-      Host: `${targetHost}:${targetPort}`,
+      Host: authority,
+      'Proxy-Connection': 'Keep-Alive',
     };
-    const proxyAuth = buildProxyAuthHeader(proxyUrl);
     if (proxyAuth) headers['Proxy-Authorization'] = proxyAuth;
 
     const reqFn = isHttpsProxy ? https.request : http.request;
     const connectReq = reqFn({
-      host: proxyUrl.hostname,
+      host: proxyHost,
       port: proxyPort,
       method: 'CONNECT',
-      path: `${targetHost}:${targetPort}`,
+      path: authority,
       headers,
-      timeout: timeoutMs,
+      agent: false,
       ...(isHttpsProxy ? { rejectUnauthorized: strictSSL } : {}),
     });
 
+    const finishReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      connectReq.destroy();
+      reject(err);
+    };
+
+    const timer = setTimeout(() => {
+      finishReject(new Error(`HTTP proxy CONNECT timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
     connectReq.once('connect', (res, socket, head) => {
+      if (settled) {
+        socket.destroy();
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
       if (res.statusCode !== 200) {
         socket.destroy();
-        reject(new Error(`HTTP proxy CONNECT rejected with status ${res.statusCode}`));
+        reject(
+          new Error(
+            `HTTP proxy CONNECT rejected with status ${res.statusCode ?? 'unknown'}${
+              res.statusMessage ? ` (${res.statusMessage})` : ''
+            }`,
+          ),
+        );
         return;
       }
       if (head && head.length > 0) {
@@ -391,15 +479,83 @@ function openHttpConnectTunnel(
       }
       resolve(socket);
     });
-    connectReq.once('timeout', () => {
-      connectReq.destroy(new Error(`HTTP proxy CONNECT timed out after ${timeoutMs}ms`));
+
+    connectReq.once('response', (res) => {
+      res.resume();
+      finishReject(
+        new Error(
+          `HTTP proxy CONNECT rejected with status ${res.statusCode ?? 'unknown'}${
+            res.statusMessage ? ` (${res.statusMessage})` : ''
+          }`,
+        ),
+      );
     });
-    connectReq.once('error', reject);
+
+    connectReq.once('error', (err) => {
+      finishReject(err instanceof Error ? err : new Error(String(err)));
+    });
+
+    connectReq.once('close', () => {
+      if (!settled) {
+        finishReject(new Error('HTTP proxy closed connection before establishing tunnel'));
+      }
+    });
+
     connectReq.end();
   });
 }
 
-function executeSingleRequest(
+async function openHttpConnectTunnel(
+  proxyUrl: URL,
+  targetHost: string,
+  targetPort: number,
+  strictSSL: boolean,
+  timeoutMs: number,
+): Promise<net.Socket> {
+  const isHttpsProxy = proxyUrl.protocol === 'https:';
+  const proxyPort = Number(proxyUrl.port) || defaultPortForProtocol(proxyUrl.protocol);
+  const proxyAuth = buildProxyAuthHeader(proxyUrl);
+  const hosts = getCandidateProxyHosts(proxyUrl.hostname);
+
+  let lastErr: unknown;
+  for (let i = 0; i < hosts.length; i++) {
+    const host = hosts[i];
+    try {
+      return await openHttpConnectTunnelOnce(
+        host,
+        proxyPort,
+        isHttpsProxy,
+        proxyAuth,
+        targetHost,
+        targetPort,
+        strictSSL,
+        timeoutMs,
+      );
+    } catch (err) {
+      lastErr = err;
+      // Many users enter `https://127.0.0.1:7890` for local proxies that actually speak plain HTTP CONNECT
+      if (isHttpsProxy && isTlsProtocolMismatchError(err)) {
+        return openHttpConnectTunnelOnce(
+          host,
+          proxyPort,
+          false,
+          proxyAuth,
+          targetHost,
+          targetPort,
+          strictSSL,
+          timeoutMs,
+        );
+      }
+      if (i + 1 < hosts.length && isConnectionRefusedError(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Failed to open HTTP proxy tunnel');
+}
+
+async function executeSingleRequest(
   targetUrl: URL,
   options: NetFetchOptions,
   cfg: ProxyConfig,
@@ -424,13 +580,16 @@ function executeSingleRequest(
     if (typeof v === 'string') reqHeaders[k] = v;
   }
 
+  const hasHeader = (name: string) =>
+    Object.keys(reqHeaders).some((k) => k.toLowerCase() === name.toLowerCase());
+
   let bodyBuf: Buffer | undefined;
   if (options.body !== undefined) {
     bodyBuf =
       options.body instanceof Uint8Array
         ? Buffer.from(options.body.buffer, options.body.byteOffset, options.body.byteLength)
         : Buffer.from(String(options.body), 'utf-8');
-    if (!Object.keys(reqHeaders).some((k) => k.toLowerCase() === 'content-length')) {
+    if (!hasHeader('content-length')) {
       reqHeaders['Content-Length'] = String(bodyBuf.byteLength);
     }
   }
@@ -447,6 +606,24 @@ function executeSingleRequest(
       buffer: Buffer;
       proxied: boolean;
     }>((resolve, reject) => {
+      let settled = false;
+      const done = (
+        err: Error | null,
+        val?: {
+          status: number;
+          statusText: string;
+          headers: Record<string, string>;
+          buffer: Buffer;
+          proxied: boolean;
+        },
+      ) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (err) reject(err);
+        else resolve(val!);
+      };
+
       const req = reqModule.request(reqOptions, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -456,7 +633,7 @@ function executeSingleRequest(
             if (Array.isArray(hv)) headersOut[hk] = hv.join(', ');
             else if (typeof hv === 'string') headersOut[hk] = hv;
           }
-          resolve({
+          done(null, {
             status: res.statusCode ?? 0,
             statusText: res.statusMessage ?? '',
             headers: headersOut,
@@ -464,16 +641,95 @@ function executeSingleRequest(
             proxied,
           });
         });
-        res.on('error', reject);
+        res.on('error', (err) => done(err instanceof Error ? err : new Error(String(err))));
       });
 
-      req.setTimeout(timeoutMs, () => {
+      const timer = setTimeout(() => {
         req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
-      });
-      req.on('error', reject);
+      }, timeoutMs);
+
+      req.on('error', (err) => done(err instanceof Error ? err : new Error(String(err))));
       if (bodyBuf) req.write(bodyBuf);
       req.end();
     });
+
+  const sendOverTunnel = async (rawSock: net.Socket): Promise<{
+    status: number;
+    statusText: string;
+    headers: Record<string, string>;
+    buffer: Buffer;
+    proxied: boolean;
+  }> => {
+    const tunnelHeaders: Record<string, string> = {
+      ...(hasHeader('host') ? {} : { Host: targetUrl.host }),
+      ...(hasHeader('connection') ? {} : { Connection: 'close' }),
+      ...reqHeaders,
+    };
+
+    if (isHttpsTarget) {
+      const cleanHost = targetUrl.hostname.replace(/^\[|\]$/g, '');
+      const tlsAgent = new https.Agent({ keepAlive: false });
+      let tlsSock: tls.TLSSocket | null = null;
+      (tlsAgent as unknown as { createConnection: () => tls.TLSSocket }).createConnection = () => {
+        tlsSock = tls.connect({
+          socket: rawSock,
+          rejectUnauthorized: cfg.strictSSL,
+          ...(net.isIP(cleanHost) === 0 ? { servername: cleanHost } : {}),
+        });
+        rawSock.on('error', (err) => {
+          if (tlsSock && !tlsSock.destroyed) tlsSock.destroy(err);
+        });
+        return tlsSock;
+      };
+      try {
+        const result = await runWithHttpRequest(
+          https,
+          {
+            protocol: 'https:',
+            hostname: targetUrl.hostname,
+            port: targetPort,
+            path: `${targetUrl.pathname}${targetUrl.search}`,
+            method,
+            headers: tunnelHeaders,
+            agent: tlsAgent,
+          },
+          true,
+        );
+        rawSock.on('error', () => {});
+        return result;
+      } catch (err) {
+        rawSock.on('error', () => {});
+        if (tlsSock && !(tlsSock as tls.TLSSocket).destroyed) (tlsSock as tls.TLSSocket).destroy();
+        if (!rawSock.destroyed) rawSock.destroy();
+        throw err;
+      }
+    }
+
+    const httpAgent = new http.Agent({ keepAlive: false });
+    (httpAgent as unknown as { createConnection: () => net.Socket }).createConnection = () =>
+      rawSock;
+    try {
+      const result = await runWithHttpRequest(
+        http,
+        {
+          protocol: 'http:',
+          hostname: targetUrl.hostname,
+          port: targetPort,
+          path: `${targetUrl.pathname}${targetUrl.search}`,
+          method,
+          headers: tunnelHeaders,
+          agent: httpAgent,
+        },
+        true,
+      );
+      rawSock.on('error', () => {});
+      return result;
+    } catch (err) {
+      rawSock.on('error', () => {});
+      if (!rawSock.destroyed) rawSock.destroy();
+      throw err;
+    }
+  };
 
   // Case 1: Direct request (no proxy or bypassed)
   if (!useProxy || !proxyUrl) {
@@ -508,98 +764,76 @@ function executeSingleRequest(
 
   // Case 2: SOCKS5 / SOCKS5h proxy
   if (proxyUrl.protocol === 'socks5:' || proxyUrl.protocol === 'socks5h:') {
-    return openSocks5Tunnel(proxyUrl, targetUrl.hostname, targetPort, timeoutMs).then((rawSock) => {
-      if (isHttpsTarget) {
-        const tlsSock = tls.connect({
-          socket: rawSock,
-          servername: targetUrl.hostname,
-          rejectUnauthorized: cfg.strictSSL,
-        });
-        return runWithHttpRequest(
-          https,
-          {
-            protocol: 'https:',
-            hostname: targetUrl.hostname,
-            port: targetPort,
-            path: `${targetUrl.pathname}${targetUrl.search}`,
-            method,
-            headers: reqHeaders,
-            createConnection: () => tlsSock,
-            agent: false,
-          },
-          true,
-        );
-      }
-      return runWithHttpRequest(
-        http,
-        {
-          protocol: 'http:',
-          hostname: targetUrl.hostname,
-          port: targetPort,
-          path: `${targetUrl.pathname}${targetUrl.search}`,
-          method,
-          headers: reqHeaders,
-          createConnection: () => rawSock,
-          agent: false,
-        },
-        true,
-      );
-    });
+    const rawSock = await openSocks5Tunnel(proxyUrl, targetUrl.hostname, targetPort, timeoutMs);
+    return sendOverTunnel(rawSock);
   }
 
-  // Case 3: HTTP / HTTPS proxy
+  // Case 3: HTTP / HTTPS proxy for plain HTTP target
   if (!isHttpsTarget) {
     const proxyPort = Number(proxyUrl.port) || defaultPortForProtocol(proxyUrl.protocol);
     const proxyAuth = buildProxyAuthHeader(proxyUrl);
     const headersWithProxy: Record<string, string> = {
       Host: targetUrl.host,
+      Connection: 'close',
       ...reqHeaders,
       ...(proxyAuth ? { 'Proxy-Authorization': proxyAuth } : {}),
     };
-    const reqModule = proxyUrl.protocol === 'https:' ? https : http;
-    return runWithHttpRequest(
-      reqModule,
-      {
-        protocol: proxyUrl.protocol,
-        hostname: proxyUrl.hostname,
-        port: proxyPort,
-        path: targetUrl.toString(),
-        method,
-        headers: headersWithProxy,
-        ...(proxyUrl.protocol === 'https:' ? { rejectUnauthorized: cfg.strictSSL } : {}),
-      },
-      true,
-    );
+    const isHttpsProxy = proxyUrl.protocol === 'https:';
+    const hosts = getCandidateProxyHosts(proxyUrl.hostname);
+
+    let lastErr: unknown;
+    for (let i = 0; i < hosts.length; i++) {
+      const host = hosts[i];
+      try {
+        return await runWithHttpRequest(
+          isHttpsProxy ? https : http,
+          {
+            protocol: isHttpsProxy ? 'https:' : 'http:',
+            hostname: host,
+            port: proxyPort,
+            path: targetUrl.toString(),
+            method,
+            headers: headersWithProxy,
+            agent: false,
+            ...(isHttpsProxy ? { rejectUnauthorized: cfg.strictSSL } : {}),
+          },
+          true,
+        );
+      } catch (err) {
+        lastErr = err;
+        if (isHttpsProxy && isTlsProtocolMismatchError(err)) {
+          return runWithHttpRequest(
+            http,
+            {
+              protocol: 'http:',
+              hostname: host,
+              port: proxyPort,
+              path: targetUrl.toString(),
+              method,
+              headers: headersWithProxy,
+              agent: false,
+            },
+            true,
+          );
+        }
+        if (i + 1 < hosts.length && isConnectionRefusedError(err)) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('HTTP proxy request failed');
   }
 
-  // HTTPS target over HTTP/HTTPS proxy -> CONNECT tunnel + TLS upgrade
-  return openHttpConnectTunnel(
+  // Case 4: HTTPS target over HTTP/HTTPS proxy -> CONNECT tunnel + TLS upgrade
+  const tunnelSock = await openHttpConnectTunnel(
     proxyUrl,
     targetUrl.hostname,
     targetPort,
     cfg.strictSSL,
     timeoutMs,
-  ).then((tunnelSock) => {
-    const tlsSock = tls.connect({
-      socket: tunnelSock,
-      servername: targetUrl.hostname,
-      rejectUnauthorized: cfg.strictSSL,
-    });
-    return runWithHttpRequest(
-      https,
-      {
-        protocol: 'https:',
-        hostname: targetUrl.hostname,
-        port: targetPort,
-        path: `${targetUrl.pathname}${targetUrl.search}`,
-        method,
-        headers: reqHeaders,
-        createConnection: () => tlsSock,
-        agent: false,
-      },
-      true,
-    );
-  });
+  );
+  return sendOverTunnel(tunnelSock);
 }
 
 export async function proxiedFetch(
@@ -701,7 +935,7 @@ export async function proxiedFetch(
 
 export async function testProxyConnection(
   overrideConfig?: Partial<ProxyConfig>,
-  targetUrl = 'https://api.github.com',
+  targetUrl = 'https://www.google.com/generate_204',
 ): Promise<ProxyTestResult> {
   const cfg = overrideConfig
     ? normalizeProxyConfig({ ...activeProxyConfig, ...overrideConfig })
@@ -720,11 +954,19 @@ export async function testProxyConnection(
     }
   }
 
+  const trimmedTarget = String(targetUrl || '').trim() || 'https://www.google.com/generate_204';
+  const normalizedTarget = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmedTarget)
+    ? trimmedTarget
+    : `https://${trimmedTarget}`;
+
   const started = Date.now();
-  const res = await proxiedFetch(targetUrl, {
-    method: 'HEAD',
-    headers: { 'User-Agent': 'obox-proxy-check/1.0' },
-    timeoutMs: 10_000,
+  const res = await proxiedFetch(normalizedTarget, {
+    method: 'GET',
+    headers: {
+      'User-Agent': 'obox-proxy-check/1.0',
+      Connection: 'close',
+    },
+    timeoutMs: 12_000,
     proxyOverride: cfg,
   });
   const latencyMs = Date.now() - started;

@@ -21,8 +21,9 @@ export function ProxySettingsPanel() {
     setTesting(true);
     setTestResult(null);
     try {
+      const trimmedUrl = url.trim();
       const res = await electronBridge.testProxyConnection(
-        { enabled, url: url.trim(), strictSSL, bypassList },
+        { enabled: trimmedUrl ? true : enabled, url: trimmedUrl, strictSSL, bypassList },
         testUrl.trim() || 'https://www.google.com/generate_204',
       );
       if (res.ok) {
@@ -166,10 +167,6 @@ export function ProxySettingsPanel() {
             </div>
           )}
         </div>
-      </div>
-
-      <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
-        proxy.enabled · proxy.url · proxy.strictSSL · proxy.bypassList
       </div>
     </div>
   );

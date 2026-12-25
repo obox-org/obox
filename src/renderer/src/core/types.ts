@@ -99,9 +99,21 @@ export interface ThemeTokens {
   glassBlur?: string;
   glassSaturate?: string;
   glassSpecular?: string;
+  glassRim?: string;
+  glassTint?: string;
+  glassCaustic?: string;
   glassBackdrop?: string;
   glassShadow?: string;
 }
+
+export type GlassTintPreset =
+  | 'auto'
+  | 'ocean'
+  | 'aurora'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'neutral';
 
 export interface ThemeContribution {
   id: string;
@@ -110,6 +122,15 @@ export interface ThemeContribution {
   type: 'dark' | 'light';
   /** Enables Apple-inspired Liquid Glass optical blur & specular refraction */
   glass?: boolean;
+  /** Enables pointer-reactive optical refraction and directional specular sheen */
+  glassDynamic?: boolean;
+  /** Enables ambient light/dark environment adaptation (follows OS color scheme & ambient tint) */
+  glassAdaptive?: boolean;
+  /** Optional light/dark adaptive token overrides when `glassAdaptive === true` */
+  adaptiveTokens?: {
+    light?: Partial<ThemeTokens>;
+    dark?: Partial<ThemeTokens>;
+  };
   tokens: ThemeTokens;
 }
 
@@ -350,6 +371,7 @@ export type WindowCloseAction = 'tray' | 'quit';
 export interface WorkbenchSettings {
   'workbench.locale': LocaleCode;
   'workbench.colorTheme': string;
+  'workbench.glassTint': GlassTintPreset;
   'workbench.fontSize': number;
   'workbench.statusBar.visible': boolean;
   'workbench.activityBar.tooltipDelay': number;
@@ -357,6 +379,7 @@ export interface WorkbenchSettings {
   'apps.backdropBlur': boolean;
   'window.closeAction': WindowCloseAction;
   'window.quickLauncher.enabled': boolean;
+  'window.quickLauncher.openOnClose': boolean;
   'localization.use24HourClock': boolean;
   'extensions.allowDynamicMicroApps': boolean;
   'proxy.enabled': boolean;

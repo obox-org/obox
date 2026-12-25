@@ -388,6 +388,11 @@ export function parseExtensionManifest(
           description: item.description ? resolveNlsValue(item.description, i18nBundles) : undefined,
           type: item.type === 'light' ? 'light' : 'dark',
           glass: Boolean(item.glass),
+          ...(typeof item.glassDynamic === 'boolean' ? { glassDynamic: item.glassDynamic } : {}),
+          ...(typeof item.glassAdaptive === 'boolean' ? { glassAdaptive: item.glassAdaptive } : {}),
+          ...(item.adaptiveTokens && typeof item.adaptiveTokens === 'object'
+            ? { adaptiveTokens: item.adaptiveTokens as ThemeContribution['adaptiveTokens'] }
+            : {}),
           tokens: item.tokens as ThemeContribution['tokens'],
         }))
     : [];

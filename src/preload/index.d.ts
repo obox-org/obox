@@ -83,6 +83,7 @@ export interface OboxElectronAPI {
   updateWindowPreferences: (prefs: {
     closeAction?: 'tray' | 'quit';
     quickLauncherEnabled?: boolean;
+    quickLauncherOpenOnClose?: boolean;
   }) => Promise<void>;
   dispatchLauncherAction: (payload: LauncherActionPayload) => Promise<boolean>;
   onLauncherAction: (callback: (payload: LauncherActionPayload) => void) => () => void;

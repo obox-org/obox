@@ -101,12 +101,6 @@ function ConflictTooltipBadge({
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--wb-text-muted)] shrink-0">ID</span>
-              <span className="font-mono text-[10px] text-[var(--wb-text-secondary)] truncate">
-                {binding.conflictWith.command}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--wb-text-muted)] shrink-0">
                 {t('settings.kb.conflictSource')}
               </span>
@@ -397,9 +391,6 @@ export function KeybindingsSettingsPanel() {
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] font-mono text-[var(--wb-text-muted)] truncate mt-0.5">
-                      {kb.command}
-                    </div>
                   </div>
 
                   {/* Keybinding + Conflict Hover Bubble */}
@@ -499,7 +490,7 @@ export function KeybindingsSettingsPanel() {
                   {t('settings.kb.recorderTitle')}
                 </div>
                 <div className="text-[11px] text-[var(--wb-text-secondary)] mt-0.5 truncate">
-                  {editing.title} · <span className="font-mono">{editing.command}</span>
+                  {editing.title}
                 </div>
               </div>
               <button
