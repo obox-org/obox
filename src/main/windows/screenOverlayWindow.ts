@@ -34,6 +34,7 @@ export interface ScreenRegionSelectionResult {
   localBounds?: ScreenRegionRect;
   physicalBounds?: ScreenRegionRect;
   allDisplays?: ScreenOverlayDisplaySummary[];
+  overlayDataUrl?: string;
   error?: string;
 }
 
@@ -252,6 +253,7 @@ export function createScreenOverlayManager(deps: {
     displayId?: string;
     localBounds?: ScreenRegionRect;
     allMonitors?: boolean;
+    overlayDataUrl?: string;
   }): boolean => {
     if (!activeSessionId || (payload.sessionId && payload.sessionId !== activeSessionId)) {
       return false;
@@ -293,6 +295,10 @@ export function createScreenOverlayManager(deps: {
             height: Math.round(union.height * primaryDisp.scaleFactor),
           },
           allDisplays: displays,
+          overlayDataUrl:
+            typeof payload.overlayDataUrl === 'string' && payload.overlayDataUrl.startsWith('data:image/png;base64,')
+              ? payload.overlayDataUrl
+              : undefined,
         },
         75,
       );
@@ -341,6 +347,10 @@ export function createScreenOverlayManager(deps: {
         localBounds: { x: lx, y: ly, width: lw, height: lh },
         physicalBounds,
         allDisplays: displays,
+        overlayDataUrl:
+          typeof payload.overlayDataUrl === 'string' && payload.overlayDataUrl.startsWith('data:image/png;base64,')
+            ? payload.overlayDataUrl
+            : undefined,
       },
       75,
     );

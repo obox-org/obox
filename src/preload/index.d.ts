@@ -937,6 +937,7 @@ export interface ScreenRegionCompletePayload {
   displayId?: string;
   localBounds?: ScreenRegionRect;
   allMonitors?: boolean;
+  overlayDataUrl?: string;
 }
 
 export interface ScreenRegionSelectionResult {
@@ -951,6 +952,7 @@ export interface ScreenRegionSelectionResult {
   localBounds?: ScreenRegionRect;
   physicalBounds?: ScreenRegionRect;
   allDisplays?: ScreenRegionDisplayInfo[];
+  overlayDataUrl?: string;
   error?: string;
 }
 

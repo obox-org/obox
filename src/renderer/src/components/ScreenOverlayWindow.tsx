@@ -1,13 +1,24 @@
 import {
+  ArrowUpRight,
   Camera,
   Check,
+  Circle,
   Copy,
   Download,
   Languages,
   Maximize2,
+  Minus,
   Monitor,
+  Move,
+  Pencil,
   Pin,
+  Redo2,
+  RotateCcw,
   ScrollText,
+  Square,
+  Trash2,
+  Type,
+  Undo2,
   Video,
   X,
 } from 'lucide-react';
@@ -22,6 +33,43 @@ interface OverlayRect {
 }
 
 type DragHandle = 'create' | 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+type OverlayAnnotTool =
+  | 'rect'
+  | 'roundRect'
+  | 'ellipse'
+  | 'arrow'
+  | 'line'
+  | 'pen'
+  | 'step'
+  | 'text'
+  | 'select';
+
+interface OverlayAnnotation {
+  id: string;
+  type: Exclude<OverlayAnnotTool, 'select'>;
+  color: string;
+  strokeWidth: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  points?: Array<{ x: number; y: number }>;
+  text?: string;
+  label?: string;
+  fontSize?: number;
+}
+
+interface InlineEditorState {
+  mode: 'new-text' | 'edit-text' | 'edit-step';
+  targetId?: string;
+  x: number;
+  y: number;
+  value: string;
+}
+
+const SWATCH_COLORS = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#38bdf8', '#ffffff'] as const;
+const STROKE_SIZES = [2, 4, 7] as const;
 
 function parseOverlayParams() {
   if (typeof window === 'undefined') {
@@ -87,6 +135,11 @@ function hitTestHandle(px: number, py: number, r: OverlayRect): DragHandle | nul
   return null;
 }
 
+function hitTestResizeHandleOnly(px: number, py: number, r: OverlayRect): DragHandle | null {
+  const hit = hitTestHandle(px, py, r);
+  return hit && hit !== 'move' ? hit : null;
+}
+
 function cursorForHandle(handle: DragHandle | null): string {
   switch (handle) {
     case 'nw':
@@ -108,10 +161,255 @@ function cursorForHandle(handle: DragHandle | null): string {
   }
 }
 
+function advanceStepLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return String(Number(trimmed) + 1);
+  }
+  if (/^[A-Y]$/.test(trimmed) || /^[a-y]$/.test(trimmed)) {
+    return String.fromCharCode(trimmed.charCodeAt(0) + 1);
+  }
+  return trimmed || '1';
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+) {
+  const rx = w < 0 ? x + w : x;
+  const ry = h < 0 ? y + h : y;
+  const rw = Math.abs(w);
+  const rh = Math.abs(h);
+  const r = Math.max(0, Math.min(radius, rw / 2, rh / 2));
+  ctx.beginPath();
+  ctx.moveTo(rx + r, ry);
+  ctx.lineTo(rx + rw - r, ry);
+  ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + r);
+  ctx.lineTo(rx + rw, ry + rh - r);
+  ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - r, ry + rh);
+  ctx.lineTo(rx + r, ry + rh);
+  ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - r);
+  ctx.lineTo(rx, ry + r);
+  ctx.quadraticCurveTo(rx, ry, rx + r, ry);
+  ctx.closePath();
+}
+
+function stepBadgeMetrics(ctx: CanvasRenderingContext2D, ann: OverlayAnnotation) {
+  const label = ann.label || '1';
+  const radius = Math.max(13, ann.strokeWidth * 3 + 7);
+  const fontSize = Math.round(radius * 1.05);
+  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
+  const textW = ctx.measureText(label).width;
+  const diameter = radius * 2;
+  const pillW = textW > radius * 1.32 ? Math.ceil(textW + radius * 1.15) : diameter;
+  return { label, radius, fontSize, pillW, pillH: diameter };
+}
+
+function drawOverlayAnnotation(
+  ctx: CanvasRenderingContext2D,
+  ann: OverlayAnnotation,
+  isSelected = false,
+) {
+  ctx.save();
+  ctx.strokeStyle = ann.color;
+  ctx.fillStyle = ann.color;
+  ctx.lineWidth = ann.strokeWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (ann.type === 'rect') {
+    ctx.strokeRect(ann.x1, ann.y1, ann.x2 - ann.x1, ann.y2 - ann.y1);
+  } else if (ann.type === 'roundRect') {
+    const w = ann.x2 - ann.x1;
+    const h = ann.y2 - ann.y1;
+    const r = Math.min(20, Math.max(8, Math.min(Math.abs(w), Math.abs(h)) * 0.22));
+    drawRoundedRectPath(ctx, ann.x1, ann.y1, w, h, r);
+    ctx.stroke();
+  } else if (ann.type === 'ellipse') {
+    const cx = (ann.x1 + ann.x2) / 2;
+    const cy = (ann.y1 + ann.y2) / 2;
+    const rx = Math.abs(ann.x2 - ann.x1) / 2;
+    const ry = Math.abs(ann.y2 - ann.y1) / 2;
+    if (rx >= 0.5 && ry >= 0.5) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (ann.type === 'line') {
+    ctx.beginPath();
+    ctx.moveTo(ann.x1, ann.y1);
+    ctx.lineTo(ann.x2, ann.y2);
+    ctx.stroke();
+  } else if (ann.type === 'arrow') {
+    const headLen = Math.max(13, ann.strokeWidth * 4.2);
+    const angle = Math.atan2(ann.y2 - ann.y1, ann.x2 - ann.x1);
+    const shaftEndX = ann.x2 - headLen * 0.65 * Math.cos(angle);
+    const shaftEndY = ann.y2 - headLen * 0.65 * Math.sin(angle);
+    ctx.beginPath();
+    ctx.moveTo(ann.x1, ann.y1);
+    ctx.lineTo(shaftEndX, shaftEndY);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(ann.x2, ann.y2);
+    ctx.lineTo(
+      ann.x2 - headLen * Math.cos(angle - Math.PI / 6.5),
+      ann.y2 - headLen * Math.sin(angle - Math.PI / 6.5),
+    );
+    ctx.lineTo(
+      ann.x2 - headLen * Math.cos(angle + Math.PI / 6.5),
+      ann.y2 - headLen * Math.sin(angle + Math.PI / 6.5),
+    );
+    ctx.closePath();
+    ctx.fill();
+  } else if (ann.type === 'pen') {
+    const pts = ann.points || [];
+    if (pts.length > 1) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.stroke();
+    }
+  } else if (ann.type === 'step') {
+    const { label, radius, fontSize, pillW, pillH } = stepBadgeMetrics(ctx, ann);
+    const isLightFill = ann.color.toLowerCase() === '#ffffff' || ann.color.toLowerCase() === '#facc15';
+    ctx.shadowColor = 'rgba(0,0,0,0.32)';
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 1.5;
+    if (pillW <= pillH + 0.5) {
+      ctx.beginPath();
+      ctx.arc(ann.x1, ann.y1, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = isLightFill ? '#0f172a' : '#ffffff';
+      ctx.stroke();
+    } else {
+      drawRoundedRectPath(ctx, ann.x1 - pillW / 2, ann.y1 - radius, pillW, pillH, radius);
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = isLightFill ? '#0f172a' : '#ffffff';
+      ctx.stroke();
+    }
+    ctx.fillStyle = isLightFill ? '#0f172a' : '#ffffff';
+    ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, ann.x1, ann.y1 + 0.5);
+  } else if (ann.type === 'text') {
+    const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
+    ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.textBaseline = 'top';
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 4;
+    ctx.fillText(ann.text || '', ann.x1, ann.y1);
+  }
+
+  if (isSelected) {
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    if (ann.type === 'step') {
+      const { radius, pillW, pillH } = stepBadgeMetrics(ctx, ann);
+      ctx.strokeRect(ann.x1 - pillW / 2 - 4, ann.y1 - radius - 4, pillW + 8, pillH + 8);
+    } else if (ann.type === 'text') {
+      const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
+      ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
+      const tw = Math.max(24, ctx.measureText(ann.text || '').width);
+      ctx.strokeRect(ann.x1 - 4, ann.y1 - 3, tw + 8, fontSize + 6);
+    } else if (ann.type === 'pen' && ann.points && ann.points.length) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of ann.points) {
+        minX = Math.min(minX, p.x);
+        minY = Math.min(minY, p.y);
+        maxX = Math.max(maxX, p.x);
+        maxY = Math.max(maxY, p.y);
+      }
+      ctx.strokeRect(minX - 5, minY - 5, maxX - minX + 10, maxY - minY + 10);
+    } else {
+      const bx = Math.min(ann.x1, ann.x2);
+      const by = Math.min(ann.y1, ann.y2);
+      const bw = Math.abs(ann.x2 - ann.x1);
+      const bh = Math.abs(ann.y2 - ann.y1);
+      ctx.strokeRect(bx - 4, by - 4, bw + 8, bh + 8);
+    }
+    ctx.setLineDash([]);
+  }
+
+  ctx.restore();
+}
+
+function hitTestOverlayAnnotation(
+  ctx: CanvasRenderingContext2D | null,
+  ann: OverlayAnnotation,
+  px: number,
+  py: number,
+): boolean {
+  if (ann.type === 'step') {
+    const r = Math.max(13, ann.strokeWidth * 3 + 7);
+    let halfW = r;
+    if (ctx) {
+      halfW = stepBadgeMetrics(ctx, ann).pillW / 2;
+    }
+    return Math.abs(px - ann.x1) <= halfW + 5 && Math.abs(py - ann.y1) <= r + 5;
+  }
+  if (ann.type === 'text') {
+    const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
+    let w = (ann.text?.length || 1) * fontSize * 0.68;
+    if (ctx) {
+      ctx.save();
+      ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
+      w = Math.max(24, ctx.measureText(ann.text || '').width);
+      ctx.restore();
+    }
+    return px >= ann.x1 - 5 && px <= ann.x1 + w + 5 && py >= ann.y1 - 4 && py <= ann.y1 + fontSize + 5;
+  }
+  if (ann.type === 'pen') {
+    return (ann.points || []).some((p) => Math.hypot(px - p.x, py - p.y) <= Math.max(10, ann.strokeWidth + 6));
+  }
+  const xMin = Math.min(ann.x1, ann.x2) - 8;
+  const xMax = Math.max(ann.x1, ann.x2) + 8;
+  const yMin = Math.min(ann.y1, ann.y2) - 8;
+  const yMax = Math.max(ann.y1, ann.y2) + 8;
+  return px >= xMin && px <= xMax && py >= yMin && py <= yMax;
+}
+
+function translateOverlayAnnotation(ann: OverlayAnnotation, dx: number, dy: number): OverlayAnnotation {
+  if (ann.type === 'pen' && ann.points) {
+    return {
+      ...ann,
+      points: ann.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+    };
+  }
+  return {
+    ...ann,
+    x1: ann.x1 + dx,
+    y1: ann.y1 + dy,
+    x2: ann.x2 + dx,
+    y2: ann.y2 + dy,
+  };
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+}
+
 /**
  * Full-screen transparent mask overlay rendered on EVERY connected monitor (`#screen-overlay`).
- * Lets the user drag, move, resize, and confirm screenshot/recording regions directly over the
- * live desktop without freezing the screen into a static image first.
+ * Lets the user drag, move, resize, draw shapes/text/auto-incrementing numbered badges directly
+ * over the live desktop, and confirm screenshot/recording regions without freezing the screen first.
  */
 export function ScreenOverlayWindow() {
   const { electronBridge } = useWorkbench();
@@ -119,10 +417,23 @@ export function ScreenOverlayWindow() {
   const isZh = cfg.locale === 'zh-CN';
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const inlineInputRef = useRef<HTMLInputElement | null>(null);
+
   const [selection, setSelection] = useState<OverlayRect | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [hoverCursor, setHoverCursor] = useState<string>('crosshair');
   const [dragging, setDragging] = useState(false);
+
+  // Live PixPin annotation state (available in capture mode)
+  const [activeTool, setActiveTool] = useState<OverlayAnnotTool | null>(null);
+  const [color, setColor] = useState<string>('#ef4444');
+  const [strokeWidth, setStrokeWidth] = useState<number>(3);
+  const [stepValue, setStepValue] = useState<string>('1');
+  const [annotations, setAnnotations] = useState<OverlayAnnotation[]>([]);
+  const [redoStack, setRedoStack] = useState<OverlayAnnotation[][]>([]);
+  const [draftAnn, setDraftAnn] = useState<OverlayAnnotation | null>(null);
+  const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
+  const [inlineEditor, setInlineEditor] = useState<InlineEditorState | null>(null);
 
   const dragRef = useRef<{
     handle: DragHandle;
@@ -130,6 +441,21 @@ export function ScreenOverlayWindow() {
     startY: number;
     originRect: OverlayRect | null;
   } | null>(null);
+
+  const annotDragRef = useRef<
+    | {
+        kind: 'draw';
+        draft: OverlayAnnotation;
+      }
+    | {
+        kind: 'move';
+        targetId: string;
+        lastX: number;
+        lastY: number;
+        moved: boolean;
+      }
+    | null
+  >(null);
 
   // Enforce 100% transparent document background for frameless overlay window
   useEffect(() => {
@@ -158,12 +484,147 @@ export function ScreenOverlayWindow() {
     };
   }, []);
 
+  // Auto-focus inline text/badge input when opened
+  useEffect(() => {
+    if (inlineEditor) {
+      const id = requestAnimationFrame(() => {
+        inlineInputRef.current?.focus();
+        if (inlineEditor.mode !== 'new-text') {
+          inlineInputRef.current?.select();
+        }
+      });
+      return () => cancelAnimationFrame(id);
+    }
+    return undefined;
+  }, [inlineEditor]);
+
+  const commitInlineEditor = useCallback(() => {
+    setInlineEditor((current) => {
+      if (!current) return null;
+      const val = current.value.trim();
+      if (current.mode === 'new-text') {
+        if (val) {
+          const newAnn: OverlayAnnotation = {
+            id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            type: 'text',
+            color,
+            strokeWidth,
+            x1: current.x,
+            y1: current.y,
+            x2: current.x,
+            y2: current.y,
+            text: val,
+            fontSize: Math.max(16, strokeWidth * 4 + 10),
+          };
+          setAnnotations((prev) => [...prev, newAnn]);
+          setRedoStack([]);
+          setSelectedAnnId(newAnn.id);
+        }
+      } else if (current.mode === 'edit-text' && current.targetId) {
+        if (val) {
+          setAnnotations((prev) =>
+            prev.map((a) => (a.id === current.targetId ? { ...a, text: val } : a)),
+          );
+          setRedoStack([]);
+        }
+      } else if (current.mode === 'edit-step' && current.targetId) {
+        if (val) {
+          setAnnotations((prev) =>
+            prev.map((a) => (a.id === current.targetId ? { ...a, label: val } : a)),
+          );
+          setRedoStack([]);
+        }
+      }
+      return null;
+    });
+  }, [color, strokeWidth]);
+
+  const handleUndo = useCallback(() => {
+    setAnnotations((prev) => {
+      if (prev.length === 0) return prev;
+      setRedoStack((rs) => [...rs, prev]);
+      return prev.slice(0, -1);
+    });
+    setSelectedAnnId(null);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((rs) => {
+      if (rs.length === 0) return rs;
+      const next = rs[rs.length - 1];
+      setAnnotations(next);
+      return rs.slice(0, -1);
+    });
+  }, []);
+
+  const handleClearAnnotations = useCallback(() => {
+    if (annotations.length === 0) return;
+    setRedoStack((rs) => [...rs, annotations]);
+    setAnnotations([]);
+    setSelectedAnnId(null);
+    setStepValue('1');
+  }, [annotations]);
+
   const handleCancel = useCallback(() => {
     void electronBridge.cancelScreenRegionSelection(cfg.sessionId);
   }, [cfg.sessionId, electronBridge]);
 
+  const renderOverlayAnnotationsPng = useCallback(
+    (localBounds: { x: number; y: number; width: number; height: number }, items: OverlayAnnotation[]) => {
+      if (items.length === 0) return undefined;
+      const outW = Math.max(2, Math.round(localBounds.width * cfg.sf));
+      const outH = Math.max(2, Math.round(localBounds.height * cfg.sf));
+      const off = document.createElement('canvas');
+      off.width = outW;
+      off.height = outH;
+      const octx = off.getContext('2d');
+      if (!octx) return undefined;
+      octx.save();
+      octx.scale(outW / localBounds.width, outH / localBounds.height);
+      octx.translate(-localBounds.x, -localBounds.y);
+      for (const ann of items) {
+        drawOverlayAnnotation(octx, ann, false);
+      }
+      octx.restore();
+      return off.toDataURL('image/png');
+    },
+    [cfg.sf],
+  );
+
   const handleConfirm = useCallback(
     (action: string, options?: { fullScreen?: boolean; allMonitors?: boolean }) => {
+      // Flush any open inline editor immediately before exporting
+      let finalAnnotations = annotations;
+      if (inlineEditor) {
+        const val = inlineEditor.value.trim();
+        if (inlineEditor.mode === 'new-text' && val) {
+          finalAnnotations = [
+            ...annotations,
+            {
+              id: `ann-${Date.now()}`,
+              type: 'text',
+              color,
+              strokeWidth,
+              x1: inlineEditor.x,
+              y1: inlineEditor.y,
+              x2: inlineEditor.x,
+              y2: inlineEditor.y,
+              text: val,
+              fontSize: Math.max(16, strokeWidth * 4 + 10),
+            },
+          ];
+        } else if (inlineEditor.mode === 'edit-text' && inlineEditor.targetId && val) {
+          finalAnnotations = annotations.map((a) =>
+            a.id === inlineEditor.targetId ? { ...a, text: val } : a,
+          );
+        } else if (inlineEditor.mode === 'edit-step' && inlineEditor.targetId && val) {
+          finalAnnotations = annotations.map((a) =>
+            a.id === inlineEditor.targetId ? { ...a, label: val } : a,
+          );
+        }
+        setInlineEditor(null);
+      }
+
       const vw = window.innerWidth || cfg.dw;
       const vh = window.innerHeight || cfg.dh;
       const localBounds = options?.fullScreen
@@ -177,25 +638,82 @@ export function ScreenOverlayWindow() {
             }
           : { x: 0, y: 0, width: vw, height: vh };
 
+      const overlayDataUrl =
+        !options?.allMonitors && finalAnnotations.length > 0
+          ? renderOverlayAnnotationsPng(localBounds, finalAnnotations)
+          : undefined;
+
       void electronBridge.completeScreenRegionSelection({
         sessionId: cfg.sessionId,
         action,
         displayId: cfg.displayId,
         localBounds,
         allMonitors: Boolean(options?.allMonitors),
+        overlayDataUrl,
       });
     },
-    [cfg.dh, cfg.displayId, cfg.dw, cfg.sessionId, electronBridge, selection],
+    [
+      annotations,
+      cfg.dh,
+      cfg.displayId,
+      cfg.dw,
+      cfg.sessionId,
+      color,
+      electronBridge,
+      inlineEditor,
+      renderOverlayAnnotationsPng,
+      selection,
+      strokeWidth,
+    ],
   );
 
-  // Keyboard shortcuts: Esc to cancel, Enter to confirm primary action, Ctrl+C to copy
+  // Keyboard shortcuts: Esc, Enter, Ctrl+C, Ctrl+Z, Ctrl+Y, Delete
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        handleCancel();
+      if (isEditableElement(e.target)) {
+        if (e.key === 'Escape' && inlineEditor) {
+          e.preventDefault();
+          setInlineEditor(null);
+        }
         return;
       }
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (inlineEditor) {
+          setInlineEditor(null);
+        } else if (activeTool) {
+          setActiveTool(null);
+          setSelectedAnnId(null);
+        } else {
+          handleCancel();
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && cfg.mode === 'capture') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && cfg.mode === 'capture') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnId && cfg.mode === 'capture') {
+        e.preventDefault();
+        setAnnotations((prev) => {
+          setRedoStack((rs) => [...rs, prev]);
+          return prev.filter((a) => a.id !== selectedAnnId);
+        });
+        setSelectedAnnId(null);
+        return;
+      }
+
       if (e.key === 'Enter') {
         e.preventDefault();
         const defaultAction =
@@ -205,10 +723,13 @@ export function ScreenOverlayWindow() {
               ? 'scroll'
               : cfg.mode === 'ocr'
                 ? 'ocr'
-                : 'annotate';
+                : annotations.length > 0
+                  ? 'copy'
+                  : 'annotate';
         handleConfirm(defaultAction);
         return;
       }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && cfg.mode === 'capture') {
         e.preventDefault();
         handleConfirm('copy');
@@ -216,9 +737,19 @@ export function ScreenOverlayWindow() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cfg.mode, handleCancel, handleConfirm]);
+  }, [
+    activeTool,
+    annotations.length,
+    cfg.mode,
+    handleCancel,
+    handleConfirm,
+    handleRedo,
+    handleUndo,
+    inlineEditor,
+    selectedAnnId,
+  ]);
 
-  // Repaint dimmed mask, clear selection hole, crosshairs, and resize handles
+  // Repaint dimmed mask, clear selection hole, live annotations, crosshairs, and resize handles
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -250,6 +781,21 @@ export function ScreenOverlayWindow() {
 
       // Cut a crisp transparent hole revealing the live desktop underneath
       ctx.clearRect(rx, ry, rw, rh);
+
+      // Draw live annotations clipped neatly inside the selected region
+      if (annotations.length > 0 || draftAnn) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(rx, ry, rw, rh);
+        ctx.clip();
+        for (const ann of annotations) {
+          drawOverlayAnnotation(ctx, ann, activeTool === 'select' && ann.id === selectedAnnId);
+        }
+        if (draftAnn) {
+          drawOverlayAnnotation(ctx, draftAnn, false);
+        }
+        ctx.restore();
+      }
 
       // Crisp selection border
       ctx.strokeStyle = accent;
@@ -293,13 +839,21 @@ export function ScreenOverlayWindow() {
     }
 
     ctx.restore();
-  }, [cfg.dh, cfg.dw, cfg.mode, cursor, selection]);
+  }, [activeTool, annotations, cfg.dh, cfg.dw, cfg.mode, cursor, draftAnn, selectedAnnId, selection]);
 
   const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (e.button === 2) {
       e.preventDefault();
-      if (selection) {
+      if (inlineEditor) {
+        setInlineEditor(null);
+      } else if (activeTool) {
+        setActiveTool(null);
+        setSelectedAnnId(null);
+      } else if (selection) {
         setSelection(null);
+        setAnnotations([]);
+        setRedoStack([]);
+        setStepValue('1');
       } else {
         handleCancel();
       }
@@ -307,8 +861,110 @@ export function ScreenOverlayWindow() {
     }
     if (e.button !== 0) return;
 
+    if (inlineEditor) {
+      commitInlineEditor();
+    }
+
     const px = e.clientX;
     const py = e.clientY;
+
+    // If an annotation tool is active in capture mode and we have a selection:
+    if (cfg.mode === 'capture' && activeTool && selection && selection.w >= 8 && selection.h >= 8) {
+      // Always allow resizing via the 8 handles
+      const resizeHit = hitTestResizeHandleOnly(px, py, selection);
+      if (resizeHit) {
+        dragRef.current = {
+          handle: resizeHit,
+          startX: px,
+          startY: py,
+          originRect: { ...selection },
+        };
+        setDragging(true);
+        return;
+      }
+
+      const insideSelection =
+        px >= selection.x &&
+        px <= selection.x + selection.w &&
+        py >= selection.y &&
+        py <= selection.y + selection.h;
+
+      if (insideSelection) {
+        const ctx = canvasRef.current?.getContext('2d') ?? null;
+
+        if (activeTool === 'select') {
+          let hitAnn: OverlayAnnotation | null = null;
+          for (let i = annotations.length - 1; i >= 0; i--) {
+            if (hitTestOverlayAnnotation(ctx, annotations[i], px, py)) {
+              hitAnn = annotations[i];
+              break;
+            }
+          }
+          if (hitAnn) {
+            setSelectedAnnId(hitAnn.id);
+            annotDragRef.current = {
+              kind: 'move',
+              targetId: hitAnn.id,
+              lastX: px,
+              lastY: py,
+              moved: false,
+            };
+          } else {
+            setSelectedAnnId(null);
+          }
+          return;
+        }
+
+        if (activeTool === 'step') {
+          const label = stepValue.trim() || '1';
+          const newAnn: OverlayAnnotation = {
+            id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            type: 'step',
+            color,
+            strokeWidth,
+            x1: px,
+            y1: py,
+            x2: px,
+            y2: py,
+            label,
+          };
+          setAnnotations((prev) => [...prev, newAnn]);
+          setRedoStack([]);
+          setSelectedAnnId(newAnn.id);
+          setStepValue(advanceStepLabel(label));
+          return;
+        }
+
+        if (activeTool === 'text') {
+          setInlineEditor({
+            mode: 'new-text',
+            x: px,
+            y: Math.max(selection.y + 2, py - 10),
+            value: '',
+          });
+          return;
+        }
+
+        // Shape / Arrow / Line / Pen drag-to-draw
+        const newDraft: OverlayAnnotation = {
+          id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type: activeTool,
+          color,
+          strokeWidth,
+          x1: px,
+          y1: py,
+          x2: px,
+          y2: py,
+          points: activeTool === 'pen' ? [{ x: px, y: py }] : undefined,
+        };
+        annotDragRef.current = { kind: 'draw', draft: newDraft };
+        setDraftAnn(newDraft);
+        return;
+      }
+      // Clicking outside selection while a tool is active does not destroy existing annotations
+      return;
+    }
+
     const hit = selection ? hitTestHandle(px, py, selection) : null;
 
     if (hit && selection) {
@@ -326,6 +982,11 @@ export function ScreenOverlayWindow() {
         originRect: null,
       };
       setSelection({ x: px, y: py, w: 0, h: 0 });
+      setAnnotations([]);
+      setRedoStack([]);
+      setSelectedAnnId(null);
+      setActiveTool(null);
+      setStepValue('1');
     }
     setDragging(true);
   };
@@ -335,9 +996,71 @@ export function ScreenOverlayWindow() {
     const py = e.clientY;
     setCursor({ x: px, y: py });
 
+    // Active annotation drawing / moving
+    const ad = annotDragRef.current;
+    if (ad) {
+      if (ad.kind === 'move') {
+        const dx = px - ad.lastX;
+        const dy = py - ad.lastY;
+        if (dx !== 0 || dy !== 0) {
+          ad.lastX = px;
+          ad.lastY = py;
+          ad.moved = true;
+          setAnnotations((prev) =>
+            prev.map((a) => (a.id === ad.targetId ? translateOverlayAnnotation(a, dx, dy) : a)),
+          );
+        }
+        return;
+      }
+      if (ad.kind === 'draw') {
+        const cur = ad.draft;
+        let nx = px;
+        let ny = py;
+        // Hold Shift for perfect circle / square / 45° snapped line
+        if (e.shiftKey) {
+          const dx = px - cur.x1;
+          const dy = py - cur.y1;
+          if (cur.type === 'rect' || cur.type === 'roundRect' || cur.type === 'ellipse') {
+            const side = Math.max(Math.abs(dx), Math.abs(dy));
+            nx = cur.x1 + Math.sign(dx || 1) * side;
+            ny = cur.y1 + Math.sign(dy || 1) * side;
+          } else if (cur.type === 'line' || cur.type === 'arrow') {
+            const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+            const dist = Math.hypot(dx, dy);
+            nx = cur.x1 + Math.cos(angle) * dist;
+            ny = cur.y1 + Math.sin(angle) * dist;
+          }
+        }
+        if (cur.type === 'pen') {
+          const pts = cur.points ? [...cur.points, { x: px, y: py }] : [{ x: px, y: py }];
+          const updated = { ...cur, points: pts };
+          ad.draft = updated;
+          setDraftAnn(updated);
+        } else {
+          const updated = { ...cur, x2: nx, y2: ny };
+          ad.draft = updated;
+          setDraftAnn(updated);
+        }
+        return;
+      }
+    }
+
     const d = dragRef.current;
     if (!d) {
-      setHoverCursor(selection ? cursorForHandle(hitTestHandle(px, py, selection)) : 'crosshair');
+      if (selection && activeTool) {
+        const resizeHit = hitTestResizeHandleOnly(px, py, selection);
+        if (resizeHit) {
+          setHoverCursor(cursorForHandle(resizeHit));
+        } else if (activeTool === 'select') {
+          setHoverCursor('move');
+        } else if (activeTool === 'text') {
+          setHoverCursor('text');
+        } else {
+          setHoverCursor('crosshair');
+        }
+      } else {
+        setHoverCursor(selection ? cursorForHandle(hitTestHandle(px, py, selection)) : 'crosshair');
+      }
       return;
     }
 
@@ -357,7 +1080,12 @@ export function ScreenOverlayWindow() {
     if (d.handle === 'move') {
       const nx = Math.max(0, Math.min(vw - orig.w, orig.x + dx));
       const ny = Math.max(0, Math.min(vh - orig.h, orig.y + dy));
+      const shiftX = nx - (selection?.x ?? orig.x);
+      const shiftY = ny - (selection?.y ?? orig.y);
       setSelection({ x: nx, y: ny, w: orig.w, h: orig.h });
+      if ((shiftX !== 0 || shiftY !== 0) && annotations.length > 0) {
+        setAnnotations((prev) => prev.map((a) => translateOverlayAnnotation(a, shiftX, shiftY)));
+      }
       return;
     }
 
@@ -375,10 +1103,73 @@ export function ScreenOverlayWindow() {
   };
 
   const onMouseUp = () => {
+    const ad = annotDragRef.current;
+    if (ad) {
+      annotDragRef.current = null;
+      if (ad.kind === 'draw') {
+        const cur = ad.draft;
+        setDraftAnn(null);
+        const valid =
+          cur.type === 'pen'
+            ? (cur.points?.length || 0) >= 2
+            : Math.hypot(cur.x2 - cur.x1, cur.y2 - cur.y1) >= 4;
+        if (valid) {
+          setAnnotations((prev) => [...prev, cur]);
+          setRedoStack([]);
+          setSelectedAnnId(cur.id);
+        }
+      }
+      return;
+    }
+
     if (!dragRef.current) return;
     dragRef.current = null;
     setDragging(false);
     setSelection((prev) => (prev && prev.w >= 6 && prev.h >= 6 ? prev : null));
+  };
+
+  const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!selection || selection.w < 8 || selection.h < 8) return;
+    const px = e.clientX;
+    const py = e.clientY;
+
+    // Double-click any placed numbered badge or text annotation to edit its text manually
+    if (cfg.mode === 'capture' && annotations.length > 0) {
+      const ctx = canvasRef.current?.getContext('2d') ?? null;
+      for (let i = annotations.length - 1; i >= 0; i--) {
+        const ann = annotations[i];
+        if ((ann.type === 'step' || ann.type === 'text') && hitTestOverlayAnnotation(ctx, ann, px, py)) {
+          setInlineEditor({
+            mode: ann.type === 'step' ? 'edit-step' : 'edit-text',
+            targetId: ann.id,
+            x: ann.x1,
+            y: ann.y1,
+            value: ann.type === 'step' ? ann.label || '1' : ann.text || '',
+          });
+          return;
+        }
+      }
+    }
+
+    if (!activeTool) {
+      handleConfirm(
+        cfg.mode === 'record'
+          ? 'record'
+          : cfg.mode === 'scroll'
+            ? 'scroll'
+            : cfg.mode === 'ocr'
+              ? 'ocr'
+              : annotations.length > 0
+                ? 'copy'
+                : 'annotate',
+      );
+    }
+  };
+
+  const toggleTool = (tool: OverlayAnnotTool) => {
+    if (inlineEditor) commitInlineEditor();
+    setActiveTool((prev) => (prev === tool ? null : tool));
+    if (tool !== 'select') setSelectedAnnId(null);
   };
 
   const vw = typeof window !== 'undefined' ? window.innerWidth || cfg.dw : cfg.dw;
@@ -386,17 +1177,22 @@ export function ScreenOverlayWindow() {
 
   // Compute toolbar anchor cleanly inside viewport bounds
   const showToolbar = Boolean(selection && selection.w >= 8 && selection.h >= 8 && !dragging);
-  const toolbarWidth = cfg.mode === 'capture' ? 468 : cfg.mode === 'record' ? 344 : 240;
+  const showStyleBar = cfg.mode === 'capture' && (activeTool !== null || annotations.length > 0);
+  const toolbarWidth = cfg.mode === 'capture' ? 760 : cfg.mode === 'record' ? 344 : 240;
+  const toolbarEstHeight = showStyleBar ? 82 : 42;
   const toolbarLeft = selection
-    ? Math.max(12, Math.min(vw - toolbarWidth - 12, Math.round(selection.x + selection.w - toolbarWidth)))
-    : 12;
+    ? Math.max(
+        10,
+        Math.min(vw - Math.min(toolbarWidth, vw - 20) - 10, Math.round(selection.x + selection.w - toolbarWidth)),
+      )
+    : 10;
   const toolbarTop = selection
-    ? selection.y + selection.h + 48 < vh
+    ? selection.y + selection.h + toolbarEstHeight + 12 < vh
       ? Math.round(selection.y + selection.h + 10)
-      : selection.y > 54
-        ? Math.round(selection.y - 46)
-        : Math.max(12, Math.round(selection.y + selection.h - 46))
-    : 12;
+      : selection.y > toolbarEstHeight + 16
+        ? Math.round(selection.y - toolbarEstHeight - 10)
+        : Math.max(10, Math.round(selection.y + selection.h - toolbarEstHeight - 8))
+    : 10;
 
   const badgeTop = selection
     ? selection.y > 32
@@ -408,13 +1204,30 @@ export function ScreenOverlayWindow() {
   const physW = selection ? Math.round(selection.w * cfg.sf) : Math.round(vw * cfg.sf);
   const physH = selection ? Math.round(selection.h * cfg.sf) : Math.round(vh * cfg.sf);
 
+  const toolBtnClass = (tool: OverlayAnnotTool) =>
+    `inline-flex items-center justify-center w-7 h-7 rounded-md cursor-pointer transition-colors ${
+      activeTool === tool
+        ? 'bg-sky-500 text-slate-950 shadow-sm'
+        : 'text-slate-200 hover:bg-white/12 hover:text-white'
+    }`;
+
   return (
     <div
       className="fixed inset-0 w-screen h-screen overflow-hidden select-none bg-transparent"
       onContextMenu={(e) => {
         e.preventDefault();
-        if (selection) setSelection(null);
-        else handleCancel();
+        if (inlineEditor) setInlineEditor(null);
+        else if (activeTool) {
+          setActiveTool(null);
+          setSelectedAnnId(null);
+        } else if (selection) {
+          setSelection(null);
+          setAnnotations([]);
+          setRedoStack([]);
+          setStepValue('1');
+        } else {
+          handleCancel();
+        }
       }}
     >
       <canvas
@@ -422,19 +1235,7 @@ export function ScreenOverlayWindow() {
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
-        onDoubleClick={() => {
-          if (selection && selection.w >= 8 && selection.h >= 8) {
-            handleConfirm(
-              cfg.mode === 'record'
-                ? 'record'
-                : cfg.mode === 'scroll'
-                  ? 'scroll'
-                  : cfg.mode === 'ocr'
-                    ? 'ocr'
-                    : 'annotate',
-            );
-          }
-        }}
+        onDoubleClick={onDoubleClick}
         style={{ cursor: hoverCursor }}
         className="block w-full h-full"
       />
@@ -460,8 +1261,8 @@ export function ScreenOverlayWindow() {
                   ? '拖拽框选滚动长图区域'
                   : 'Drag to select scroll region'
                 : isZh
-                  ? '拖拽框选区域 · 右键重选 · Esc 取消'
-                  : 'Drag region · Right-click reset · Esc cancel'}
+                  ? '框选后可直接画图形/标数字/文字 · Shift 正圆方 · 右键退回'
+                  : 'Drag region · Draw shapes/numbers/text · Shift constrain · Esc cancel'}
           </span>
           <button
             type="button"
@@ -510,127 +1311,388 @@ export function ScreenOverlayWindow() {
           {cfg.sf !== 1 && (
             <span className="text-slate-400">@{Math.round(cfg.sf * 100)}%</span>
           )}
+          {annotations.length > 0 && (
+            <span className="text-sky-300">· {annotations.length}</span>
+          )}
         </div>
       )}
 
-      {/* Floating PixPin action toolbar right next to the selected region */}
-      {showToolbar && (
+      {/* Inline floating editor for placing new text or editing existing text/numbered badge */}
+      {inlineEditor && (
         <div
-          style={{ left: `${toolbarLeft}px`, top: `${toolbarTop}px` }}
-          className="fixed z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-white/15 bg-[#151922]/95 text-white shadow-2xl backdrop-blur-md"
+          style={{
+            left: `${Math.max(8, Math.min(vw - 240, Math.round(inlineEditor.x)))}px`,
+            top: `${Math.max(8, Math.min(vh - 46, Math.round(inlineEditor.y - (inlineEditor.mode === 'edit-step' ? 18 : 4))))}px`,
+          }}
+          className="fixed z-40 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-sky-400/70 bg-[#11151e]/95 shadow-2xl backdrop-blur-md"
+          onMouseDown={(e) => e.stopPropagation()}
         >
-          {cfg.mode === 'capture' && (
-            <>
-              <button
-                type="button"
-                onClick={() => handleConfirm('annotate')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold cursor-pointer transition-colors"
-                title={isZh ? '截图标注 (Enter)' : 'Annotate (Enter)'}
-              >
-                <Check className="w-3.5 h-3.5" />
-                {isZh ? '标注' : 'Annotate'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConfirm('pin')}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-                title={isZh ? '置顶贴图' : 'Pin to Screen'}
-              >
-                <Pin className="w-3.5 h-3.5 text-amber-400" />
-                {isZh ? '贴图' : 'Pin'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConfirm('ocr')}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-                title={isZh ? 'AI OCR 翻译' : 'AI OCR Translate'}
-              >
-                <Languages className="w-3.5 h-3.5 text-violet-400" />
-                {isZh ? 'OCR' : 'OCR'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConfirm('copy')}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-                title={isZh ? '复制到剪贴板 (Ctrl+C)' : 'Copy (Ctrl+C)'}
-              >
-                <Copy className="w-3.5 h-3.5 text-emerald-400" />
-                {isZh ? '复制' : 'Copy'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConfirm('save')}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-                title={isZh ? '另存为 PNG' : 'Save PNG'}
-              >
-                <Download className="w-3.5 h-3.5 text-sky-300" />
-                {isZh ? '保存' : 'Save'}
-              </button>
-            </>
-          )}
-
-          {cfg.mode === 'record' && (
-            <>
-              <button
-                type="button"
-                onClick={() => handleConfirm('record')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-500 hover:bg-red-400 text-white text-xs font-semibold cursor-pointer transition-colors"
-              >
-                <Video className="w-3.5 h-3.5" />
-                {isZh ? '开始录制此区域' : 'Record Region'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConfirm('record', { fullScreen: true })}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-              >
-                <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
-                {isZh ? '录制整屏' : 'Full Screen'}
-              </button>
-            </>
-          )}
-
-          {cfg.mode === 'scroll' && (
-            <button
-              type="button"
-              onClick={() => handleConfirm('scroll')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold cursor-pointer transition-colors"
-            >
-              <ScrollText className="w-3.5 h-3.5" />
-              {isZh ? '确认滚动截图区域' : 'Confirm Scroll Region'}
-            </button>
-          )}
-
-          {cfg.mode === 'ocr' && (
-            <>
-              <button
-                type="button"
-                onClick={() => handleConfirm('ocr')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-violet-500 hover:bg-violet-400 text-white text-xs font-semibold cursor-pointer transition-colors"
-              >
-                <Languages className="w-3.5 h-3.5" />
-                {isZh ? '立即 OCR 翻译' : 'OCR & Translate'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConfirm('copy')}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-              >
-                <Camera className="w-3.5 h-3.5 text-emerald-400" />
-                {isZh ? '仅复制' : 'Copy'}
-              </button>
-            </>
-          )}
-
-          <div className="w-px h-4 bg-white/15 mx-0.5" />
+          <input
+            ref={inlineInputRef}
+            type="text"
+            value={inlineEditor.value}
+            onChange={(e) =>
+              setInlineEditor((prev) => (prev ? { ...prev, value: e.target.value } : null))
+            }
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitInlineEditor();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setInlineEditor(null);
+              }
+            }}
+            placeholder={
+              inlineEditor.mode === 'edit-step'
+                ? isZh
+                  ? '输入标号或文字'
+                  : 'Number or label'
+                : isZh
+                  ? '输入标注文字，回车确认'
+                  : 'Type text, Enter to confirm'
+            }
+            style={{ color: inlineEditor.mode === 'edit-step' ? '#ffffff' : color }}
+            className="w-44 bg-transparent text-sm font-semibold outline-none placeholder:text-slate-400 placeholder:font-normal px-1"
+          />
           <button
             type="button"
-            onClick={handleCancel}
-            className="p-1.5 rounded-md hover:bg-red-500/20 text-slate-300 hover:text-red-300 cursor-pointer transition-colors"
-            title={isZh ? '取消 (Esc)' : 'Cancel (Esc)'}
+            onClick={commitInlineEditor}
+            className="p-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer"
+            title={isZh ? '确认 (Enter)' : 'Confirm'}
+          >
+            <Check className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setInlineEditor(null)}
+            className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+            title={isZh ? '取消 (Esc)' : 'Cancel'}
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Floating PixPin annotation + action toolbar right next to the selected region */}
+      {showToolbar && (
+        <div
+          style={{ left: `${toolbarLeft}px`, top: `${toolbarTop}px`, maxWidth: `${vw - 20}px` }}
+          className="fixed z-30 flex flex-col gap-1.5"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="flex flex-wrap items-center gap-0.5 px-1.5 py-1 rounded-lg border border-white/15 bg-[#151922]/95 text-white shadow-2xl backdrop-blur-md">
+            {cfg.mode === 'capture' && (
+              <>
+                {/* Shapes, Arrow, Line, Pen, Number Badge, Text, Move */}
+                <button
+                  type="button"
+                  onClick={() => toggleTool('rect')}
+                  className={toolBtnClass('rect')}
+                  title={isZh ? '矩形 (按住 Shift 正方形)' : 'Rectangle (Shift: Square)'}
+                >
+                  <Square className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleTool('roundRect')}
+                  className={toolBtnClass('roundRect')}
+                  title={isZh ? '圆弧矩形 (圆角矩形)' : 'Rounded Rectangle'}
+                >
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
+                    <rect x="2" y="3" width="12" height="10" rx="3.5" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleTool('ellipse')}
+                  className={toolBtnClass('ellipse')}
+                  title={isZh ? '圆形 / 椭圆 (按住 Shift 正圆)' : 'Circle / Ellipse (Shift: Circle)'}
+                >
+                  <Circle className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleTool('arrow')}
+                  className={toolBtnClass('arrow')}
+                  title={isZh ? '箭头' : 'Arrow'}
+                >
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleTool('line')}
+                  className={toolBtnClass('line')}
+                  title={isZh ? '直线' : 'Line'}
+                >
+                  <Minus className="w-3.5 h-3.5 -rotate-45" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleTool('pen')}
+                  className={toolBtnClass('pen')}
+                  title={isZh ? '画笔' : 'Pen'}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleTool('step')}
+                  className={toolBtnClass('step')}
+                  title={
+                    isZh
+                      ? '标数字（自动从1递增，可手输新文本，双击圆圈可编辑）'
+                      : 'Numbered Badge (auto 1,2,3..., custom text supported)'
+                  }
+                >
+                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border-[1.6px] border-current text-[10px] font-bold leading-none">
+                    {stepValue.length <= 2 ? stepValue : '#'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleTool('text')}
+                  className={toolBtnClass('text')}
+                  title={isZh ? '文本标注（点击输入，双击可修改）' : 'Text'}
+                >
+                  <Type className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleTool('select')}
+                  className={toolBtnClass('select')}
+                  title={isZh ? '移动 / 选中标注（Delete 删除）' : 'Move / Select'}
+                >
+                  <Move className="w-3.5 h-3.5" />
+                </button>
+
+                <div className="w-px h-4 bg-white/15 mx-1" />
+
+                {/* Undo / Redo / Clear */}
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={annotations.length === 0}
+                  className="inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-200 hover:bg-white/12 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+                  title={isZh ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'}
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRedo}
+                  disabled={redoStack.length === 0}
+                  className="inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-200 hover:bg-white/12 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+                  title={isZh ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'}
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearAnnotations}
+                  disabled={annotations.length === 0}
+                  className="inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-200 hover:bg-red-500/20 hover:text-red-300 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+                  title={isZh ? '清空标注' : 'Clear Annotations'}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+
+                <div className="w-px h-4 bg-white/15 mx-1" />
+
+                {/* Capture actions */}
+                <button
+                  type="button"
+                  onClick={() => handleConfirm('pin')}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                  title={isZh ? '置顶贴图' : 'Pin to Screen'}
+                >
+                  <Pin className="w-3.5 h-3.5 text-amber-400" />
+                  {isZh ? '贴图' : 'Pin'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirm('ocr')}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                  title={isZh ? 'AI OCR 翻译' : 'AI OCR Translate'}
+                >
+                  <Languages className="w-3.5 h-3.5 text-violet-400" />
+                  OCR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirm('save')}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                  title={isZh ? '另存为 PNG' : 'Save PNG'}
+                >
+                  <Download className="w-3.5 h-3.5 text-sky-300" />
+                  {isZh ? '保存' : 'Save'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirm('annotate')}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                  title={isZh ? '在工作台继续编辑' : 'Open in Studio'}
+                >
+                  <Camera className="w-3.5 h-3.5 text-sky-400" />
+                  {isZh ? '工作台' : 'Studio'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirm('copy')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold cursor-pointer transition-colors"
+                  title={isZh ? '复制截图到剪贴板 (Ctrl+C)' : 'Copy (Ctrl+C)'}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  {isZh ? '复制' : 'Copy'}
+                </button>
+              </>
+            )}
+
+            {cfg.mode === 'record' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleConfirm('record')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-500 hover:bg-red-400 text-white text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  {isZh ? '开始录制此区域' : 'Record Region'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirm('record', { fullScreen: true })}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                >
+                  <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
+                  {isZh ? '录制整屏' : 'Full Screen'}
+                </button>
+              </>
+            )}
+
+            {cfg.mode === 'scroll' && (
+              <button
+                type="button"
+                onClick={() => handleConfirm('scroll')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold cursor-pointer transition-colors"
+              >
+                <ScrollText className="w-3.5 h-3.5" />
+                {isZh ? '确认滚动截图区域' : 'Confirm Scroll Region'}
+              </button>
+            )}
+
+            {cfg.mode === 'ocr' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleConfirm('ocr')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-violet-500 hover:bg-violet-400 text-white text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  <Languages className="w-3.5 h-3.5" />
+                  {isZh ? '立即 OCR 翻译' : 'OCR & Translate'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirm('copy')}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                >
+                  <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                  {isZh ? '仅复制' : 'Copy'}
+                </button>
+              </>
+            )}
+
+            <div className="w-px h-4 bg-white/15 mx-0.5" />
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="p-1.5 rounded-md hover:bg-red-500/20 text-slate-300 hover:text-red-300 cursor-pointer transition-colors"
+              title={isZh ? '取消 (Esc)' : 'Cancel (Esc)'}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Style sub-bar: stroke size, color swatches, and editable numbered-badge text input */}
+          {showStyleBar && (
+            <div className="self-start flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/15 bg-[#151922]/95 text-white text-xs shadow-xl backdrop-blur-md">
+              {/* Stroke / Badge Size */}
+              <div className="flex items-center gap-1">
+                {STROKE_SIZES.map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setStrokeWidth(sz)}
+                    className={`w-6 h-6 rounded flex items-center justify-center cursor-pointer transition-colors ${
+                      strokeWidth === sz ? 'bg-sky-500/30 ring-1 ring-sky-400' : 'hover:bg-white/10'
+                    }`}
+                    title={isZh ? `线宽 / 大小 ${sz}` : `Size ${sz}`}
+                  >
+                    <span
+                      className="rounded-full bg-white block"
+                      style={{ width: `${sz + 4}px`, height: `${sz + 4}px` }}
+                    />
+                  </button>
+                ))}
+              </div>
+
+              <div className="w-px h-4 bg-white/15" />
+
+              {/* Color Swatches */}
+              <div className="flex items-center gap-1.5">
+                {SWATCH_COLORS.map((sw) => (
+                  <button
+                    key={sw}
+                    type="button"
+                    onClick={() => setColor(sw)}
+                    className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
+                      color === sw ? 'scale-125 ring-2 ring-white ring-offset-1 ring-offset-[#151922]' : 'hover:scale-110'
+                    }`}
+                    style={{ backgroundColor: sw }}
+                    title={sw}
+                  />
+                ))}
+              </div>
+
+              {/* Numbered Badge Manual Text Input & Reset-to-1 Control */}
+              {activeTool === 'step' && (
+                <>
+                  <div className="w-px h-4 bg-white/15" />
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-300">
+                      {isZh ? '当前标号' : 'Next'}
+                    </span>
+                    <input
+                      type="text"
+                      value={stepValue}
+                      onChange={(e) => setStepValue(e.target.value)}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      placeholder="1"
+                      maxLength={12}
+                      className="w-16 h-6 px-1.5 rounded bg-black/40 border border-white/20 focus:border-sky-400 text-center text-xs font-semibold text-white outline-none"
+                      title={
+                        isZh
+                          ? '自动从 1 累加，也可直接手输数字或新文本'
+                          : 'Auto-increments from 1; type custom number or text'
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setStepValue('1')}
+                      className="inline-flex items-center gap-1 px-1.5 h-6 rounded bg-white/10 hover:bg-white/20 text-[11px] text-slate-200 cursor-pointer transition-colors"
+                      title={isZh ? '重置标号为 1' : 'Reset to 1'}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      1
+                    </button>
+                    <span className="text-[10px] text-slate-400 hidden sm:inline">
+                      {isZh ? '双击已标圆圈可改字' : 'Double-click badge to edit'}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
