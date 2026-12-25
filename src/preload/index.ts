@@ -114,6 +114,13 @@ const api = {
     ipcRenderer.invoke('screen-overlay:cancel', sessionId),
   setRecordingIndicator: (options: Record<string, unknown>) =>
     ipcRenderer.invoke('env:set-recording-indicator', options ?? {}),
+  onRecordingIndicatorUpdate: (callback: (payload: Record<string, unknown>) => void) => {
+    const listener = (_event: unknown, payload: unknown) => {
+      callback((payload as Record<string, unknown>) ?? {});
+    };
+    ipcRenderer.on('obox:record-frame-update', listener);
+    return () => ipcRenderer.removeListener('obox:record-frame-update', listener);
+  },
   launchMstsc: (options: Record<string, unknown>) =>
     ipcRenderer.invoke('system:launch-mstsc', options),
 

@@ -143,6 +143,9 @@ export interface OboxElectronAPI {
   completeScreenRegionSelection: (payload: ScreenRegionCompletePayload) => Promise<boolean>;
   cancelScreenRegionSelection: (sessionId?: string) => Promise<boolean>;
   setRecordingIndicator: (options: RecordingIndicatorOptions) => Promise<boolean>;
+  onRecordingIndicatorUpdate?: (
+    callback: (payload: RecordingIndicatorUpdateEvent) => void,
+  ) => () => void;
   launchMstsc: (options: MstscLaunchOptions) => Promise<MstscLaunchResult>;
 
   // Workspace FileSystem
@@ -926,9 +929,27 @@ export interface ScreenRegionDisplayInfo {
   isPrimary: boolean;
 }
 
+export interface ScreenOverlayEffectRegion {
+  kind: 'blur' | 'mosaic' | 'cover';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  strength?: number;
+  color?: string;
+}
+
 export interface ScreenRegionSelectionOptions {
-  mode?: 'capture' | 'record' | 'scroll' | 'ocr';
+  mode?: 'capture' | 'record' | 'scroll' | 'ocr' | 'mask';
   locale?: string;
+  maskKind?: 'blur' | 'cover' | 'mosaic';
+  defaultColor?: string;
+  defaultStrokeWidth?: number;
+  defaultAction?: string;
+  maskOpacity?: number;
+  blurStrength?: number;
+  mosaicBlockSize?: number;
+  coverColor?: string;
 }
 
 export interface ScreenRegionCompletePayload {
@@ -938,6 +959,7 @@ export interface ScreenRegionCompletePayload {
   localBounds?: ScreenRegionRect;
   allMonitors?: boolean;
   overlayDataUrl?: string;
+  effectRegions?: ScreenOverlayEffectRegion[];
 }
 
 export interface ScreenRegionSelectionResult {
@@ -953,7 +975,20 @@ export interface ScreenRegionSelectionResult {
   physicalBounds?: ScreenRegionRect;
   allDisplays?: ScreenRegionDisplayInfo[];
   overlayDataUrl?: string;
+  effectRegions?: ScreenOverlayEffectRegion[];
   error?: string;
+}
+
+export interface RecordingMaskOverlayItem {
+  id: string;
+  kind: 'blur' | 'cover' | 'mosaic';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color?: string;
+  strength?: number;
+  label?: string;
 }
 
 export interface RecordingIndicatorOptions {
@@ -963,6 +998,14 @@ export interface RecordingIndicatorOptions {
   width?: number;
   height?: number;
   label?: string;
+  paused?: boolean;
+  masks?: RecordingMaskOverlayItem[];
+}
+
+export interface RecordingIndicatorUpdateEvent {
+  label?: string;
+  paused?: boolean;
+  masks?: RecordingMaskOverlayItem[];
 }
 
 export interface TrayMenuActionIpcPayload {

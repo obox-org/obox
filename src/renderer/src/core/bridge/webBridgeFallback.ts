@@ -202,6 +202,7 @@ function createWebSystemAndFsFallback() {
     completeScreenRegionSelection: async () => false,
     cancelScreenRegionSelection: async () => false,
     setRecordingIndicator: async () => false,
+    onRecordingIndicatorUpdate: () => () => {},
     launchMstsc: async (options: { host?: string; port?: number }) => {
       const host = String(options?.host || '').trim();
       const port = Number(options?.port) || 3389;

@@ -18,9 +18,27 @@ export interface ScreenOverlayDisplaySummary {
   isPrimary: boolean;
 }
 
+export interface ScreenOverlayEffectRegion {
+  kind: 'blur' | 'mosaic' | 'cover';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  strength?: number;
+  color?: string;
+}
+
 export interface ScreenRegionSelectionOptions {
-  mode?: 'capture' | 'record' | 'scroll' | 'ocr';
+  mode?: 'capture' | 'record' | 'scroll' | 'ocr' | 'mask';
   locale?: string;
+  maskKind?: 'blur' | 'cover' | 'mosaic';
+  defaultColor?: string;
+  defaultStrokeWidth?: number;
+  defaultAction?: string;
+  maskOpacity?: number;
+  blurStrength?: number;
+  mosaicBlockSize?: number;
+  coverColor?: string;
 }
 
 export interface ScreenRegionSelectionResult {
@@ -35,7 +53,20 @@ export interface ScreenRegionSelectionResult {
   physicalBounds?: ScreenRegionRect;
   allDisplays?: ScreenOverlayDisplaySummary[];
   overlayDataUrl?: string;
+  effectRegions?: ScreenOverlayEffectRegion[];
   error?: string;
+}
+
+export interface RecordingMaskOverlayItem {
+  id: string;
+  kind: 'blur' | 'cover' | 'mosaic';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color?: string;
+  strength?: number;
+  label?: string;
 }
 
 export interface RecordingIndicatorOptions {
@@ -45,6 +76,8 @@ export interface RecordingIndicatorOptions {
   width?: number;
   height?: number;
   label?: string;
+  paused?: boolean;
+  masks?: RecordingMaskOverlayItem[];
 }
 
 function getDisplayBounds(d: ElectronDisplayInfo): ScreenRegionRect {
@@ -77,6 +110,11 @@ export function createScreenOverlayManager(deps: {
   let activeResolver: ((result: ScreenRegionSelectionResult) => void) | null = null;
   let currentDisplays: ScreenOverlayDisplaySummary[] = [];
   let indicatorWindow: ElectronBrowserWindow | null = null;
+  let lastIndicatorState: {
+    label?: string;
+    paused?: boolean;
+    masks?: RecordingMaskOverlayItem[];
+  } = {};
 
   const destroyOverlayWindows = () => {
     const wins = overlayWindows;
@@ -214,6 +252,22 @@ export function createScreenOverlayManager(deps: {
           mode,
           locale,
         });
+        if (opts?.maskKind) qs.set('maskKind', opts.maskKind);
+        if (opts?.defaultColor) qs.set('defaultColor', opts.defaultColor);
+        if (typeof opts?.defaultStrokeWidth === 'number') {
+          qs.set('defaultStrokeWidth', String(opts.defaultStrokeWidth));
+        }
+        if (opts?.defaultAction) qs.set('defaultAction', opts.defaultAction);
+        if (typeof opts?.maskOpacity === 'number') {
+          qs.set('maskOpacity', String(opts.maskOpacity));
+        }
+        if (typeof opts?.blurStrength === 'number') {
+          qs.set('blurStrength', String(opts.blurStrength));
+        }
+        if (typeof opts?.mosaicBlockSize === 'number') {
+          qs.set('mosaicBlockSize', String(opts.mosaicBlockSize));
+        }
+        if (opts?.coverColor) qs.set('coverColor', opts.coverColor);
         const hash = `screen-overlay?${qs.toString()}`;
         const loadPromise =
           !deps.app.isPackaged && process.env['ELECTRON_RENDERER_URL']
@@ -254,6 +308,7 @@ export function createScreenOverlayManager(deps: {
     localBounds?: ScreenRegionRect;
     allMonitors?: boolean;
     overlayDataUrl?: string;
+    effectRegions?: ScreenOverlayEffectRegion[];
   }): boolean => {
     if (!activeSessionId || (payload.sessionId && payload.sessionId !== activeSessionId)) {
       return false;
@@ -299,6 +354,7 @@ export function createScreenOverlayManager(deps: {
             typeof payload.overlayDataUrl === 'string' && payload.overlayDataUrl.startsWith('data:image/png;base64,')
               ? payload.overlayDataUrl
               : undefined,
+          effectRegions: Array.isArray(payload.effectRegions) ? payload.effectRegions : undefined,
         },
         75,
       );
@@ -351,6 +407,7 @@ export function createScreenOverlayManager(deps: {
           typeof payload.overlayDataUrl === 'string' && payload.overlayDataUrl.startsWith('data:image/png;base64,')
             ? payload.overlayDataUrl
             : undefined,
+        effectRegions: Array.isArray(payload.effectRegions) ? payload.effectRegions : undefined,
       },
       75,
     );
@@ -376,9 +433,29 @@ export function createScreenOverlayManager(deps: {
 
   const setRecordingIndicator = async (opts: RecordingIndicatorOptions): Promise<boolean> => {
     if (!opts.active) {
+      lastIndicatorState = {};
       destroyIndicator();
       return true;
     }
+
+    lastIndicatorState = {
+      label: typeof opts.label === 'string' ? opts.label : lastIndicatorState.label,
+      paused: typeof opts.paused === 'boolean' ? opts.paused : Boolean(lastIndicatorState.paused),
+      masks: Array.isArray(opts.masks) ? opts.masks : lastIndicatorState.masks ?? [],
+    };
+
+    const hasBounds =
+      typeof opts.width === 'number' &&
+      opts.width >= 16 &&
+      typeof opts.height === 'number' &&
+      opts.height >= 16;
+
+    // If indicator is already open and caller only wants to update pause/masks state
+    if (!hasBounds && indicatorWindow && !indicatorWindow.isDestroyed()) {
+      indicatorWindow.webContents.send('obox:record-frame-update', lastIndicatorState);
+      return true;
+    }
+
     const x = Math.round(Number(opts.x ?? 0));
     const y = Math.round(Number(opts.y ?? 0));
     const width = Math.max(16, Math.round(Number(opts.width ?? 0)));
@@ -426,9 +503,15 @@ export function createScreenOverlayManager(deps: {
       indicatorWindow.on('closed', () => {
         indicatorWindow = null;
       });
+      indicatorWindow.webContents.on?.('did-finish-load', () => {
+        if (indicatorWindow && !indicatorWindow.isDestroyed()) {
+          indicatorWindow.webContents.send('obox:record-frame-update', lastIndicatorState);
+        }
+      });
 
       const qs = new URLSearchParams();
-      if (opts.label) qs.set('label', opts.label);
+      if (lastIndicatorState.label) qs.set('label', lastIndicatorState.label);
+      if (lastIndicatorState.paused) qs.set('paused', '1');
       const hash = qs.toString() ? `record-frame?${qs.toString()}` : 'record-frame';
       if (!deps.app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
         await indicatorWindow.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#${hash}`);
@@ -438,9 +521,12 @@ export function createScreenOverlayManager(deps: {
     }
 
     if (indicatorWindow && !indicatorWindow.isDestroyed()) {
-      indicatorWindow.setBounds?.(frameBounds, false);
+      if (hasBounds) {
+        indicatorWindow.setBounds?.(frameBounds, false);
+      }
       indicatorWindow.setIgnoreMouseEvents?.(true, { forward: true });
       indicatorWindow.setAlwaysOnTop(true, 'screen-saver');
+      indicatorWindow.webContents.send('obox:record-frame-update', lastIndicatorState);
       if (typeof indicatorWindow.showInactive === 'function') {
         indicatorWindow.showInactive();
       } else {
