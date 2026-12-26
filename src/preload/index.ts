@@ -34,6 +34,8 @@ const api = {
     closeAction?: 'tray' | 'quit';
     quickLauncherEnabled?: boolean;
     quickLauncherOpenOnClose?: boolean;
+    hardwareAccelerationEnabled?: boolean;
+    hardwareAccelerationExtensions?: string[];
   }) => ipcRenderer.invoke('window:update-preferences', prefs),
   dispatchLauncherAction: (payload: Record<string, unknown>) =>
     ipcRenderer.invoke('launcher:dispatch-action', payload),
@@ -258,10 +260,24 @@ const api = {
     ipcRenderer.on('web-server:status-changed', handler);
     return () => ipcRenderer.removeListener('web-server:status-changed', handler);
   },
-  onWebServerSettingUpdated: (callback: (payload: { key: string; value: unknown }) => void) => {
+  onWebServerSettingUpdated: (
+    callback: (payload: {
+      action?: 'set' | 'reset' | 'resetAll' | 'replace';
+      key?: string;
+      value?: unknown;
+      settings?: Record<string, unknown>;
+    }) => void,
+  ) => {
     const handler = (_event: unknown, payload: unknown) => {
       if (payload && typeof payload === 'object') {
-        callback(payload as { key: string; value: unknown });
+        callback(
+          payload as {
+            action?: 'set' | 'reset' | 'resetAll' | 'replace';
+            key?: string;
+            value?: unknown;
+            settings?: Record<string, unknown>;
+          },
+        );
       }
     };
     ipcRenderer.on('web-server:setting-updated', handler);

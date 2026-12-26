@@ -61,7 +61,23 @@ const DEFAULT_WINDOW_PREFERENCES: WindowPreferences = {
   closeAction: 'tray',
   quickLauncherEnabled: true,
   quickLauncherOpenOnClose: false,
+  hardwareAccelerationEnabled: false,
+  hardwareAccelerationExtensions: [],
 };
+
+function sanitizeExtensionIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
 
 function getWindowPreferencesPath(app: ElectronModule['app']): string {
   return path.join(app.getPath('userData'), 'window-preferences.json');
@@ -80,6 +96,11 @@ function loadWindowPreferences(app: ElectronModule['app']): WindowPreferences {
         typeof parsed.quickLauncherOpenOnClose === 'boolean'
           ? parsed.quickLauncherOpenOnClose
           : false,
+      hardwareAccelerationEnabled:
+        typeof parsed.hardwareAccelerationEnabled === 'boolean'
+          ? parsed.hardwareAccelerationEnabled
+          : false,
+      hardwareAccelerationExtensions: sanitizeExtensionIdList(parsed.hardwareAccelerationExtensions),
     };
   } catch {
     return { ...DEFAULT_WINDOW_PREFERENCES };
@@ -116,8 +137,12 @@ function sanitizeSessionSegment(value: string): string {
  * for micro-app iframes, and turns off memory-hungry Chromium background subsystems before
  * Chromium initializes.
  */
-function applyLowMemorySwitches(app: ElectronModule['app'], isFloatingProcess: boolean): void {
-  if (process.env['OBOX_HARDWARE_ACCELERATION'] !== '1') {
+function applyLowMemorySwitches(
+  app: ElectronModule['app'],
+  isFloatingProcess: boolean,
+  enableHardwareAcceleration: boolean,
+): void {
+  if (!enableHardwareAcceleration) {
     try {
       app.disableHardwareAcceleration?.();
     } catch {
@@ -139,10 +164,12 @@ function applyLowMemorySwitches(app: ElectronModule['app'], isFloatingProcess: b
   cmd.appendSwitch('disk-cache-size', '1');
   cmd.appendSwitch('media-cache-size', '1');
   cmd.appendSwitch('disable-http-cache');
-  cmd.appendSwitch('disable-gpu-shader-disk-cache');
-  cmd.appendSwitch('disable-webgl');
-  cmd.appendSwitch('disable-webgl2');
-  cmd.appendSwitch('disable-3d-apis');
+  if (!enableHardwareAcceleration) {
+    cmd.appendSwitch('disable-gpu-shader-disk-cache');
+    cmd.appendSwitch('disable-webgl');
+    cmd.appendSwitch('disable-webgl2');
+    cmd.appendSwitch('disable-3d-apis');
+  }
   cmd.appendSwitch('disable-extensions');
   cmd.appendSwitch('disable-background-networking');
   cmd.appendSwitch('disable-component-update');
@@ -450,7 +477,10 @@ async function bootstrapFloatingWindowProcess(
 ): Promise<void> {
   const { app, BrowserWindow, dialog, ipcMain, shell, clipboard } = electron;
 
-  applyLowMemorySwitches(app, true);
+  const floatingHwAccel =
+    process.env['OBOX_HARDWARE_ACCELERATION'] === '1' ||
+    Boolean(floatingOpts.hardwareAcceleration);
+  applyLowMemorySwitches(app, true, floatingHwAccel);
 
   // Give each independent floating process its own Chromium userData subdir to avoid profile locks
   if (typeof app.setPath === 'function') {
@@ -500,6 +530,7 @@ async function bootstrapFloatingWindowProcess(
     preloadPath,
     rendererHtmlPath,
     getMainWindow: () => floatingWin,
+    isMainHardwareAccelerationEnabled: () => floatingHwAccel,
     onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
   });
 
@@ -613,6 +644,7 @@ async function bootstrapFloatingWindowProcess(
     },
     onResizeLauncher: () => {},
     onUpdateWindowPreferences: () => {},
+    isHardwareAccelerationActive: () => floatingHwAccel,
     onQuitApp: cleanupAndQuit,
     onRestartApp: () => {
       cleanupAndQuit();
@@ -729,6 +761,7 @@ async function bootstrapFloatingWindowProcess(
       qs.set('title', desiredFloatingTitle);
     }
     if (floatingOpts.themeId) qs.set('theme', floatingOpts.themeId);
+    if (floatingOpts.glassTint) qs.set('glassTint', floatingOpts.glassTint);
     if (floatingOpts.locale) qs.set('locale', floatingOpts.locale);
     if (typeof floatingOpts.fontSize === 'number') {
       qs.set('fontSize', String(floatingOpts.fontSize));
@@ -814,7 +847,11 @@ export async function bootstrapOboxMain(): Promise<void> {
     return;
   }
 
-  applyLowMemorySwitches(app, false);
+  const initialWindowPreferences = loadWindowPreferences(app);
+  const mainHwAccel =
+    process.env['OBOX_HARDWARE_ACCELERATION'] === '1' ||
+    initialWindowPreferences.hardwareAccelerationEnabled;
+  applyLowMemorySwitches(app, false, mainHwAccel);
 
   if (typeof app.requestSingleInstanceLock === 'function' && !app.requestSingleInstanceLock()) {
     app.quit();
@@ -832,7 +869,7 @@ export async function bootstrapOboxMain(): Promise<void> {
   await app.whenReady();
   await startInternalHostBridge(app);
 
-  let windowPreferences = loadWindowPreferences(app);
+  let windowPreferences = initialWindowPreferences;
   const systemExtensionsDir = resolveSystemExtensionsDir(app);
   let activeUserExtensionsDir = path.join(os.homedir(), 'obox', 'extensions');
   const nativeExtManager = createNativeExtensionManager({
@@ -871,6 +908,8 @@ export async function bootstrapOboxMain(): Promise<void> {
     preloadPath,
     rendererHtmlPath,
     getMainWindow: () => mainWindow,
+    isMainHardwareAccelerationEnabled: () => mainHwAccel,
+    getHardwareAccelerationExtensions: () => windowPreferences.hardwareAccelerationExtensions,
     onMemoryReclaimHint: () => memoryReclaim.schedule(1500),
   });
 
@@ -952,8 +991,8 @@ export async function bootstrapOboxMain(): Promise<void> {
       notificationManager.show(opts as unknown as DesktopNotificationOptions),
     onCloseNotification: (id) => notificationManager.close(id),
     onStatusChanged: (nextStatus) => broadcastToAllWindows('web-server:status-changed', nextStatus),
-    onSettingUpdated: (key, value) =>
-      broadcastToAllWindows('web-server:setting-updated', { key, value }),
+    onSettingUpdated: (payload) =>
+      broadcastToAllWindows('web-server:setting-updated', payload),
     onMemoryReclaimHint: () => memoryReclaim.schedule(500),
   });
 
@@ -1143,6 +1182,13 @@ export async function bootstrapOboxMain(): Promise<void> {
         typeof patch.quickLauncherOpenOnClose === 'boolean'
           ? patch.quickLauncherOpenOnClose
           : windowPreferences.quickLauncherOpenOnClose,
+      hardwareAccelerationEnabled:
+        typeof patch.hardwareAccelerationEnabled === 'boolean'
+          ? patch.hardwareAccelerationEnabled
+          : windowPreferences.hardwareAccelerationEnabled,
+      hardwareAccelerationExtensions: Array.isArray(patch.hardwareAccelerationExtensions)
+        ? sanitizeExtensionIdList(patch.hardwareAccelerationExtensions)
+        : windowPreferences.hardwareAccelerationExtensions,
     };
     saveWindowPreferences(app, windowPreferences);
     trayManager.setQuickLauncherEnabled(windowPreferences.quickLauncherEnabled);
@@ -1170,6 +1216,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     onShowMainWindow: showMainWindow,
     onResizeLauncher: (height) => launcherManager.resize(height),
     onUpdateWindowPreferences: updateWindowPreferences,
+    isHardwareAccelerationActive: () => mainHwAccel,
     onQuitApp: quitApp,
     onRestartApp: restartApp,
     onShowNotification: (opts) => notificationManager.show(opts),

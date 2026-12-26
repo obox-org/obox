@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useWorkbench } from '@obox/api';
 import type { WebServerStatus } from '../../../src/preload/index.d';
 
@@ -87,10 +87,7 @@ function getStateColors(state: WebServerStatus['state']): {
 export function StatusBarWidget() {
   const {
     settings,
-    updateSetting,
     locale,
-    activeTheme,
-    extensions,
     electronBridge,
     notify,
   } = useWorkbench();
@@ -113,31 +110,6 @@ export function StatusBarWidget() {
 
   const text = COPY[locale] ?? COPY['en-US'];
 
-  const buildSyncedPayload = useCallback(() => {
-    const safeSettings: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(settings)) {
-      if (k === 'ai.apiKey' || k.toLowerCase().includes('apikey')) continue;
-      safeSettings[k] = v;
-    }
-    const tokens: Record<string, string> = {};
-    for (const [k, v] of Object.entries(activeTheme.tokens)) {
-      if (typeof v === 'string') tokens[k] = v;
-    }
-    return {
-      locale,
-      theme: {
-        themeId: activeTheme.id,
-        themeType: activeTheme.type,
-        glass: Boolean(activeTheme.glass),
-        tokens,
-      },
-      disabledExtensionIds: extensions
-        .filter((ext) => !ext.enabled)
-        .map((ext) => ext.manifest.id),
-      settings: safeSettings,
-    };
-  }, [activeTheme, extensions, locale, settings]);
-
   // Event-driven subscription only (zero timers / zero polling)
   useEffect(() => {
     let active = true;
@@ -151,30 +123,15 @@ export function StatusBarWidget() {
     const unsubStatus = electronBridge.onWebServerStatusChange((next) => {
       if (active && next) setStatus(next);
     });
-    const unsubSetting = electronBridge.onWebServerSettingUpdated(({ key, value }) => {
-      if (active && key && key !== 'ai.apiKey') {
-        updateSetting(key as keyof typeof settings, value as never);
-      }
-    });
 
     return () => {
       active = false;
       unsubStatus();
-      unsubSetting();
     };
-  }, [electronBridge, updateSetting]);
-
-  // Only sync lightweight portal state to main process while the server is running
-  useEffect(() => {
-    if (!status.running) return;
-    void electronBridge.webServerSyncState(buildSyncedPayload()).catch(() => {});
-  }, [buildSyncedPayload, electronBridge, status.running]);
+  }, [electronBridge]);
 
   const handleToggle = async () => {
     if (status.state === 'starting' || status.state === 'stopping') return;
-    if (!status.running) {
-      await electronBridge.webServerSyncState(buildSyncedPayload()).catch(() => {});
-    }
     const next = await electronBridge.webServerToggle({
       host: configuredHost,
       port: configuredPort,

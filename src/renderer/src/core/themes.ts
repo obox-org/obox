@@ -186,14 +186,110 @@ export function resolveEffectiveTheme(
   };
 }
 
+export interface ResolvedThemePayload {
+  themeId: string;
+  themeType: 'dark' | 'light';
+  glass: boolean;
+  glassDynamic: boolean;
+  glassAdaptive: boolean;
+  glassTint: GlassTintPreset;
+  tokens: Record<string, string>;
+}
+
+export function buildResolvedThemePayload(
+  theme: ThemeContribution,
+  options?: ApplyThemeOptions,
+): ResolvedThemePayload {
+  const resolved = resolveEffectiveTheme(theme, options?.prefersDark);
+  const effectiveType = resolved.type;
+  const t = resolved.tokens;
+  const isGlass = Boolean(theme.glass);
+  const tintSetting: GlassTintPreset = options?.glassTint ?? 'auto';
+  const resolvedPresetKey: Exclude<GlassTintPreset, 'auto'> =
+    tintSetting === 'auto' ? resolveAmbientAutoPreset() : tintSetting;
+  const chromatic = GLASS_PROFILES[resolvedPresetKey];
+
+  const effectiveAccent =
+    isGlass && tintSetting !== 'auto'
+      ? (effectiveType === 'dark' ? chromatic.accentDark : chromatic.accentLight) ?? t.accent
+      : t.accent;
+
+  const tokens: Record<string, string> = {
+    bg: t.bg,
+    surface: t.surface,
+    surfaceElevated: t.surfaceElevated,
+    surfaceHover: t.surfaceHover,
+    titlebar: t.titlebar,
+    activitybar: t.activitybar,
+    sidebar: t.sidebar,
+    statusbar: t.statusbar,
+    statusbarText: t.statusbarText,
+    border: t.border,
+    borderStrong: t.borderStrong,
+    text: t.text,
+    textSecondary: t.textSecondary,
+    textMuted: t.textMuted,
+    accent: effectiveAccent,
+    accentHover: t.accentHover,
+    accentFg: t.accentFg,
+    accentSoft: t.accentSoft,
+    inputBg: t.inputBg,
+  };
+
+  if (isGlass) {
+    const useCustomTint = tintSetting !== 'auto';
+    tokens.glassBlur = t.glassBlur ?? '24px';
+    tokens.glassSaturate = t.glassSaturate ?? '195%';
+    tokens.glassSpecular =
+      t.glassSpecular ??
+      (effectiveType === 'dark' ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.88)');
+    tokens.glassRim =
+      t.glassRim ??
+      (effectiveType === 'dark' ? 'rgba(255, 255, 255, 0.11)' : 'rgba(255, 255, 255, 0.62)');
+    tokens.glassTint = useCustomTint
+      ? effectiveType === 'dark'
+        ? chromatic.tintDark
+        : chromatic.tintLight
+      : t.glassTint ?? (effectiveType === 'dark' ? chromatic.tintDark : chromatic.tintLight);
+    tokens.glassCaustic = useCustomTint
+      ? effectiveType === 'dark'
+        ? chromatic.causticDark
+        : chromatic.causticLight
+      : t.glassCaustic ??
+        (effectiveType === 'dark' ? chromatic.causticDark : chromatic.causticLight);
+    tokens.glassBackdrop = useCustomTint
+      ? effectiveType === 'dark'
+        ? chromatic.backdropDark
+        : chromatic.backdropLight
+      : t.glassBackdrop ??
+        (effectiveType === 'dark' ? chromatic.backdropDark : chromatic.backdropLight);
+    tokens.glassShadow =
+      t.glassShadow ??
+      (effectiveType === 'dark'
+        ? '0 14px 36px -14px rgba(0, 0, 0, 0.72)'
+        : '0 12px 32px -14px rgba(15, 23, 42, 0.18)');
+  }
+
+  return {
+    themeId: theme.id,
+    themeType: effectiveType,
+    glass: isGlass,
+    glassDynamic: isGlass && theme.glassDynamic !== false,
+    glassAdaptive: isGlass && Boolean(theme.glassAdaptive),
+    glassTint: tintSetting,
+    tokens,
+  };
+}
+
 export function applyThemeToDocument(
   theme: ThemeContribution,
   fontSize: number,
   options?: ApplyThemeOptions,
 ): void {
   const root = document.documentElement;
-  const resolved = resolveEffectiveTheme(theme, options?.prefersDark);
-  const effectiveType = resolved.type;
+  const payload = buildResolvedThemePayload(theme, options);
+  const effectiveType = payload.themeType;
+  const t = payload.tokens;
 
   if (effectiveType === 'dark') {
     root.classList.add('dark');
@@ -213,18 +309,6 @@ export function applyThemeToDocument(
         window.location.hash.startsWith('#screen-overlay?')));
   root.style.colorScheme = isTransparentOverlayWindow ? 'normal' : effectiveType;
 
-  const t = resolved.tokens;
-  const isGlass = Boolean(theme.glass);
-  const tintSetting: GlassTintPreset = options?.glassTint ?? 'auto';
-  const resolvedPresetKey: Exclude<GlassTintPreset, 'auto'> =
-    tintSetting === 'auto' ? resolveAmbientAutoPreset() : tintSetting;
-  const chromatic = GLASS_PROFILES[resolvedPresetKey];
-
-  const effectiveAccent =
-    isGlass && tintSetting !== 'auto'
-      ? (effectiveType === 'dark' ? chromatic.accentDark : chromatic.accentLight) ?? t.accent
-      : t.accent;
-
   root.style.setProperty('--wb-bg', t.bg);
   root.style.setProperty('--wb-surface', t.surface);
   root.style.setProperty('--wb-surface-elevated', t.surfaceElevated);
@@ -239,64 +323,26 @@ export function applyThemeToDocument(
   root.style.setProperty('--wb-text', t.text);
   root.style.setProperty('--wb-text-secondary', t.textSecondary);
   root.style.setProperty('--wb-text-muted', t.textMuted);
-  root.style.setProperty('--wb-accent', effectiveAccent);
+  root.style.setProperty('--wb-accent', t.accent);
   root.style.setProperty('--wb-accent-hover', t.accentHover);
   root.style.setProperty('--wb-accent-fg', t.accentFg);
   root.style.setProperty('--wb-accent-soft', t.accentSoft);
   root.style.setProperty('--wb-input-bg', t.inputBg);
   root.style.setProperty('--wb-font-size', `${fontSize}px`);
 
-  root.dataset.themeGlass = isGlass ? 'true' : 'false';
-  root.dataset.themeGlassDynamic = isGlass && theme.glassDynamic !== false ? 'true' : 'false';
-  root.dataset.themeGlassAdaptive = isGlass && Boolean(theme.glassAdaptive) ? 'true' : 'false';
+  root.dataset.themeGlass = payload.glass ? 'true' : 'false';
+  root.dataset.themeGlassDynamic = payload.glassDynamic ? 'true' : 'false';
+  root.dataset.themeGlassAdaptive = payload.glassAdaptive ? 'true' : 'false';
 
-  if (isGlass) {
-    const useCustomTint = tintSetting !== 'auto';
-    root.style.setProperty('--wb-glass-blur', t.glassBlur ?? '24px');
-    root.style.setProperty('--wb-glass-saturate', t.glassSaturate ?? '195%');
-    root.style.setProperty(
-      '--wb-glass-specular',
-      t.glassSpecular ??
-        (effectiveType === 'dark' ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.88)'),
-    );
-    root.style.setProperty(
-      '--wb-glass-rim',
-      t.glassRim ??
-        (effectiveType === 'dark' ? 'rgba(255, 255, 255, 0.11)' : 'rgba(255, 255, 255, 0.62)'),
-    );
-    root.style.setProperty(
-      '--wb-glass-tint',
-      useCustomTint
-        ? effectiveType === 'dark'
-          ? chromatic.tintDark
-          : chromatic.tintLight
-        : t.glassTint ?? (effectiveType === 'dark' ? chromatic.tintDark : chromatic.tintLight),
-    );
-    root.style.setProperty(
-      '--wb-glass-caustic',
-      useCustomTint
-        ? effectiveType === 'dark'
-          ? chromatic.causticDark
-          : chromatic.causticLight
-        : t.glassCaustic ??
-            (effectiveType === 'dark' ? chromatic.causticDark : chromatic.causticLight),
-    );
-    root.style.setProperty(
-      '--wb-glass-backdrop',
-      useCustomTint
-        ? effectiveType === 'dark'
-          ? chromatic.backdropDark
-          : chromatic.backdropLight
-        : t.glassBackdrop ??
-            (effectiveType === 'dark' ? chromatic.backdropDark : chromatic.backdropLight),
-    );
-    root.style.setProperty(
-      '--wb-glass-shadow',
-      t.glassShadow ??
-        (effectiveType === 'dark'
-          ? '0 14px 36px -14px rgba(0, 0, 0, 0.72)'
-          : '0 12px 32px -14px rgba(15, 23, 42, 0.18)'),
-    );
+  if (payload.glass) {
+    root.style.setProperty('--wb-glass-blur', t.glassBlur);
+    root.style.setProperty('--wb-glass-saturate', t.glassSaturate);
+    root.style.setProperty('--wb-glass-specular', t.glassSpecular);
+    root.style.setProperty('--wb-glass-rim', t.glassRim);
+    root.style.setProperty('--wb-glass-tint', t.glassTint);
+    root.style.setProperty('--wb-glass-caustic', t.glassCaustic);
+    root.style.setProperty('--wb-glass-backdrop', t.glassBackdrop);
+    root.style.setProperty('--wb-glass-shadow', t.glassShadow);
     if (!root.style.getPropertyValue('--wb-glass-mx')) {
       root.style.setProperty('--wb-glass-mx', '50%');
       root.style.setProperty('--wb-glass-my', '20%');

@@ -65,14 +65,70 @@ export interface WebServerStartOptions {
   port?: number;
 }
 
+export interface WebServerThemePresetItem {
+  id: string;
+  label: string;
+  description?: string;
+  type: 'dark' | 'light';
+  glass?: boolean;
+  glassDynamic?: boolean;
+  glassAdaptive?: boolean;
+  tokens: Record<string, string>;
+}
+
+export interface WebServerGlassTintPresetItem {
+  id: string;
+  label: string;
+  swatch: string;
+}
+
+export interface WebServerExtensionSettingSchema {
+  key: string;
+  section: string;
+  title: string;
+  description: string;
+  type: 'boolean' | 'string' | 'number' | 'select';
+  defaultValue: boolean | string | number;
+  options?: { value: string; label: string }[];
+  extensionId?: string;
+  extensionName?: string;
+}
+
+export interface WebServerExtensionSummary {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  system?: boolean;
+  enabled: boolean;
+}
+
+export interface WebServerSettingUpdateEvent {
+  action?: 'set' | 'reset' | 'resetAll' | 'replace';
+  key?: string;
+  value?: unknown;
+  settings?: Record<string, unknown>;
+}
+
 export interface WebServerSyncedState {
   locale?: string;
+  fontSize?: number;
+  glassTint?: string;
+  hardwareAccelerationActive?: boolean;
   theme?: {
     themeId: string;
     themeType: 'dark' | 'light';
     glass?: boolean;
+    glassDynamic?: boolean;
+    glassAdaptive?: boolean;
+    glassTint?: string;
     tokens: Record<string, string>;
   };
+  themes?: WebServerThemePresetItem[];
+  glassTintPresets?: WebServerGlassTintPresetItem[];
+  i18n?: Record<string, string>;
+  extensionSettingSchemas?: WebServerExtensionSettingSchema[];
+  extensions?: WebServerExtensionSummary[];
   disabledExtensionIds?: string[];
   settings?: Record<string, unknown>;
 }
@@ -88,7 +144,7 @@ export interface WebServerManagerDeps {
   onShowNotification: (options: Record<string, unknown>) => Promise<{ ok: boolean; id: string }>;
   onCloseNotification: (id: string) => boolean;
   onStatusChanged: (status: WebServerStatus) => void;
-  onSettingUpdated?: (key: string, value: unknown) => void;
+  onSettingUpdated?: (event: WebServerSettingUpdateEvent) => void;
   onMemoryReclaimHint?: () => void;
 }
 
@@ -311,6 +367,7 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
   let server: http.Server | null = null;
   let csrfToken: string | null = null;
   const activeSockets = new Set<net.Socket>();
+  const sseClients = new Set<http.ServerResponse>();
 
   let status: WebServerStatus = {
     state: 'stopped',
@@ -323,12 +380,23 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
 
   let syncedState: WebServerSyncedState = {
     locale: 'zh-CN',
+    fontSize: 13,
+    glassTint: 'auto',
+    hardwareAccelerationActive: false,
     theme: {
       themeId: 'obsidian-slate',
       themeType: 'dark',
       glass: false,
+      glassDynamic: true,
+      glassAdaptive: false,
+      glassTint: 'auto',
       tokens: {},
     },
+    themes: [],
+    glassTintPresets: [],
+    i18n: {},
+    extensionSettingSchemas: [],
+    extensions: [],
     disabledExtensionIds: [],
     settings: {},
   };
@@ -340,15 +408,62 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
 
   const getStatus = (): WebServerStatus => ({ ...status });
 
+  const buildPublicStatePayload = () => ({
+    locale: syncedState.locale || 'zh-CN',
+    fontSize: typeof syncedState.fontSize === 'number' ? syncedState.fontSize : 13,
+    glassTint: syncedState.glassTint || 'auto',
+    hardwareAccelerationActive: Boolean(syncedState.hardwareAccelerationActive),
+    theme: syncedState.theme,
+    themes: syncedState.themes ?? [],
+    glassTintPresets: syncedState.glassTintPresets ?? [],
+    i18n: syncedState.i18n ?? {},
+    extensionSettingSchemas: syncedState.extensionSettingSchemas ?? [],
+    extSummaries: syncedState.extensions ?? [],
+    settings: syncedState.settings ?? {},
+    serverAddress: status.url || `${status.host}:${status.port}`,
+  });
+
+  const broadcastStateToSse = (): void => {
+    if (sseClients.size === 0) return;
+    const frame = `event: state\ndata: ${JSON.stringify(buildPublicStatePayload())}\n\n`;
+    for (const client of Array.from(sseClients)) {
+      try {
+        if (client.writableEnded || client.destroyed) {
+          sseClients.delete(client);
+          continue;
+        }
+        client.write(frame);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  };
+
   const updateSyncedState = (patch: WebServerSyncedState): void => {
     syncedState = {
       locale: patch.locale ?? syncedState.locale,
+      fontSize: typeof patch.fontSize === 'number' ? patch.fontSize : syncedState.fontSize,
+      glassTint: typeof patch.glassTint === 'string' ? patch.glassTint : syncedState.glassTint,
+      hardwareAccelerationActive:
+        typeof patch.hardwareAccelerationActive === 'boolean'
+          ? patch.hardwareAccelerationActive
+          : syncedState.hardwareAccelerationActive,
       theme: patch.theme ?? syncedState.theme,
+      themes: Array.isArray(patch.themes) ? patch.themes : syncedState.themes,
+      glassTintPresets: Array.isArray(patch.glassTintPresets)
+        ? patch.glassTintPresets
+        : syncedState.glassTintPresets,
+      i18n: patch.i18n && typeof patch.i18n === 'object' ? patch.i18n : syncedState.i18n,
+      extensionSettingSchemas: Array.isArray(patch.extensionSettingSchemas)
+        ? patch.extensionSettingSchemas
+        : syncedState.extensionSettingSchemas,
+      extensions: Array.isArray(patch.extensions) ? patch.extensions : syncedState.extensions,
       disabledExtensionIds: Array.isArray(patch.disabledExtensionIds)
         ? patch.disabledExtensionIds.map(String)
         : syncedState.disabledExtensionIds,
       settings: patch.settings ? sanitizeSettingsMap(patch.settings) : syncedState.settings,
     };
+    broadcastStateToSse();
   };
 
   const scanEntriesOnDemand = async (): Promise<RawScannedExtensionEntry[]> => {
@@ -783,7 +898,8 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
           throw new Error(`Updating protected setting "${fullKey}" is not permitted over Web RPC.`);
         }
         syncedState.settings = { ...(syncedState.settings ?? {}), [fullKey]: args[2] };
-        deps.onSettingUpdated?.(fullKey, args[2]);
+        deps.onSettingUpdated?.({ action: 'set', key: fullKey, value: args[2] });
+        broadcastStateToSse();
         return true;
       }
       default:
@@ -847,9 +963,11 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
 
     if (relSegments.length === 0) relSegments = ['index.html'];
 
-    // Strictly block `<extensionDir>/data/` (SQLite DBs, caches, private runtime files)
+    // Strictly block `<extensionDir>/data/` and `<extensionDir>/storage/` (DBs, caches, private runtime files)
+    const firstSeg = relSegments[0].toLowerCase();
     if (
-      relSegments[0].toLowerCase() === 'data' ||
+      firstSeg === 'data' ||
+      firstSeg === 'storage' ||
       relSegments.some((seg) => seg === '..' || seg === '.' || seg.includes('\0'))
     ) {
       sendText(res, 403, 'Forbidden');
@@ -961,10 +1079,21 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
         const html = renderWebPortalHtml({
           csrfToken: csrfToken ?? '',
           locale: syncedState.locale || 'zh-CN',
+          fontSize: typeof syncedState.fontSize === 'number' ? syncedState.fontSize : 13,
+          glassTint: syncedState.glassTint || 'auto',
+          hardwareAccelerationActive: Boolean(syncedState.hardwareAccelerationActive),
           themeType: syncedState.theme?.themeType ?? 'dark',
           themeId: syncedState.theme?.themeId ?? 'obsidian-slate',
           glass: Boolean(syncedState.theme?.glass),
+          glassDynamic: syncedState.theme?.glassDynamic !== false,
+          glassAdaptive: Boolean(syncedState.theme?.glassAdaptive),
           tokens: syncedState.theme?.tokens ?? {},
+          themes: syncedState.themes ?? [],
+          glassTintPresets: syncedState.glassTintPresets ?? [],
+          i18n: syncedState.i18n ?? {},
+          extensionSettingSchemas: syncedState.extensionSettingSchemas ?? [],
+          extSummaries: syncedState.extensions ?? [],
+          settings: syncedState.settings ?? {},
           serverAddress: status.url || `${status.host}:${status.port}`,
         });
         const body = Buffer.from(html, 'utf-8');
@@ -990,6 +1119,57 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
         return;
       }
 
+      if (pathname === '/api/events' && method === 'GET') {
+        if (!csrfToken) {
+          sendText(res, 403, 'Forbidden');
+          return;
+        }
+        let queryToken = '';
+        try {
+          const parsedUrl = new URL(rawUrl, 'http://localhost');
+          queryToken = parsedUrl.searchParams.get('token') ?? '';
+        } catch {
+          queryToken = '';
+        }
+        const headerToken = typeof req.headers['x-obox-web-token'] === 'string'
+          ? req.headers['x-obox-web-token']
+          : '';
+        const supplied = headerToken || queryToken;
+        if (!supplied || !safeTimingEqual(supplied, csrfToken)) {
+          sendText(res, 403, 'Forbidden');
+          return;
+        }
+        const origin = req.headers.origin;
+        const host = req.headers.host;
+        if (typeof origin === 'string' && origin && typeof host === 'string' && host) {
+          try {
+            if (new URL(origin).host !== host) {
+              sendText(res, 403, 'Forbidden');
+              return;
+            }
+          } catch {
+            sendText(res, 403, 'Forbidden');
+            return;
+          }
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.write(`event: state\ndata: ${JSON.stringify(buildPublicStatePayload())}\n\n`);
+        sseClients.add(res);
+        req.on('close', () => {
+          sseClients.delete(res);
+        });
+        res.on('error', () => {
+          sseClients.delete(res);
+        });
+        return;
+      }
+
       if (pathname === '/api/catalog' && method === 'GET') {
         if (!isAuthorizedApiRequest(req)) {
           sendJson(res, 403, { ok: false, error: 'Forbidden' });
@@ -999,15 +1179,92 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
           const catalog = await buildCatalog();
           sendJson(res, 200, {
             ok: true,
-            locale: syncedState.locale || 'zh-CN',
-            theme: syncedState.theme,
-            serverAddress: status.url || `${status.host}:${status.port}`,
+            ...buildPublicStatePayload(),
             apps: catalog.apps,
             activityBar: catalog.activityBar,
             extensions: catalog.extensions,
           });
         } catch (err) {
           sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (pathname === '/api/settings' && method === 'POST') {
+        if (!isAuthorizedApiRequest(req)) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' });
+          return;
+        }
+        try {
+          const body = await readJsonBody(req);
+          const rawAction = typeof body.action === 'string' ? body.action : 'set';
+          const isBlockedKey = (k: string) =>
+            !k ||
+            BLOCKED_SETTING_KEYS.has(k) ||
+            k.toLowerCase().includes('apikey') ||
+            k.toLowerCase().includes('secret');
+
+          if (rawAction === 'resetAll') {
+            deps.onSettingUpdated?.({ action: 'resetAll' });
+            sendJson(res, 200, { ok: true });
+            return;
+          }
+          if (rawAction === 'reset') {
+            const key = typeof body.key === 'string' ? body.key.trim() : '';
+            if (isBlockedKey(key)) {
+              sendJson(res, 403, { ok: false, error: 'Protected setting key cannot be modified' });
+              return;
+            }
+            deps.onSettingUpdated?.({ action: 'reset', key });
+            sendJson(res, 200, { ok: true });
+            return;
+          }
+          if (rawAction === 'replace') {
+            const rawSettings =
+              body.settings && typeof body.settings === 'object'
+                ? (body.settings as Record<string, unknown>)
+                : null;
+            if (!rawSettings) {
+              sendJson(res, 400, { ok: false, error: 'Invalid settings object' });
+              return;
+            }
+            const sanitized = sanitizeSettingsMap(rawSettings);
+            syncedState.settings = { ...(syncedState.settings ?? {}), ...sanitized };
+            if (typeof sanitized['workbench.locale'] === 'string') {
+              syncedState.locale = sanitized['workbench.locale'];
+            }
+            if (typeof sanitized['workbench.fontSize'] === 'number') {
+              syncedState.fontSize = sanitized['workbench.fontSize'];
+            }
+            if (typeof sanitized['workbench.glassTint'] === 'string') {
+              syncedState.glassTint = sanitized['workbench.glassTint'];
+            }
+            deps.onSettingUpdated?.({ action: 'replace', settings: sanitized });
+            broadcastStateToSse();
+            sendJson(res, 200, { ok: true, settings: syncedState.settings });
+            return;
+          }
+
+          // Default: single setting update (`action === 'set'`)
+          const key = typeof body.key === 'string' ? body.key.trim() : '';
+          if (isBlockedKey(key)) {
+            sendJson(res, 403, { ok: false, error: 'Protected setting key cannot be modified' });
+            return;
+          }
+          const value = body.value;
+          syncedState.settings = { ...(syncedState.settings ?? {}), [key]: value };
+          if (key === 'workbench.locale' && typeof value === 'string') {
+            syncedState.locale = value;
+          } else if (key === 'workbench.fontSize' && typeof value === 'number') {
+            syncedState.fontSize = value;
+          } else if (key === 'workbench.glassTint' && typeof value === 'string') {
+            syncedState.glassTint = value;
+          }
+          deps.onSettingUpdated?.({ action: 'set', key, value });
+          broadcastStateToSse();
+          sendJson(res, 200, { ok: true, settings: syncedState.settings });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
         return;
       }
@@ -1063,6 +1320,15 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
       running: false,
       error: undefined,
     });
+
+    for (const client of sseClients) {
+      try {
+        client.end();
+      } catch {
+        // Ignore SSE close error
+      }
+    }
+    sseClients.clear();
 
     // Destroy active keep-alive sockets immediately so port & memory release instantaneously
     for (const sock of activeSockets) {
@@ -1200,6 +1466,14 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
   };
 
   const dispose = (): void => {
+    for (const client of sseClients) {
+      try {
+        client.end();
+      } catch {
+        // Ignore
+      }
+    }
+    sseClients.clear();
     if (server) {
       for (const sock of activeSockets) {
         try {

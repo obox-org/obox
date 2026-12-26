@@ -37,6 +37,8 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
       closeAction?: string;
       quickLauncherEnabled?: boolean;
       quickLauncherOpenOnClose?: boolean;
+      hardwareAccelerationEnabled?: boolean;
+      hardwareAccelerationExtensions?: unknown;
     }>(rawPrefs);
     deps.onUpdateWindowPreferences({
       ...(prefs.closeAction === 'quit' || prefs.closeAction === 'tray'
@@ -47,6 +49,16 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
         : {}),
       ...(typeof prefs.quickLauncherOpenOnClose === 'boolean'
         ? { quickLauncherOpenOnClose: prefs.quickLauncherOpenOnClose }
+        : {}),
+      ...(typeof prefs.hardwareAccelerationEnabled === 'boolean'
+        ? { hardwareAccelerationEnabled: prefs.hardwareAccelerationEnabled }
+        : {}),
+      ...(Array.isArray(prefs.hardwareAccelerationExtensions)
+        ? {
+            hardwareAccelerationExtensions: prefs.hardwareAccelerationExtensions.filter(
+              (item): item is string => typeof item === 'string' && item.trim().length > 0,
+            ),
+          }
         : {}),
     });
   });
@@ -84,6 +96,7 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
       isMaximized: win?.isMaximized() ?? false,
       isPinned: win?.isAlwaysOnTop() ?? false,
       platform: process.platform,
+      hardwareAccelerationActive: Boolean(deps.isHardwareAccelerationActive?.()),
     };
   });
 }

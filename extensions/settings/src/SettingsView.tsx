@@ -93,6 +93,20 @@ const SETTING_DESCRIPTORS: SettingDescriptor[] = [
     descKey: 'setting.quickLauncherOpenOnClose.desc',
   },
   {
+    key: 'window.hardwareAcceleration.enabled',
+    namespace: 'Window · GPU · Hardware Acceleration · 硬件加速',
+    categories: ['common', 'windows'],
+    titleKey: 'setting.hardwareAcceleration.title',
+    descKey: 'setting.hardwareAcceleration.desc',
+  },
+  {
+    key: 'window.hardwareAcceleration.extensions',
+    namespace: 'Window · GPU · Hardware Acceleration · 硬件加速',
+    categories: ['windows'],
+    titleKey: 'setting.hardwareAccelerationExts.title',
+    descKey: 'setting.hardwareAccelerationExts.desc',
+  },
+  {
     key: 'apps.defaultLaunchMode',
     namespace: 'Apps · Window',
     categories: ['common', 'windows'],
@@ -423,6 +437,8 @@ export default function SettingsView() {
     registeredSearchProviders,
     extensionSettingSchemas,
     oboxApi,
+    electronBridge,
+    restartApp,
     notify,
     t,
     rt,
@@ -437,12 +453,41 @@ export default function SettingsView() {
     Record<string, 'incremental' | 'full' | null>
   >({});
   const [extensionsGroupExpanded, setExtensionsGroupExpanded] = useState(false);
+  const [hwAccelActive, setHwAccelActive] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    void electronBridge
+      .getWindowState()
+      .then((state) => {
+        if (mounted && typeof state.hardwareAccelerationActive === 'boolean') {
+          setHwAccelActive(state.hardwareAccelerationActive);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [electronBridge]);
 
   const installedUserExtensions = useMemo(
     () =>
       extensions
         .filter((rec) => !rec.manifest.system && rec.installed)
         .sort((a, b) => rt(a.manifest.name).localeCompare(rt(b.manifest.name))),
+    [extensions, rt],
+  );
+
+  const hardwareAccelerationCandidates = useMemo(
+    () =>
+      extensions
+        .filter((rec) => rec.installed)
+        .sort((a, b) => {
+          if (Boolean(a.manifest.system) !== Boolean(b.manifest.system)) {
+            return a.manifest.system ? 1 : -1;
+          }
+          return rt(a.manifest.name).localeCompare(rt(b.manifest.name));
+        }),
     [extensions, rt],
   );
 
@@ -876,6 +921,132 @@ export default function SettingsView() {
           />
         );
 
+      case 'window.hardwareAcceleration.enabled': {
+        const checked = Boolean(settings['window.hardwareAcceleration.enabled']);
+        const needsRestart =
+          electronBridge.isElectron && hwAccelActive !== null && hwAccelActive !== checked;
+        return (
+          <div className="flex flex-col gap-2">
+            <label className="inline-flex items-center gap-2.5 text-xs text-[var(--wb-text)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={(e) =>
+                  updateSetting('window.hardwareAcceleration.enabled', e.target.checked)
+                }
+                className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer"
+              />
+              <span>{t(desc.descKey)}</span>
+            </label>
+            {needsRestart && (
+              <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-md border border-amber-500/35 bg-amber-500/10 text-amber-300 text-xs">
+                <span>{t('setting.hardwareAcceleration.restartNeeded')}</span>
+                <button
+                  type="button"
+                  onClick={() => void restartApp()}
+                  className="px-2.5 py-1 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {t('setting.hardwareAcceleration.restartBtn')}
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case 'window.hardwareAcceleration.extensions': {
+        const selectedList = Array.isArray(settings['window.hardwareAcceleration.extensions'])
+          ? settings['window.hardwareAcceleration.extensions']
+          : [];
+        const selectedSet = new Set(selectedList);
+        const allIds = hardwareAccelerationCandidates.map((rec) => rec.manifest.id);
+        const selectedCount = allIds.filter((id) => selectedSet.has(id)).length;
+        const allSelected = allIds.length > 0 && selectedCount === allIds.length;
+        const noneSelected = selectedCount === 0;
+
+        const toggleExtensionHw = (extId: string) => {
+          const next = selectedSet.has(extId)
+            ? selectedList.filter((id) => id !== extId)
+            : [...selectedList, extId];
+          updateSetting('window.hardwareAcceleration.extensions', next);
+        };
+
+        return (
+          <div className="rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] overflow-hidden">
+            <div className="px-3.5 py-2.5 border-b border-[var(--wb-border)] flex items-center justify-between gap-3 flex-wrap">
+              <span className="text-[11px] font-mono text-[var(--wb-text-muted)] tabular-nums">
+                {t('setting.hardwareAccelerationExts.selectedCount', {
+                  selected: selectedCount,
+                  total: allIds.length,
+                })}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={allIds.length === 0 || allSelected}
+                  onClick={() => updateSetting('window.hardwareAcceleration.extensions', allIds)}
+                  className="px-2.5 py-1 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] hover:bg-[var(--wb-surface-hover)] text-[11px] font-medium text-[var(--wb-text)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  {t('setting.hardwareAccelerationExts.selectAll')}
+                </button>
+                <button
+                  type="button"
+                  disabled={noneSelected}
+                  onClick={() => updateSetting('window.hardwareAcceleration.extensions', [])}
+                  className="px-2.5 py-1 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)] hover:bg-[var(--wb-surface-hover)] text-[11px] font-medium text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  {t('setting.hardwareAccelerationExts.deselectAll')}
+                </button>
+              </div>
+            </div>
+
+            {hardwareAccelerationCandidates.length === 0 ? (
+              <div className="px-4 py-6 text-center text-xs text-[var(--wb-text-muted)]">
+                {t('setting.hardwareAccelerationExts.empty')}
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--wb-border)] max-h-64 overflow-auto">
+                {hardwareAccelerationCandidates.map((rec) => {
+                  const extId = rec.manifest.id;
+                  const checked = selectedSet.has(extId);
+                  return (
+                    <label
+                      key={extId}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer select-none"
+                    >
+                      <span className="inline-flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleExtensionHw(extId)}
+                          className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer shrink-0"
+                        />
+                        <span className="text-xs font-medium text-[var(--wb-text)] truncate">
+                          {rt(rec.manifest.name)}
+                        </span>
+                        <span className="text-[11px] font-mono text-[var(--wb-text-muted)] shrink-0">
+                          v{rec.manifest.version}
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        {checked && (
+                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-[var(--wb-accent)] bg-[var(--wb-accent-soft)] text-[var(--wb-accent)]">
+                            {t('setting.hardwareAccelerationExts.autoActive')}
+                          </span>
+                        )}
+                        <span className="text-[10px] text-[var(--wb-text-muted)]">
+                          {rec.manifest.system ? t('ext.systemLabel') : t('ext.userLabel')}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      }
+
       case 'workbench.statusBar.visible':
       case 'apps.backdropBlur':
       case 'window.quickLauncher.enabled':
@@ -1202,12 +1373,17 @@ export default function SettingsView() {
                   )}
 
                   {visibleSettings.map((item) => {
-                    const isModified = settings[item.key] !== DEFAULT_SETTINGS[item.key];
+                    const currentVal = settings[item.key];
+                    const defaultVal = DEFAULT_SETTINGS[item.key];
+                    const isModified = Array.isArray(currentVal)
+                      ? currentVal.length > 0
+                      : currentVal !== defaultVal;
                     const isCheckbox =
                       item.key === 'workbench.statusBar.visible' ||
                       item.key === 'apps.backdropBlur' ||
                       item.key === 'window.quickLauncher.enabled' ||
                       item.key === 'window.quickLauncher.openOnClose' ||
+                      item.key === 'window.hardwareAcceleration.enabled' ||
                       item.key === 'localization.use24HourClock' ||
                       item.key === 'extensions.allowDynamicMicroApps';
 

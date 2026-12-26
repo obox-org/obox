@@ -403,13 +403,14 @@ export function installOixBufferToDisk(
     return { ok: false, error: '非法安装路径，已拒绝写入。' };
   }
 
-  // Update in place while strictly preserving `<targetDir>/data` (SQLite databases, caches, logs)
+  // Update in place while strictly preserving `<targetDir>/data` and `<targetDir>/storage`
   fs.mkdirSync(resolvedBaseDir, { recursive: true });
   const isUpdate = fs.existsSync(targetDir);
   if (isUpdate) {
     cleanupTrashDir(targetDir);
     for (const entry of fs.readdirSync(targetDir)) {
-      if (entry.toLowerCase() === 'data') continue;
+      const lower = entry.toLowerCase();
+      if (lower === 'data' || lower === 'storage') continue;
       const entryPath = path.join(targetDir, entry);
       try {
         fs.rmSync(entryPath, { recursive: true, force: true });
@@ -422,6 +423,7 @@ export function installOixBufferToDisk(
     fs.mkdirSync(targetDir, { recursive: true });
   }
   fs.mkdirSync(path.join(targetDir, 'data'), { recursive: true });
+  fs.mkdirSync(path.join(targetDir, 'storage'), { recursive: true });
 
   const entryFiles: Record<string, string> = {};
   const i18nFiles: Record<string, string> = {};
@@ -431,9 +433,9 @@ export function installOixBufferToDisk(
     const relPath = rootPrefix ? archivePath.slice(rootPrefix.length) : archivePath;
     if (!relPath) continue;
 
-    // Never allow archive entries to overwrite or wipe the extension's persistent data/ folder
-    const topSegment = relPath.split('/')[0] || '';
-    if (topSegment.toLowerCase() === 'data') continue;
+    // Never allow archive entries to overwrite or wipe the extension's persistent data/ or storage/ folders
+    const topSegment = (relPath.split('/')[0] || '').toLowerCase();
+    if (topSegment === 'data' || topSegment === 'storage') continue;
 
     const destPath = path.resolve(targetDir, relPath);
     if (!destPath.startsWith(`${targetDir}${path.sep}`)) {

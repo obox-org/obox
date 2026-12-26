@@ -7,6 +7,8 @@ description: Guide for building native Python extensions (runtime: "python", com
 
 Use this skill when building Python-backed obox extensions (`runtime: "python"`) compiled to `.pyd`/`.so` via Nuitka or invoking obox's embedded Python 3.14t runtime (`pip`, `paramiko`, `numpy`, `pandas`, `matplotlib`).
 
+> **Frontend UI Delegation (Mandatory)**: Whenever a Python extension includes a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) to build the interface with **Vite + React** into `dist/index.html`.
+
 ## 1. Embedded Python 3.14t Environment
 
 obox bundles an isolated, free-threaded **Python 3.14t** runtime (`python/3.14t/`) pre-installed with:

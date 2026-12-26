@@ -251,8 +251,11 @@ export interface ChildWindowOpenOptions {
   url?: string;
   html?: string;
   appId?: string;
+  extensionId?: string;
   standaloneProcess?: boolean;
+  hardwareAcceleration?: boolean;
   themeId?: string;
+  glassTint?: string;
   locale?: string;
   fontSize?: number;
   iconDataUrl?: string;
@@ -270,4 +273,6 @@ export interface WindowPreferences {
   closeAction: WindowCloseAction;
   quickLauncherEnabled: boolean;
   quickLauncherOpenOnClose: boolean;
+  hardwareAccelerationEnabled: boolean;
+  hardwareAccelerationExtensions: string[];
 }

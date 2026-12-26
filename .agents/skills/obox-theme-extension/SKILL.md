@@ -5,7 +5,7 @@ description: Guide for authoring standalone obox theme extensions (.oix), includ
 
 # obox Theme Extension Skill
 
-Use this skill when creating a standalone color theme or Liquid Glass theme package for obox.
+Use this skill when creating a standalone color theme or Liquid Glass theme package for obox. Ensure all tokens satisfy root **`/DESIGN.md`** §2 contrast/optical rules; if the theme package also ships a preview or studio micro-app, delegate UI development to **`.agents/skills/obox-frontend-design/SKILL.md`**.
 
 ## 1. Repository & Package Layout
 

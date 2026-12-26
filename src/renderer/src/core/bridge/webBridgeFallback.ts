@@ -71,7 +71,12 @@ function createWebWindowFallback() {
       isPinned = !isPinned;
       return isPinned;
     },
-    getWindowState: async () => ({ isMaximized, isPinned, platform: 'web' }),
+    getWindowState: async () => ({
+      isMaximized,
+      isPinned,
+      platform: 'web',
+      hardwareAccelerationActive: false,
+    }),
     onMaximizeChange: (cb: (maximized: boolean) => void) => {
       maxListeners.add(cb);
       return () => maxListeners.delete(cb);

@@ -32,14 +32,14 @@ This file defines the architectural boundaries, memory/performance invariants, s
 ## 3. Hard Runtime & Memory Invariants
 
 - **Strict Memory Ceiling**: Main workbench steady-state working set MUST remain **under 300 MB RAM**; opening a new micro-app window MUST add **at most 50 MB**.
-  - Hardware acceleration is disabled by default (`OBOX_HARDWARE_ACCELERATION !== '1'`), V8 old-space is capped (`--max-old-space-size=64` main / `48` floating), OOPIF site-isolation is disabled, and `reclaimNow()` trims caches + OS working set.
+  - Hardware acceleration is disabled by default (`OBOX_HARDWARE_ACCELERATION !== '1'`, configurable per-workbench and per-extension in Settings), V8 old-space is capped (`--max-old-space-size=64` main / `48` floating), OOPIF site-isolation is disabled, and `reclaimNow()` trims caches + OS working set.
   - **Window Reuse**: Reuse existing floating/child windows by ID rather than spawning duplicates.
   - **List Virtualization**: Any list exceeding ~40 rows MUST use `VirtualList` (from `@obox/api`) or equivalent windowing.
   - **On-Demand Media**: Images/canvases MUST load lazily and release offscreen buffers (`LazyImage`, `useOffscreenCanvasRelease`).
   - **Bounded State & Cleanup**: Cap caches/log rings; always dispose timers, `EventEmitter` subscriptions, `ResizeObserver`, and `window` listeners on unmount / `deactivate()`.
 - **Transparent Quick Launcher & Notification Window**: `#launcher` and `#notification` use `transparent: true`, `frame: false`, and never toggle `setResizable()` at runtime so rounded corners render cleanly without opaque rectangular edge fills.
-- **Extension Persistent Data Directory (`<extensionDir>/data/`)**: All extension runtime data — SQLite3 databases (`obox.db`), caches, and logs — MUST live under `<extensionDir>/data/`. Updating or reinstalling an `.oix` package MUST NEVER delete `<extensionDir>/data/` (both JS `oixInstaller.ts` and Rust `libs/oix` preserve `data/` and skip any archive entries inside `data/`).
-- **Vite-Compiled Extension Frontends**: Extensions may compile Vue 3 / React / Svelte frontends with Vite into `dist/` (`entry: "dist/index.html"` or `"dist"`). `internalBridge.ts` serves `dist/assets/*.js`, `*.css`, fonts, and images over loopback HTTP with strict `realpath` confinement (blocking `data/`), rewrites root-relative `/assets/` links automatically, and injects `window.obox` + `--wb-*` theme variables.
+- **Extension Persistent Data & Storage Directories (`<extensionDir>/storage/` & `<extensionDir>/data/`)**: All extension runtime data — storage files, SQLite3 databases (`obox.db`), caches, and logs — MUST live under `<extensionDir>/storage/` or `<extensionDir>/data/`. Updating or reinstalling an `.oix` package MUST NEVER delete either directory (both JS `oixInstaller.ts` and Rust `libs/oix` preserve `data/` and `storage/` and skip archive entries inside them).
+- **Vite-Compiled Extension Frontends**: Extensions compile React / Vue 3 / Svelte frontends with Vite into `dist/` (`entry: "dist/index.html"` or `"dist"`). `internalBridge.ts` and `webServer.ts` serve `dist/assets/*.js`, `*.css`, fonts, and images over loopback HTTP with strict `realpath` confinement (blocking `data/` and `storage/`), rewrite root-relative `/assets/` links automatically, and inject `window.obox` + `--wb-*` theme variables.
 - **Extension Install Restart Detection**: When installing or updating an extension that requires a restart (active native `rust`/`python` upgrade or `manifest.requiresRestart === true`), the Extensions UI displays a prominent "Restart App" action backed by `app.relaunch()`.
 
 ---
@@ -57,11 +57,12 @@ This file defines the architectural boundaries, memory/performance invariants, s
 ## 5. Extension Design & Development Workflow
 
 Before building or modifying any extension, consult:
-- **`DESIGN.md`**: Unified visual design specification (semantic `--wb-*` tokens, typography, density, spacing, zero-pill discipline, light/dark/Liquid Glass theming).
+- **`DESIGN.md`**: Unified visual, text-type, and component design specification (semantic `--wb-*` tokens, exhaustive text-type matrix, component standards, light/dark/Liquid Glass theming, and Vite micro-frontend contract).
 - **`.agents/skills/`**:
+  - `obox-frontend-design` — Dedicated frontend design & Vite (React/Vue/Svelte) micro-frontend skill grounded in root `DESIGN.md`. **Mandatory for all extension UIs** and invoked by all other extension skills.
   - `obox-extension-dev` — Manifest schema, lifecycle hooks, `@obox/api` namespaces (`commands`, `window`, `workspace`, `extensions`, `env`, `l10n`, `apps`, `themes`, `search`, `python`, `net`, `ai`, `debug`, `native`, `db`), and `.oix` packaging.
-  - `obox-ui-design` — Implementing `DESIGN.md` in React and sandboxed HTML micro-apps.
-  - `obox-rust-extension` — Building `runtime: "rust"` extensions with `obox-ext-sdk` and 6-platform GitHub Actions CI.
+  - `obox-ui-design` — Visual tokens, VirtualList, and lightweight HTML fallback rules (delegates Vite builds to `obox-frontend-design`).
+  - `obox-rust-extension` — Building `runtime: "rust"` extensions with `obox-ext-sdk`, `storage/` persistence, and multi-platform GitHub Actions CI.
   - `obox-python-extension` — Building `runtime: "python"` Nuitka `.pyd`/`.so` extensions with `obox_ext_sdk.py`, Matplotlib WebAgg, and embedded `pip`/`paramiko`.
   - `obox-theme-extension` — Authoring standalone `.oix` theme packages (including translucent/glass themes).
 

@@ -200,9 +200,11 @@ function handleExtensionWebAsset(
   if (relSegments.length === 0) {
     relSegments = ['index.html'];
   }
-  // Never expose persistent `<extensionDir>/data/` (SQLite DBs, secrets, caches) over HTTP
+  // Never expose persistent `<extensionDir>/data/` or `<extensionDir>/storage/` over HTTP
+  const firstSegment = relSegments[0].toLowerCase();
   if (
-    relSegments[0].toLowerCase() === 'data' ||
+    firstSegment === 'data' ||
+    firstSegment === 'storage' ||
     relSegments.some((seg) => seg === '..' || seg === '.' || seg.includes('\0'))
   ) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });

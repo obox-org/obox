@@ -380,6 +380,8 @@ export interface WorkbenchSettings {
   'window.closeAction': WindowCloseAction;
   'window.quickLauncher.enabled': boolean;
   'window.quickLauncher.openOnClose': boolean;
+  'window.hardwareAcceleration.enabled': boolean;
+  'window.hardwareAcceleration.extensions': string[];
   'localization.use24HourClock': boolean;
   'extensions.allowDynamicMicroApps': boolean;
   'proxy.enabled': boolean;

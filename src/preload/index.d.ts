@@ -44,8 +44,11 @@ export interface NativeChildWindowOptions {
   url?: string;
   html?: string;
   appId?: string;
+  extensionId?: string;
   standaloneProcess?: boolean;
+  hardwareAcceleration?: boolean;
   themeId?: string;
+  glassTint?: string;
   locale?: string;
   fontSize?: number;
   iconDataUrl?: string;
@@ -84,6 +87,8 @@ export interface OboxElectronAPI {
     closeAction?: 'tray' | 'quit';
     quickLauncherEnabled?: boolean;
     quickLauncherOpenOnClose?: boolean;
+    hardwareAccelerationEnabled?: boolean;
+    hardwareAccelerationExtensions?: string[];
   }) => Promise<void>;
   dispatchLauncherAction: (payload: LauncherActionPayload) => Promise<boolean>;
   onLauncherAction: (callback: (payload: LauncherActionPayload) => void) => () => void;
@@ -91,7 +96,12 @@ export interface OboxElectronAPI {
   quitApp: () => Promise<void>;
   restartApp: () => Promise<void>;
   togglePin: () => Promise<boolean>;
-  getWindowState: () => Promise<{ isMaximized: boolean; isPinned: boolean; platform: string }>;
+  getWindowState: () => Promise<{
+    isMaximized: boolean;
+    isPinned: boolean;
+    platform: string;
+    hardwareAccelerationActive?: boolean;
+  }>;
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void;
 
   // Native child / standalone independent process window API
@@ -277,7 +287,7 @@ export interface OboxElectronAPI {
   webServerSyncState: (state: WebServerSyncedState) => Promise<boolean>;
   onWebServerStatusChange: (callback: (status: WebServerStatus) => void) => () => void;
   onWebServerSettingUpdated: (
-    callback: (payload: { key: string; value: unknown }) => void,
+    callback: (payload: WebServerSettingUpdateEvent) => void,
   ) => () => void;
 
   // Global Shortcuts & Custom-Drawn System Tray Context Menu
@@ -847,14 +857,70 @@ export interface WebServerStartOptions {
   port?: number;
 }
 
+export interface WebServerThemePresetItem {
+  id: string;
+  label: string;
+  description?: string;
+  type: 'dark' | 'light';
+  glass?: boolean;
+  glassDynamic?: boolean;
+  glassAdaptive?: boolean;
+  tokens: Record<string, string>;
+}
+
+export interface WebServerGlassTintPresetItem {
+  id: string;
+  label: string;
+  swatch: string;
+}
+
+export interface WebServerExtensionSettingSchema {
+  key: string;
+  section: string;
+  title: string;
+  description: string;
+  type: 'boolean' | 'string' | 'number' | 'select';
+  defaultValue: boolean | string | number;
+  options?: { value: string; label: string }[];
+  extensionId?: string;
+  extensionName?: string;
+}
+
+export interface WebServerExtensionSummary {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  system?: boolean;
+  enabled: boolean;
+}
+
+export interface WebServerSettingUpdateEvent {
+  action?: 'set' | 'reset' | 'resetAll' | 'replace';
+  key?: string;
+  value?: unknown;
+  settings?: Record<string, unknown>;
+}
+
 export interface WebServerSyncedState {
   locale?: string;
+  fontSize?: number;
+  glassTint?: string;
+  hardwareAccelerationActive?: boolean;
   theme?: {
     themeId: string;
     themeType: 'dark' | 'light';
     glass?: boolean;
+    glassDynamic?: boolean;
+    glassAdaptive?: boolean;
+    glassTint?: string;
     tokens: Record<string, string>;
   };
+  themes?: WebServerThemePresetItem[];
+  glassTintPresets?: WebServerGlassTintPresetItem[];
+  i18n?: Record<string, string>;
+  extensionSettingSchemas?: WebServerExtensionSettingSchema[];
+  extensions?: WebServerExtensionSummary[];
   disabledExtensionIds?: string[];
   settings?: Record<string, unknown>;
 }

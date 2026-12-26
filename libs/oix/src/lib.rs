@@ -352,7 +352,7 @@ fn locate_manifest(files: &HashMap<String, Vec<u8>>) -> Option<(String, &[u8])> 
 
 fn is_preserved_data_rel_path(rel_path: &str) -> bool {
     let first = rel_path.split('/').next().unwrap_or("");
-    first.eq_ignore_ascii_case("data")
+    first.eq_ignore_ascii_case("data") || first.eq_ignore_ascii_case("storage")
 }
 
 fn cleanup_trash_dir(target_dir: &Path) {
@@ -428,7 +428,8 @@ fn clean_extension_dir_preserving_data(target_dir: &Path) -> Result<(), String> 
         .map_err(|e| format!("无法读取已有扩展目录：{e}"))?;
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if name.to_string_lossy().eq_ignore_ascii_case("data") {
+        let name_str = name.to_string_lossy();
+        if name_str.eq_ignore_ascii_case("data") || name_str.eq_ignore_ascii_case("storage") {
             continue;
         }
         let path = entry.path();

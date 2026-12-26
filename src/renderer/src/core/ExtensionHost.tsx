@@ -39,7 +39,14 @@ import { useOverlaysState } from './state/useOverlaysState';
 import { DEFAULT_SETTINGS, useSettingsState } from './state/useSettingsState';
 import { useTrayMenuState } from './state/useTrayMenuState';
 import { useWindowState } from './state/useWindowState';
-import { FALLBACK_THEME, applyThemeToDocument, attachLiquidGlassMotion } from './themes';
+import { getLocaleMessages } from './i18n';
+import {
+  FALLBACK_THEME,
+  GLASS_TINT_PRESETS,
+  applyThemeToDocument,
+  attachLiquidGlassMotion,
+  buildResolvedThemePayload,
+} from './themes';
 import type { TrayMenuItemIpcPayload } from '../../../preload/index.d';
 import type {
   ActivityBarContribution,
@@ -387,26 +394,193 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     return attachLiquidGlassMotion(enableDynamicGlass);
   }, [activeTheme.glass, activeTheme.glassDynamic]);
 
+  const isMainWorkbenchWindow =
+    typeof window === 'undefined' ||
+    (windowHash !== '#launcher' &&
+      windowHash !== '#notification' &&
+      windowHash !== '#tray-menu' &&
+      !windowHash.startsWith('#window?') &&
+      !windowHash.startsWith('#screen-overlay'));
+
+  const [hwAccelActive, setHwAccelActive] = useState<boolean>(false);
   useEffect(() => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.hash === '#launcher' ||
-        window.location.hash === '#notification' ||
-        window.location.hash === '#tray-menu' ||
-        window.location.hash.startsWith('#window?'))
-    ) {
-      return;
-    }
+    if (!isMainWorkbenchWindow) return;
+    let mounted = true;
+    void electronBridge
+      .getWindowState()
+      .then((state) => {
+        if (mounted && typeof state.hardwareAccelerationActive === 'boolean') {
+          setHwAccelActive(state.hardwareAccelerationActive);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [electronBridge, isMainWorkbenchWindow]);
+
+  useEffect(() => {
+    if (!isMainWorkbenchWindow) return;
+    const hwExts = Array.isArray(settingsState.settings['window.hardwareAcceleration.extensions'])
+      ? settingsState.settings['window.hardwareAcceleration.extensions']
+      : [];
     void electronBridge.updateWindowPreferences({
       closeAction: settingsState.settings['window.closeAction'],
       quickLauncherEnabled: Boolean(settingsState.settings['window.quickLauncher.enabled']),
       quickLauncherOpenOnClose: Boolean(settingsState.settings['window.quickLauncher.openOnClose']),
+      hardwareAccelerationEnabled: Boolean(
+        settingsState.settings['window.hardwareAcceleration.enabled'],
+      ),
+      hardwareAccelerationExtensions: hwExts,
     });
   }, [
     electronBridge,
+    isMainWorkbenchWindow,
     settingsState.settings['window.closeAction'],
     settingsState.settings['window.quickLauncher.enabled'],
     settingsState.settings['window.quickLauncher.openOnClose'],
+    settingsState.settings['window.hardwareAcceleration.enabled'],
+    settingsState.settings['window.hardwareAcceleration.extensions'],
+  ]);
+
+  // Authoritative bidirectional Web Server sync (theme + Liquid Glass + locale + i18n + settings)
+  useEffect(() => {
+    if (!isMainWorkbenchWindow) return;
+    const resolvedTheme = buildResolvedThemePayload(activeTheme, {
+      glassTint: settingsState.settings['workbench.glassTint'],
+      prefersDark: systemPrefersDark,
+    });
+    const safeSettings: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(settingsState.settings)) {
+      if (k === 'ai.apiKey' || k.toLowerCase().includes('apikey')) continue;
+      safeSettings[k] = v;
+    }
+    const themes = contributions.registeredThemes.map((th) => {
+      const thResolved = buildResolvedThemePayload(th, {
+        glassTint: settingsState.settings['workbench.glassTint'],
+        prefersDark: systemPrefersDark,
+      });
+      return {
+        id: th.id,
+        label: settingsState.rt(th.label),
+        description: th.description ? settingsState.rt(th.description) : undefined,
+        type: th.type,
+        glass: Boolean(th.glass),
+        glassDynamic: th.glassDynamic !== false,
+        glassAdaptive: Boolean(th.glassAdaptive),
+        tokens: thResolved.tokens,
+      };
+    });
+    const glassTintPresets = GLASS_TINT_PRESETS.map((preset) => ({
+      id: preset.id,
+      label: settingsState.rt(preset.label),
+      swatch: preset.swatch,
+    }));
+    const extensionSettingSchemas = contributions.extensionSettingSchemas.map((schema) => ({
+      key: schema.key,
+      section: schema.section,
+      title: settingsState.rt(schema.title),
+      description: settingsState.rt(schema.description),
+      type: schema.type,
+      defaultValue: schema.defaultValue,
+      options: schema.options?.map((opt) => ({
+        value: opt.value,
+        label: settingsState.rt(opt.label),
+      })),
+      extensionId: schema.extensionId,
+      extensionName: schema.extensionName ? settingsState.rt(schema.extensionName) : undefined,
+    }));
+    const extSummaries = extState.extensions
+      .filter((rec) => rec.installed)
+      .map((rec) => ({
+        id: rec.manifest.id,
+        name: settingsState.rt(rec.manifest.name),
+        version: rec.manifest.version,
+        author: rec.manifest.author,
+        system: Boolean(rec.manifest.system),
+        enabled: rec.enabled,
+      }));
+    void electronBridge
+      .webServerSyncState({
+        locale: settingsState.locale,
+        fontSize: settingsState.settings['workbench.fontSize'],
+        glassTint: settingsState.settings['workbench.glassTint'],
+        hardwareAccelerationActive: hwAccelActive,
+        theme: resolvedTheme,
+        themes,
+        glassTintPresets,
+        i18n: getLocaleMessages(settingsState.locale),
+        extensionSettingSchemas,
+        extensions: extSummaries,
+        disabledExtensionIds: extState.extensions
+          .filter((ext) => !ext.enabled)
+          .map((ext) => ext.manifest.id),
+        settings: safeSettings,
+      })
+      .catch(() => {});
+  }, [
+    activeTheme,
+    contributions.extensionSettingSchemas,
+    contributions.registeredThemes,
+    electronBridge,
+    extState.extensions,
+    hwAccelActive,
+    isMainWorkbenchWindow,
+    settingsState.locale,
+    settingsState.rt,
+    settingsState.settings,
+    systemPrefersDark,
+  ]);
+
+  useEffect(() => {
+    if (!isMainWorkbenchWindow) return;
+    const isBlockedWebSettingKey = (k: string) =>
+      k === 'ai.apiKey' || k.toLowerCase().includes('apikey');
+    const unsub = electronBridge.onWebServerSettingUpdated((payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.action === 'resetAll') {
+        const preservedKey = bridgeRef.current.settings['ai.apiKey'];
+        settingsState.resetAllSettings();
+        if (preservedKey) {
+          settingsState.updateSetting('ai.apiKey', preservedKey);
+        }
+        return;
+      }
+      if (payload.action === 'reset' && typeof payload.key === 'string') {
+        if (isBlockedWebSettingKey(payload.key)) return;
+        if (payload.key in DEFAULT_SETTINGS) {
+          settingsState.resetSetting(payload.key as keyof WorkbenchSettings);
+        } else {
+          const schema = contributions.extensionSettingSchemas.find((s) => s.key === payload.key);
+          if (schema) {
+            settingsState.updateSetting(payload.key, schema.defaultValue);
+          }
+        }
+        return;
+      }
+      if (payload.action === 'replace' && payload.settings && typeof payload.settings === 'object') {
+        const sanitized: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(payload.settings)) {
+          if (isBlockedWebSettingKey(k)) continue;
+          sanitized[k] = v;
+        }
+        sanitized['ai.apiKey'] = bridgeRef.current.settings['ai.apiKey'];
+        settingsState.replaceSettings(sanitized as WorkbenchSettings);
+        return;
+      }
+      if (typeof payload.key === 'string' && payload.key && !isBlockedWebSettingKey(payload.key)) {
+        settingsState.updateSetting(payload.key as keyof WorkbenchSettings, payload.value as never);
+      }
+    });
+    return () => unsub();
+  }, [
+    contributions.extensionSettingSchemas,
+    electronBridge,
+    isMainWorkbenchWindow,
+    settingsState.replaceSettings,
+    settingsState.resetAllSettings,
+    settingsState.resetSetting,
+    settingsState.updateSetting,
   ]);
 
   useEffect(() => {

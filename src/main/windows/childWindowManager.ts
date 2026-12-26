@@ -100,6 +100,8 @@ export function createChildWindowManager(deps: {
   preloadPath: string;
   rendererHtmlPath: string;
   getMainWindow: () => ElectronBrowserWindow | null;
+  isMainHardwareAccelerationEnabled?: () => boolean;
+  getHardwareAccelerationExtensions?: () => string[];
   onMemoryReclaimHint?: () => void;
 }) {
   const childWindows = new Map<string, ElectronBrowserWindow>();
@@ -245,9 +247,17 @@ export function createChildWindowManager(deps: {
       const windowId =
         opts.id || `obox-win-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-      // App windows share the native host. Keep URL/HTML windows isolated by default.
+      const configuredHwExts = deps.getHardwareAccelerationExtensions?.() ?? [];
+      const wantsHwAccel =
+        Boolean(opts.hardwareAcceleration) ||
+        Boolean(opts.extensionId && configuredHwExts.includes(opts.extensionId));
+      const needsGpuSubprocess =
+        wantsHwAccel && !Boolean(deps.isMainHardwareAccelerationEnabled?.());
+
+      // App windows share the native host unless isolated URL/HTML or per-extension GPU is requested.
       const launchIndependentProcess =
-        !opts.modal && (opts.standaloneProcess ?? Boolean(opts.url || opts.html));
+        !opts.modal &&
+        (needsGpuSubprocess || (opts.standaloneProcess ?? Boolean(opts.url || opts.html)));
 
       if (launchIndependentProcess) {
         const existingProc = floatingProcesses.get(windowId);
@@ -262,6 +272,7 @@ export function createChildWindowManager(deps: {
           ...opts,
           windowId,
           standaloneProcess: true,
+          hardwareAcceleration: wantsHwAccel,
         };
         const spawnArgs = buildFloatingProcessArgs(deps.app, payload);
 
@@ -269,7 +280,10 @@ export function createChildWindowManager(deps: {
           const child = spawn(process.execPath, spawnArgs, {
             detached: true,
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-            env: { ...process.env },
+            env: {
+              ...process.env,
+              ...(wantsHwAccel ? { OBOX_HARDWARE_ACCELERATION: '1' } : {}),
+            },
           });
           child.unref();
 
@@ -401,6 +415,7 @@ export function createChildWindowManager(deps: {
         if (opts.appId) qs.set('appId', opts.appId);
         if (desiredTitle && !isDefaultShellTitle(desiredTitle)) qs.set('title', desiredTitle);
         if (opts.themeId) qs.set('theme', opts.themeId);
+        if (opts.glassTint) qs.set('glassTint', opts.glassTint);
         if (opts.locale) qs.set('locale', opts.locale);
         if (typeof opts.fontSize === 'number') qs.set('fontSize', String(opts.fontSize));
         const hash = `window?${qs.toString()}`;

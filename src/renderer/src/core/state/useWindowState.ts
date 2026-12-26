@@ -151,13 +151,21 @@ export function useWindowState(deps: {
       const entry = registeredApps.find((item) => item.app.id === appId);
       if (!entry) return;
       const mode = preferredMode ?? entry.app.defaultLaunchMode ?? settings['apps.defaultLaunchMode'];
-      if (mode === 'embedded') {
+      const hwExtList = Array.isArray(settings['window.hardwareAcceleration.extensions'])
+        ? settings['window.hardwareAcceleration.extensions']
+        : [];
+      const extHwAccel = Boolean(entry.extensionId && hwExtList.includes(entry.extensionId));
+      const useGpuChildWindow =
+        electronBridge.isElectron &&
+        (mode === 'window' || (extHwAccel && preferredMode !== 'embedded'));
+      if (mode === 'embedded' && !useGpuChildWindow) {
         setActiveView('apps');
         setEmbeddedAppId(appId);
         return;
       }
-      // Keep a separate top-level window while sharing the desktop native extension host.
-      if (mode === 'window' && electronBridge.isElectron) {
+      // Keep a separate top-level window while sharing the desktop native extension host,
+      // or automatically elevate to a GPU-enabled process when hardware acceleration is enabled for this extension.
+      if (useGpuChildWindow) {
         const iconSpec = entry.app.icon || 'AppWindow';
         void renderIconToPngDataUrl(iconSpec).then((iconDataUrl) =>
           electronBridge.openChildWindow({
@@ -169,8 +177,11 @@ export function useWindowState(deps: {
             minHeight: 300,
             resizable: true,
             appId: entry.app.id,
+            extensionId: entry.extensionId,
             standaloneProcess: false,
+            hardwareAcceleration: extHwAccel,
             themeId: settings['workbench.colorTheme'],
+            glassTint: settings['workbench.glassTint'],
             locale: settings['workbench.locale'],
             fontSize: settings['workbench.fontSize'],
             iconDataUrl,
@@ -178,7 +189,7 @@ export function useWindowState(deps: {
         );
         return;
       }
-      setOpenWindows((prev) => upsertAppWindow(prev, entry, mode, nextZ()));
+      setOpenWindows((prev) => upsertAppWindow(prev, entry, mode === 'modal' ? 'modal' : 'window', nextZ()));
     },
     [electronBridge, registeredApps, rt, setActiveView, setEmbeddedAppId, settings],
   );

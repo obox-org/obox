@@ -35,6 +35,7 @@ export interface RegisterIpcDeps {
   onShowMainWindow: () => void;
   onResizeLauncher: (height: number) => void;
   onUpdateWindowPreferences: (prefs: Partial<WindowPreferences>) => void;
+  isHardwareAccelerationActive?: () => boolean;
   onQuitApp: () => void;
   onRestartApp: () => void;
   onShowNotification: (options: Record<string, unknown>) => Promise<{ ok: boolean; id: string }>;

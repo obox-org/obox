@@ -16,6 +16,8 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   'window.closeAction': 'tray',
   'window.quickLauncher.enabled': true,
   'window.quickLauncher.openOnClose': false,
+  'window.hardwareAcceleration.enabled': false,
+  'window.hardwareAcceleration.extensions': [],
   'localization.use24HourClock': true,
   'extensions.allowDynamicMicroApps': true,
   'proxy.enabled': false,
@@ -48,15 +50,31 @@ function loadStoredSettings(): WorkbenchSettings {
   if (typeof window !== 'undefined' && window.location.hash.startsWith('#window?')) {
     const params = new URLSearchParams(window.location.hash.slice('#window?'.length));
     const theme = params.get('theme');
+    const glassTint = params.get('glassTint');
     const locale = params.get('locale');
     const fontSize = Number(params.get('fontSize'));
     if (theme) base['workbench.colorTheme'] = theme;
+    if (
+      glassTint === 'auto' ||
+      glassTint === 'ocean' ||
+      glassTint === 'aurora' ||
+      glassTint === 'emerald' ||
+      glassTint === 'amber' ||
+      glassTint === 'rose' ||
+      glassTint === 'neutral'
+    ) {
+      base['workbench.glassTint'] = glassTint;
+    }
     if (locale === 'zh-CN' || locale === 'en-US' || locale === 'ja-JP') {
       base['workbench.locale'] = locale;
     }
     if (!Number.isNaN(fontSize) && fontSize >= 11 && fontSize <= 22) {
       base['workbench.fontSize'] = fontSize;
     }
+  }
+
+  if (!Array.isArray(base['window.hardwareAcceleration.extensions'])) {
+    base['window.hardwareAcceleration.extensions'] = [];
   }
 
   return base;

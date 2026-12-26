@@ -1,11 +1,13 @@
 ---
 name: obox-ui-design
-description: Visual and UX design playbook for building obox extension interfaces compliant with DESIGN.md, --wb-* semantic tokens, Liquid Glass themes, VirtualList, and low-memory rules.
+description: Visual and UX design playbook for building obox extension interfaces compliant with DESIGN.md, --wb-* semantic tokens, Liquid Glass themes, VirtualList, and low-memory rules. Delegates Vite (React/Vue/Svelte) frontend engineering to obox-frontend-design.
 ---
 
 # obox Extension UI Design Skill
 
-Use this skill whenever designing or building UI for an obox extension (React component or sandboxed HTML `ui/index.html`). Always align strictly with `/DESIGN.md`.
+> **Mandatory Delegation**: Whenever building an extension UI with **Vite** (React / Vue / Svelte — recommended for all rich micro-apps), you **MUST** load and follow **`.agents/skills/obox-frontend-design/SKILL.md`** together with root **`/DESIGN.md`**.
+
+Use this skill alongside `obox-frontend-design` whenever styling React views or lightweight single-file HTML sandboxes (`ui/index.html`). Always align strictly with `/DESIGN.md` (including §3 Text-Type Matrix and §5 Component Standards).
 
 ## 1. Mandatory Styling Rules
 

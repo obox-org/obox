@@ -5,7 +5,9 @@ description: Guide for building native Rust cdylib extensions (runtime: "rust") 
 
 # obox Rust Native Extension Skill
 
-Use this skill when building high-performance native Rust extensions (`runtime: "rust"`) such as system indexers, search providers, parsers, or native tools.
+Use this skill when building high-performance native Rust extensions (`runtime: "rust"`) such as system indexers, search providers, parsers, productivity tools, or native utilities.
+
+> **Frontend UI Delegation (Mandatory)**: Whenever a Rust extension provides a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) to build the frontend with **Vite + React** into `dist/index.html`, communicating with Rust commands via `window.obox.commands.executeCommand(...)`.
 
 ## 1. Crate Configuration (`Cargo.toml`)
 
@@ -86,8 +88,9 @@ Platform binary mapping during `.oix` packaging:
 - `darwin-x64`, `darwin-arm64` → `main: "index.dylib"` (from `libindex.dylib`)
 - `linux-x64`, `linux-arm64` → `main: "index.so"` (from `libindex.so`)
 
-## 4. Latency & Memory Guidelines
+## 4. Storage, Latency & Memory Guidelines
 
+- **Persistent Storage (`<extensionDir>/storage/` & `<extensionDir>/data/`)**: Persist user data inside `PathBuf::from(&ctx.extension_path).join("storage")` (atomic temp-file + rename JSON/binary store) or `obox.db` (`<extensionDir>/data/`). Both `storage/` and `data/` are preserved across `.oix` upgrades and blocked from static HTTP asset serving.
 - **Keep steady-state RSS tiny**: Use compact flat arrays, interned directory strings, or SQLite (`PRAGMA cache_size = -1024; PRAGMA mmap_size = 0;`) rather than retaining huge HashMaps in RAM.
 - **Cancel stale searches**: For search providers, maintain an `AtomicU64` sequence counter (`SEARCH_SEQ.fetch_add(1)`) and abort older scans immediately when a newer query arrives.
 - **Clean shutdown**: Signal background worker threads via `AtomicBool` in `deactivate()` and join them cleanly.

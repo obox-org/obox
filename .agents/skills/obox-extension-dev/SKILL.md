@@ -7,12 +7,14 @@ description: End-to-end guide for developing, structuring, testing, and packagin
 
 Use this skill when creating a new obox extension, adding commands/apps/search providers/settings, calling `@obox/api` (including `net`, `ai`, `python`, `db`), or packaging a `.oix` archive.
 
+> **Frontend UI Delegation (Mandatory)**: Whenever your extension includes a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) to build the interface with **Vite + React** (or Vue/Svelte) into `dist/index.html`.
+
 ## 1. Identity & Directory Rules
 
 - Every user extension MUST have a unique `author` **other than `"obox"`** (e.g. `"community"`, `"acme"`, or your GitHub handle).
 - Canonical extension ID format: `{extensionName}.{author}` (e.g. `json-lens.community`).
 - Installed path at runtime: `~/obox/extensions/{extensionName}.{author}/`.
-- **Persistent Data Directory (`<extensionDir>/data/`)**: All SQLite3 databases (`obox.db`), caches, and logs MUST be stored inside `<extensionDir>/data/` (`context.globalStoragePath`). obox guarantees `<extensionDir>/data/` is **never deleted** when updating or reinstalling an `.oix` package.
+- **Persistent Data & Storage Directories (`<extensionDir>/storage/` & `<extensionDir>/data/`)**: Store persistent user data, SQLite3 databases, caches, and logs inside `<extensionDir>/storage/` or `<extensionDir>/data/`. obox guarantees neither `storage/` nor `data/` is ever deleted on `.oix` update/reinstall, and both are strictly blocked from static HTTP serving.
 - Never place user extensions inside the core `obox` repository's `./extensions/` directory — host each user extension in its own repository and ship `.oix` archives.
 
 ## 2. Manifest Schema (`manifest.json`)
@@ -64,7 +66,7 @@ Use this skill when creating a new obox extension, adding commands/apps/search p
 - `views` — Embedded workbench views
 - `commands` — Command palette & programmatic commands
 - `statusBar` — Bottom status bar items
-- `apps` — Micro-frontend apps (`entry: "ui/index.html"`, Vite-compiled `entry: "dist/index.html"` / `"dist"`, or React component). When compiled with Vite (recommended `base: './'`), obox automatically serves all `dist/assets/*.js`, `*.css`, fonts, and images and injects `window.obox` + `--wb-*` theme variables.
+- `apps` — Micro-frontend apps (recommended: Vite-compiled `entry: "dist/index.html"` built via `obox-frontend-design`; also supports standalone `entry: "ui/index.html"`). When compiled with Vite (`base: './'`), obox automatically serves all `dist/assets/*.js`, `*.css`, fonts, and images (while blocking `data/` and `storage/`), injects `window.obox`, and syncs `--wb-*` theme tokens and i18n in both Desktop and Web Portal modes.
 - `themes` — Color themes (`ThemeContribution[]`)
 - `settings` — Declarative setting schemas surfaced automatically under Settings → Extensions → Your Extension
 - `searchProviders` — Unified search bar & Quick Launcher providers
