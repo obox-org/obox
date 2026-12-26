@@ -259,6 +259,17 @@ function createWebExtensionsFallback() {
   return {
     getExtensionsDirectory: async () => './extensions',
     getUserExtensionsDirectory: async () => '~/obox/extensions',
+    getOboxHomeDirectory: async () => ({
+      homeDir: '~/obox',
+      userExtensionsDir: '~/obox/extensions',
+      defaultHomeDir: '~/obox',
+      isValidOboxDir: true,
+    }),
+    pickOboxHomeMigrationTarget: async () => ({ canceled: true }),
+    migrateOboxHomeDirectory: async () => ({
+      ok: false,
+      error: '迁移 obox 数据目录需要在桌面端 obox 应用中执行。',
+    }),
     scanExtensionsDirectory: async () => scanBundle(),
     chooseExtensionsDirectory: async () => ({ canceled: true, ...scanBundle() }),
     installUserExtension: async (payload: { author: string; extensionName: string }) => {

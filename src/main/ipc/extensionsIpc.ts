@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   installOixBufferToDiskAsync,
   installOixFileFromDiskAsync,
@@ -6,6 +7,14 @@ import {
   uninstallUserExtensionFromDisk,
 } from '../extensions/oixInstaller';
 import { installUserExtensionToDisk } from '../extensions/scanner';
+import {
+  getDefaultOboxHomeDir,
+  moveOboxDirectorySafely,
+  resolveDestinationOboxDir,
+  saveOboxHomeDir,
+  validateMigrationTarget,
+  verifyIsGenuineOboxDirectory,
+} from '../system/oboxHome';
 import { asRecord, type RegisterIpcDeps } from './types';
 
 function toUint8Array(raw: Uint8Array | number[] | undefined): Uint8Array {
@@ -24,6 +33,124 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
   ipcMain.handle('extensions:get-directory', () => deps.systemExtensionsDir);
   ipcMain.handle('extensions:get-user-directory', () => deps.getUserExtensionsDir());
   ipcMain.handle('extensions:scan', async () => deps.collectAllExtensions());
+
+  const getCurrentOboxHome = () =>
+    deps.getOboxHomeDir?.() ?? path.dirname(deps.getUserExtensionsDir());
+
+  ipcMain.handle('obox-home:get-path', () => {
+    const currentHome = getCurrentOboxHome();
+    const verification = verifyIsGenuineOboxDirectory(currentHome);
+    return {
+      homeDir: currentHome,
+      userExtensionsDir: deps.getUserExtensionsDir(),
+      defaultHomeDir: getDefaultOboxHomeDir(),
+      isValidOboxDir: verification.valid,
+      validationError: verification.error,
+    };
+  });
+
+  ipcMain.handle('obox-home:pick-target', async () => {
+    const currentHome = getCurrentOboxHome();
+    const res = await dialog.showOpenDialog({
+      title: '选择迁移后的新目录位置',
+      properties: ['openDirectory', 'createDirectory'],
+      defaultPath: path.dirname(currentHome),
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { canceled: true };
+    }
+    const pickedDir = res.filePaths[0];
+    const resolvedTargetDir = resolveDestinationOboxDir(pickedDir);
+    const targetCheck = validateMigrationTarget(currentHome, resolvedTargetDir);
+    return {
+      canceled: false,
+      pickedDir,
+      resolvedTargetDir: targetCheck.resolvedPath || resolvedTargetDir,
+      valid: targetCheck.valid,
+      error: targetCheck.error,
+    };
+  });
+
+  ipcMain.handle('obox-home:migrate', async (_event, rawTargetDir) => {
+    const targetDir = typeof rawTargetDir === 'string' ? rawTargetDir.trim() : '';
+    const currentHome = getCurrentOboxHome();
+
+    // 1. Strict pre-flight verification before stopping anything
+    const srcCheck = verifyIsGenuineOboxDirectory(currentHome);
+    if (!srcCheck.valid) {
+      return {
+        ok: false,
+        previousHomeDir: currentHome,
+        error: srcCheck.error || '当前目录不是有效的 obox 目录，禁止迁移。',
+      };
+    }
+
+    const dstCheck = validateMigrationTarget(srcCheck.resolvedPath, targetDir);
+    if (!dstCheck.valid) {
+      return {
+        ok: false,
+        previousHomeDir: currentHome,
+        error: dstCheck.error || '目标目录无效。',
+      };
+    }
+
+    // 2. Stop watcher, close all child windows, close SQLite handles, and deactivate all native extensions
+    try {
+      deps.stopExtensionsWatcher?.();
+    } catch {
+      // Ignore watcher close error
+    }
+    try {
+      deps.childManager.destroyAll();
+    } catch {
+      // Ignore child window close error
+    }
+    try {
+      deps.sqliteManager.dispose();
+    } catch {
+      // Ignore SQLite close error
+    }
+    const { hadNativeLoaded } = await deps.nativeExtManager
+      .releaseAll()
+      .catch(() => ({ hadNativeLoaded: false }));
+
+    // Give OS a brief grace window to flush & unlock files before moving
+    await new Promise((resolve) => setTimeout(resolve, 180));
+
+    // 3. Perform verified move (atomic rename with verified cross-device copy fallback)
+    const moveRes = await moveOboxDirectorySafely(srcCheck.resolvedPath, dstCheck.resolvedPath);
+    if (!moveRes.ok) {
+      // Restore watcher on the original directory if migration failed
+      deps.setUserExtensionsDir(path.join(srcCheck.resolvedPath, 'extensions'));
+      return {
+        ok: false,
+        previousHomeDir: srcCheck.resolvedPath,
+        error: moveRes.error || '迁移 obox 目录失败。',
+      };
+    }
+
+    const nextHomeDir = dstCheck.resolvedPath;
+    const nextUserExtensionsDir = path.join(nextHomeDir, 'extensions');
+
+    // 4. Persist new home path and update active runtime directories
+    if (deps.app) {
+      saveOboxHomeDir(deps.app, nextHomeDir);
+    }
+    deps.setOboxHomeDir?.(nextHomeDir);
+    deps.setUserExtensionsDir(nextUserExtensionsDir);
+
+    const bundle = await deps.collectAllExtensions();
+    deps.broadcastToAllWindows('extensions:changed', bundle);
+
+    return {
+      ok: true,
+      previousHomeDir: srcCheck.resolvedPath,
+      newHomeDir: nextHomeDir,
+      newUserExtensionsDir: nextUserExtensionsDir,
+      requiresRestart: Boolean(hadNativeLoaded || moveRes.cleanupPending),
+      cleanupPending: Boolean(moveRes.cleanupPending),
+    };
+  });
 
   ipcMain.handle('extensions:choose-directory', async () => {
     const res = await dialog.showOpenDialog({

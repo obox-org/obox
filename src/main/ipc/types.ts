@@ -61,6 +61,9 @@ export interface RegisterIpcDeps {
   onCancelScreenRegion?: (sessionId?: string) => boolean;
   onSetRecordingIndicator?: (options: Record<string, unknown>) => boolean | Promise<boolean>;
   systemExtensionsDir: string;
+  getOboxHomeDir?: () => string;
+  setOboxHomeDir?: (dir: string) => void;
+  stopExtensionsWatcher?: () => void;
   getUserExtensionsDir: () => string;
   setUserExtensionsDir: (dir: string) => void;
   collectAllExtensions: () => Promise<ExtensionScanBundle>;

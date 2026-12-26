@@ -141,9 +141,13 @@ const api = {
   fsDelete: (targetPath: string, recursive?: boolean) =>
     ipcRenderer.invoke('fs:delete', targetPath, recursive),
 
-  // Extensions management
+  // Extensions management & ~/obox directory migration
   getExtensionsDirectory: () => ipcRenderer.invoke('extensions:get-directory'),
   getUserExtensionsDirectory: () => ipcRenderer.invoke('extensions:get-user-directory'),
+  getOboxHomeDirectory: () => ipcRenderer.invoke('obox-home:get-path'),
+  pickOboxHomeMigrationTarget: () => ipcRenderer.invoke('obox-home:pick-target'),
+  migrateOboxHomeDirectory: (targetDir: string) =>
+    ipcRenderer.invoke('obox-home:migrate', targetDir),
   scanExtensionsDirectory: () => ipcRenderer.invoke('extensions:scan'),
   chooseExtensionsDirectory: () => ipcRenderer.invoke('extensions:choose-directory'),
   installUserExtension: (payload: Record<string, unknown>) =>

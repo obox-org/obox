@@ -168,9 +168,32 @@ export interface OboxElectronAPI {
   fsCreateDirectory: (dirPath: string) => Promise<boolean>;
   fsDelete: (targetPath: string, recursive?: boolean) => Promise<boolean>;
 
-  // Extensions
+  // Extensions & ~/obox directory migration
   getExtensionsDirectory: () => Promise<string>;
   getUserExtensionsDirectory: () => Promise<string>;
+  getOboxHomeDirectory: () => Promise<{
+    homeDir: string;
+    userExtensionsDir: string;
+    defaultHomeDir: string;
+    isValidOboxDir: boolean;
+    validationError?: string;
+  }>;
+  pickOboxHomeMigrationTarget: () => Promise<{
+    canceled: boolean;
+    pickedDir?: string;
+    resolvedTargetDir?: string;
+    valid?: boolean;
+    error?: string;
+  }>;
+  migrateOboxHomeDirectory: (targetDir: string) => Promise<{
+    ok: boolean;
+    previousHomeDir?: string;
+    newHomeDir?: string;
+    newUserExtensionsDir?: string;
+    requiresRestart?: boolean;
+    cleanupPending?: boolean;
+    error?: string;
+  }>;
   scanExtensionsDirectory: () => Promise<ExtensionScanResponse>;
   chooseExtensionsDirectory: () => Promise<{ canceled: boolean } & ExtensionScanResponse>;
   installUserExtension: (

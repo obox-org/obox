@@ -106,6 +106,7 @@ export interface WorkbenchContextValue {
   restartRequiredExtIds: string[];
   restartApp: () => Promise<void>;
   rescanLocalExtensions: (silent?: boolean) => Promise<void>;
+  deactivateAllExtensions: () => Promise<void>;
 
   activityBarItems: ActivityBarContribution[];
   registeredViews: RegisteredViewItem[];
@@ -802,6 +803,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setDebugTargetExtId,
     ...settingsState,
     ...extState,
+    deactivateAllExtensions: lifecycle.deactivateAllExtensions,
     ...contributions,
     registeredSearchProviders,
     ...keybindingsState,

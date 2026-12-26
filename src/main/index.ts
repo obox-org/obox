@@ -27,6 +27,7 @@ import {
   startInternalHostBridge,
   updateInternalHostBridgeOptions,
 } from './system/internalBridge';
+import { resolveOboxHomeDir } from './system/oboxHome';
 import { createGlobalShortcutManager } from './system/shortcutManager';
 import { createWebServerManager } from './system/webServer';
 import { createTrayManager } from './tray/trayManager';
@@ -482,6 +483,9 @@ async function bootstrapFloatingWindowProcess(
     Boolean(floatingOpts.hardwareAcceleration);
   applyLowMemorySwitches(app, true, floatingHwAccel);
 
+  // Resolve configured ~/obox home directory BEFORE changing userData to floating session subdir
+  let activeOboxHomeDir = resolveOboxHomeDir(app);
+
   // Give each independent floating process its own Chromium userData subdir to avoid profile locks
   if (typeof app.setPath === 'function') {
     try {
@@ -506,7 +510,7 @@ async function bootstrapFloatingWindowProcess(
   await startInternalHostBridge(app);
 
   const systemExtensionsDir = resolveSystemExtensionsDir(app);
-  let activeUserExtensionsDir = path.join(os.homedir(), 'obox', 'extensions');
+  let activeUserExtensionsDir = path.join(activeOboxHomeDir, 'extensions');
   const nativeExtManager = createNativeExtensionManager({
     app,
     systemExtensionsDir,
@@ -663,6 +667,10 @@ async function bootstrapFloatingWindowProcess(
     onSetRecordingIndicator: (opts) =>
       screenOverlayManager.setRecordingIndicator(opts as unknown as RecordingIndicatorOptions),
     systemExtensionsDir,
+    getOboxHomeDir: () => activeOboxHomeDir,
+    setOboxHomeDir: (dir: string) => {
+      activeOboxHomeDir = dir;
+    },
     getUserExtensionsDir: () => activeUserExtensionsDir,
     setUserExtensionsDir: (dir: string) => {
       activeUserExtensionsDir = dir;
@@ -871,7 +879,8 @@ export async function bootstrapOboxMain(): Promise<void> {
 
   let windowPreferences = initialWindowPreferences;
   const systemExtensionsDir = resolveSystemExtensionsDir(app);
-  let activeUserExtensionsDir = path.join(os.homedir(), 'obox', 'extensions');
+  let activeOboxHomeDir = resolveOboxHomeDir(app);
+  let activeUserExtensionsDir = path.join(activeOboxHomeDir, 'extensions');
   const nativeExtManager = createNativeExtensionManager({
     app,
     systemExtensionsDir,
@@ -1240,6 +1249,14 @@ export async function bootstrapOboxMain(): Promise<void> {
     onSetRecordingIndicator: (opts) =>
       screenOverlayManager.setRecordingIndicator(opts as unknown as RecordingIndicatorOptions),
     systemExtensionsDir,
+    getOboxHomeDir: () => activeOboxHomeDir,
+    setOboxHomeDir: (dir: string) => {
+      activeOboxHomeDir = dir;
+    },
+    stopExtensionsWatcher: () => {
+      activeWatcher?.close();
+      activeWatcher = null;
+    },
     getUserExtensionsDir: () => activeUserExtensionsDir,
     setUserExtensionsDir: (dir: string) => {
       activeUserExtensionsDir = dir;

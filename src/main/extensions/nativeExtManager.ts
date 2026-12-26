@@ -431,6 +431,51 @@ export function createNativeExtensionManager(deps: {
     return null;
   };
 
+  const releaseAll = async (): Promise<{ hadNativeLoaded: boolean }> => {
+    const entries = Array.from(activeEntries.values());
+    let hadRust = entries.some((e) => e.runtime === 'rust');
+    const hadPython = entries.some((e) => e.runtime === 'python');
+
+    const native = getOboxNativeAddon();
+    const extraRustIds = new Set<string>();
+    if (native && typeof native.listLoadedRustExtensions === 'function') {
+      try {
+        for (const id of native.listLoadedRustExtensions()) {
+          hadRust = true;
+          extraRustIds.add(id);
+        }
+      } catch {
+        // Ignore query error
+      }
+    }
+
+    for (const entry of entries) {
+      extraRustIds.delete(entry.extensionId);
+      await deactivate({
+        extensionId: entry.extensionId,
+        runtime: entry.runtime,
+        force: true,
+      }).catch(() => {});
+    }
+
+    for (const rustId of extraRustIds) {
+      await deactivate({
+        extensionId: rustId,
+        runtime: 'rust',
+        force: true,
+      }).catch(() => {});
+    }
+
+    activeEntries.clear();
+    inFlightActivations.clear();
+
+    if (hadPython) {
+      await pythonHost.recycleForUnlock('*').catch(() => {});
+    }
+
+    return { hadNativeLoaded: hadRust || hadPython };
+  };
+
   return {
     activate,
     invokeCommand,
@@ -438,6 +483,7 @@ export function createNativeExtensionManager(deps: {
     deactivate,
     releaseOwner,
     releaseForOverwrite,
+    releaseAll,
     dispose,
     isLoaded,
   };

@@ -26,6 +26,7 @@ import {
 } from '@obox/api';
 import { AiSettingsPanel } from './AiSettingsPanel';
 import { KeybindingsSettingsPanel } from './KeybindingsSettingsPanel';
+import { OboxHomeMigrationPanel } from './OboxHomeMigrationPanel';
 import { ProxySettingsPanel } from './ProxySettingsPanel';
 import { PythonPackagesPanel } from './PythonPackagesPanel';
 
@@ -690,6 +691,18 @@ export default function SettingsView() {
     return !selectedUserExtension && activeCategory === 'keybindings';
   }, [activeCategory, search, selectedUserExtension, t]);
 
+  const showOboxHomePanel = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      return (
+        'obox home directory folder migrate move storage 数据目录 迁移 移动 路径 ディレクトリ 移行'.includes(q) ||
+        t('setting.oboxHome.title').toLowerCase().includes(q) ||
+        t('setting.oboxHome.desc').toLowerCase().includes(q)
+      );
+    }
+    return !selectedUserExtension && (activeCategory === 'common' || activeCategory === 'extensions');
+  }, [activeCategory, search, selectedUserExtension, t]);
+
   const visibleSettings = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q && selectedUserExtension) {
@@ -1323,7 +1336,8 @@ export default function SettingsView() {
                 !showKeybindingsPanel &&
                 !showProxyPanel &&
                 !showAiPanel &&
-                !showPythonPanel ? (
+                !showPythonPanel &&
+                !showOboxHomePanel ? (
                 <div className="py-12 text-center text-xs text-[var(--wb-text-muted)]">
                   {!search.trim() && selectedUserExtension
                     ? t('settings.userExtensions.noSettings')
@@ -1335,6 +1349,7 @@ export default function SettingsView() {
                   {showProxyPanel && <ProxySettingsPanel />}
                   {showAiPanel && <AiSettingsPanel />}
                   {showPythonPanel && <PythonPackagesPanel />}
+                  {showOboxHomePanel && <OboxHomeMigrationPanel />}
 
                   {showSearchIndexSection && (
                     <div className="py-5 first:pt-1 flex flex-col gap-3">

@@ -384,7 +384,7 @@ html[data-theme-glass="true"] .card::before,html[data-theme-glass="true"] .setti
       refresh: '刷新', openModal: '打开',
       emptyApps: '暂无可用的微前端应用。请在 obox 桌面端安装并启用带微前端界面的扩展后点击刷新。',
       emptyExt: '未发现已安装的扩展。', noMatch: '没有匹配的结果',
-      countApps: '{n} 个应用 · 后台主进程运行', countExt: '{n} 个扩展',
+      countApps: '', countExt: '{n} 个扩展',
       statusEnabled: '已启用', statusDisabled: '已禁用', sysTag: '系统', userTag: '用户',
       cancel: '取消', confirm: '确定', loadFailed: '加载数据失败：',
       savedSync: '已同步至 obox 桌面端', saveFailed: '同步设置失败：',
@@ -410,7 +410,7 @@ html[data-theme-glass="true"] .card::before,html[data-theme-glass="true"] .setti
       refresh: 'Refresh', openModal: 'Open',
       emptyApps: 'No enabled micro-frontend apps found. Install and enable a micro-app extension in obox, then refresh.',
       emptyExt: 'No extensions discovered.', noMatch: 'No matching results',
-      countApps: '{n} apps · Electron background process', countExt: '{n} extensions',
+      countApps: '', countExt: '{n} extensions',
       statusEnabled: 'Enabled', statusDisabled: 'Disabled', sysTag: 'system', userTag: 'user',
       cancel: 'Cancel', confirm: 'OK', loadFailed: 'Failed to load catalog: ',
       savedSync: 'Synced with desktop obox', saveFailed: 'Failed to sync setting: ',
@@ -436,7 +436,7 @@ html[data-theme-glass="true"] .card::before,html[data-theme-glass="true"] .setti
       refresh: '更新', openModal: '開く',
       emptyApps: '有効なマイクロフロントエンドアプリがありません。obox で拡張機能を有効にして更新してください。',
       emptyExt: '拡張機能が見つかりません。', noMatch: '一致する結果がありません',
-      countApps: '{n} 件のアプリ · バックグラウンド実行', countExt: '{n} 件の拡張機能',
+      countApps: '', countExt: '{n} 件の拡張機能',
       statusEnabled: '有効', statusDisabled: '無効', sysTag: 'システム', userTag: 'ユーザー',
       cancel: 'キャンセル', confirm: 'OK', loadFailed: 'カタログの読み込みに失敗しました: ',
       savedSync: 'obox デスクトップと同期しました', saveFailed: '設定の同期に失敗しました: ',
@@ -962,7 +962,7 @@ html[data-theme-glass="true"] .card::before,html[data-theme-glass="true"] .setti
         (a.extensionId || '').toLowerCase().indexOf(q) !== -1 ||
         (a.id || '').toLowerCase().indexOf(q) !== -1;
     });
-    elMeta.textContent = tr('countApps').replace('{n}', String(filtered.length));
+    elMeta.textContent = '';
 
     if (filtered.length === 0) {
       var empty = document.createElement('div');

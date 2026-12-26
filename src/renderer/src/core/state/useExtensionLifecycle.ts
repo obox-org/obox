@@ -1091,11 +1091,20 @@ export function useExtensionLifecycle(deps: {
     [activateOne, deactivateOne, oboxApi, oboxRuntime],
   );
 
+  const deactivateAllExtensions = useCallback(async (): Promise<void> => {
+    const activeIds = Array.from(activatedRef.current.keys());
+    for (const extId of activeIds) {
+      await deactivateOne(extId);
+    }
+    oboxRuntime.fireExtensionsChanged();
+  }, [deactivateOne, oboxRuntime]);
+
   return {
     activatedIds,
     getExtensionContext,
     getExtensionExports,
     getExtensionLifecycleMetrics,
     reloadExtension,
+    deactivateAllExtensions,
   };
 }

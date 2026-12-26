@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Droplets,
+  Eraser,
   EyeOff,
   Grid2x2,
   Highlighter,
@@ -58,6 +59,7 @@ type OverlayAnnotTool =
   | 'cover'
   | 'step'
   | 'text'
+  | 'eraser'
   | 'select';
 
 interface OverlayAnnotation {
@@ -73,6 +75,11 @@ interface OverlayAnnotation {
   text?: string;
   label?: string;
   fontSize?: number;
+  fontFamily?: string;
+  textBgColor?: string;
+  textBgOpacity?: number;
+  fillColor?: string;
+  fillOpacity?: number;
   strength?: number;
 }
 
@@ -84,8 +91,16 @@ interface InlineEditorState {
   value: string;
 }
 
-const SWATCH_COLORS = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#38bdf8', '#a855f7', '#ffffff', '#0f172a'] as const;
 const STROKE_SIZES = [2, 4, 7] as const;
+const TEXT_FONT_SIZES = [12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 60, 72] as const;
+const TEXT_FONT_FAMILIES = [
+  { labelZh: '系统默认', labelEn: 'System Sans', value: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif' },
+  { labelZh: '微软雅黑', labelEn: 'YaHei / PingFang', value: '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif' },
+  { labelZh: '衬线宋体', labelEn: 'Serif / Song', value: 'Georgia, "Songti SC", "SimSun", serif' },
+  { labelZh: '楷体', labelEn: 'KaiTi', value: '"KaiTi", "STKaiti", "Kaiti SC", serif' },
+  { labelZh: '等宽代码', labelEn: 'Monospace', value: 'ui-monospace, SFMono-Regular, Consolas, "Courier New", monospace' },
+] as const;
+const DEFAULT_FONT_FAMILY = TEXT_FONT_FAMILIES[0].value;
 
 function parseOverlayParams() {
   if (typeof window === 'undefined') {
@@ -255,9 +270,8 @@ function stepBadgeMetrics(ctx: CanvasRenderingContext2D, ann: OverlayAnnotation)
 function drawOverlayAnnotation(
   ctx: CanvasRenderingContext2D,
   ann: OverlayAnnotation,
-  opts?: { isSelected?: boolean; forExport?: boolean },
+  opts?: { forExport?: boolean },
 ) {
-  const isSelected = Boolean(opts?.isSelected);
   const forExport = Boolean(opts?.forExport);
 
   // `blur` and `mosaic` are applied natively by Rust directly on the captured desktop pixels
@@ -273,13 +287,53 @@ function drawOverlayAnnotation(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
+  if (ann.type === 'eraser') {
+    const pts = ann.points || [];
+    if (pts.length > 0) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = 'rgba(0,0,0,1)';
+      ctx.fillStyle = 'rgba(0,0,0,1)';
+      ctx.lineWidth = Math.max(4, ann.strokeWidth);
+      if (pts.length === 1) {
+        ctx.beginPath();
+        ctx.arc(pts[0].x, pts[0].y, Math.max(2, ann.strokeWidth / 2), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
   if (ann.type === 'rect') {
-    ctx.strokeRect(ann.x1, ann.y1, ann.x2 - ann.x1, ann.y2 - ann.y1);
+    const w = ann.x2 - ann.x1;
+    const h = ann.y2 - ann.y1;
+    if ((ann.fillOpacity ?? 0) > 0 && ann.fillColor) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, ann.fillOpacity ?? 0));
+      ctx.fillStyle = ann.fillColor;
+      ctx.fillRect(ann.x1, ann.y1, w, h);
+      ctx.restore();
+    }
+    ctx.strokeRect(ann.x1, ann.y1, w, h);
   } else if (ann.type === 'roundRect') {
     const w = ann.x2 - ann.x1;
     const h = ann.y2 - ann.y1;
     const r = Math.min(20, Math.max(8, Math.min(Math.abs(w), Math.abs(h)) * 0.22));
     drawRoundedRectPath(ctx, ann.x1, ann.y1, w, h, r);
+    if ((ann.fillOpacity ?? 0) > 0 && ann.fillColor) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, ann.fillOpacity ?? 0));
+      ctx.fillStyle = ann.fillColor;
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.stroke();
   } else if (ann.type === 'ellipse') {
     const cx = (ann.x1 + ann.x2) / 2;
@@ -289,6 +343,13 @@ function drawOverlayAnnotation(
     if (rx >= 0.5 && ry >= 0.5) {
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      if ((ann.fillOpacity ?? 0) > 0 && ann.fillColor) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, ann.fillOpacity ?? 0));
+        ctx.fillStyle = ann.fillColor;
+        ctx.fill();
+        ctx.restore();
+      }
       ctx.stroke();
     }
   } else if (ann.type === 'line') {
@@ -367,7 +428,7 @@ function drawOverlayAnnotation(
         ctx.restore();
         ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
       } else {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
         ctx.fillRect(rx, ry, rw, rh);
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
       }
@@ -375,13 +436,6 @@ function drawOverlayAnnotation(
       ctx.setLineDash([5, 3]);
       ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(0, rw - 1), Math.max(0, rh - 1));
       ctx.setLineDash([]);
-      if (rw >= 46 && rh >= 22) {
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(ann.type === 'blur' ? '模糊' : '马赛克', rx + rw / 2, ry + rh / 2);
-      }
     }
   } else if (ann.type === 'step') {
     const { label, radius, fontSize, pillW, pillH } = stepBadgeMetrics(ctx, ann);
@@ -412,48 +466,65 @@ function drawOverlayAnnotation(
     ctx.fillText(label, ann.x1, ann.y1 + 0.5);
   } else if (ann.type === 'text') {
     const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
-    ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
+    const fontFamily = ann.fontFamily || DEFAULT_FONT_FAMILY;
+    ctx.font = `600 ${fontSize}px ${fontFamily}`;
     ctx.textBaseline = 'top';
-    ctx.shadowColor = 'rgba(0,0,0,0.55)';
-    ctx.shadowBlur = 4;
-    ctx.fillText(ann.text || '', ann.x1, ann.y1);
-  }
-
-  if (isSelected) {
-    ctx.shadowColor = 'transparent';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([4, 3]);
-    if (ann.type === 'step') {
-      const { radius, pillW, pillH } = stepBadgeMetrics(ctx, ann);
-      ctx.strokeRect(ann.x1 - pillW / 2 - 4, ann.y1 - radius - 4, pillW + 8, pillH + 8);
-    } else if (ann.type === 'text') {
-      const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
-      ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
-      const tw = Math.max(24, ctx.measureText(ann.text || '').width);
-      ctx.strokeRect(ann.x1 - 4, ann.y1 - 3, tw + 8, fontSize + 6);
-    } else if ((ann.type === 'pen' || ann.type === 'highlighter') && ann.points && ann.points.length) {
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const p of ann.points) {
-        minX = Math.min(minX, p.x);
-        minY = Math.min(minY, p.y);
-        maxX = Math.max(maxX, p.x);
-        maxY = Math.max(maxY, p.y);
-      }
-      ctx.strokeRect(minX - 5, minY - 5, maxX - minX + 10, maxY - minY + 10);
-    } else {
-      const bx = Math.min(ann.x1, ann.x2);
-      const by = Math.min(ann.y1, ann.y2);
-      const bw = Math.abs(ann.x2 - ann.x1);
-      const bh = Math.abs(ann.y2 - ann.y1);
-      ctx.strokeRect(bx - 4, by - 4, bw + 8, bh + 8);
+    const content = ann.text || '';
+    if ((ann.textBgOpacity ?? 0) > 0 && ann.textBgColor && content) {
+      const padX = Math.max(5, Math.round(fontSize * 0.28));
+      const padY = Math.max(3, Math.round(fontSize * 0.16));
+      const tw = ctx.measureText(content).width;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, ann.textBgOpacity ?? 0));
+      ctx.fillStyle = ann.textBgColor;
+      drawRoundedRectPath(ctx, ann.x1 - padX, ann.y1 - padY, tw + padX * 2, fontSize * 1.2 + padY * 2, 5);
+      ctx.fill();
+      ctx.restore();
     }
-    ctx.setLineDash([]);
+    ctx.fillStyle = ann.color;
+    ctx.shadowColor = (ann.textBgOpacity ?? 0) > 0.35 ? 'transparent' : 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = (ann.textBgOpacity ?? 0) > 0.35 ? 0 : 4;
+    ctx.fillText(content, ann.x1, ann.y1);
   }
 
+  ctx.restore();
+}
+
+function drawAnnotationSelectionBox(ctx: CanvasRenderingContext2D, ann: OverlayAnnotation) {
+  if (ann.type === 'eraser') return;
+  ctx.save();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 3]);
+  if (ann.type === 'step') {
+    const { radius, pillW, pillH } = stepBadgeMetrics(ctx, ann);
+    ctx.strokeRect(ann.x1 - pillW / 2 - 4, ann.y1 - radius - 4, pillW + 8, pillH + 8);
+  } else if (ann.type === 'text') {
+    const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
+    const fontFamily = ann.fontFamily || DEFAULT_FONT_FAMILY;
+    ctx.font = `600 ${fontSize}px ${fontFamily}`;
+    const tw = Math.max(24, ctx.measureText(ann.text || '').width);
+    ctx.strokeRect(ann.x1 - 6, ann.y1 - 4, tw + 12, fontSize * 1.2 + 8);
+  } else if ((ann.type === 'pen' || ann.type === 'highlighter') && ann.points && ann.points.length) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of ann.points) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+    ctx.strokeRect(minX - 5, minY - 5, maxX - minX + 10, maxY - minY + 10);
+  } else {
+    const bx = Math.min(ann.x1, ann.x2);
+    const by = Math.min(ann.y1, ann.y2);
+    const bw = Math.abs(ann.x2 - ann.x1);
+    const bh = Math.abs(ann.y2 - ann.y1);
+    ctx.strokeRect(bx - 4, by - 4, bw + 8, bh + 8);
+  }
+  ctx.setLineDash([]);
   ctx.restore();
 }
 
@@ -463,6 +534,7 @@ function hitTestOverlayAnnotation(
   px: number,
   py: number,
 ): boolean {
+  if (ann.type === 'eraser') return false;
   if (ann.type === 'step') {
     const r = Math.max(13, ann.strokeWidth * 3 + 7);
     let halfW = r;
@@ -473,14 +545,15 @@ function hitTestOverlayAnnotation(
   }
   if (ann.type === 'text') {
     const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
+    const fontFamily = ann.fontFamily || DEFAULT_FONT_FAMILY;
     let w = (ann.text?.length || 1) * fontSize * 0.68;
     if (ctx) {
       ctx.save();
-      ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
+      ctx.font = `600 ${fontSize}px ${fontFamily}`;
       w = Math.max(24, ctx.measureText(ann.text || '').width);
       ctx.restore();
     }
-    return px >= ann.x1 - 5 && px <= ann.x1 + w + 5 && py >= ann.y1 - 4 && py <= ann.y1 + fontSize + 5;
+    return px >= ann.x1 - 6 && px <= ann.x1 + w + 6 && py >= ann.y1 - 4 && py <= ann.y1 + fontSize * 1.25 + 6;
   }
   if (ann.type === 'pen' || ann.type === 'highlighter') {
     return (ann.points || []).some((p) => Math.hypot(px - p.x, py - p.y) <= Math.max(10, ann.strokeWidth + 6));
@@ -493,7 +566,7 @@ function hitTestOverlayAnnotation(
 }
 
 function translateOverlayAnnotation(ann: OverlayAnnotation, dx: number, dy: number): OverlayAnnotation {
-  if ((ann.type === 'pen' || ann.type === 'highlighter') && ann.points) {
+  if ((ann.type === 'pen' || ann.type === 'highlighter' || ann.type === 'eraser') && ann.points) {
     return {
       ...ann,
       points: ann.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
@@ -526,6 +599,7 @@ export function ScreenOverlayWindow() {
   const isZh = cfg.locale === 'zh-CN';
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const annotLayerRef = useRef<HTMLCanvasElement | null>(null);
   const inlineInputRef = useRef<HTMLInputElement | null>(null);
 
   const [selection, setSelection] = useState<OverlayRect | null>(null);
@@ -537,6 +611,14 @@ export function ScreenOverlayWindow() {
   const [activeTool, setActiveTool] = useState<OverlayAnnotTool | null>(null);
   const [color, setColor] = useState<string>(cfg.defaultColor);
   const [coverColor, setCoverColor] = useState<string>(cfg.coverColor);
+  const [shapeFillColor, setShapeFillColor] = useState<string>('#38bdf8');
+  const [shapeFillOpacity, setShapeFillOpacity] = useState<number>(0);
+  const [textFontFamily, setTextFontFamily] = useState<string>(DEFAULT_FONT_FAMILY);
+  const [textFontSize, setTextFontSize] = useState<number>(20);
+  const [textBgColor, setTextBgColor] = useState<string>('#0f172a');
+  const [textBgOpacity, setTextBgOpacity] = useState<number>(0);
+  const [eraserSize, setEraserSize] = useState<number>(22);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState<boolean>(false);
   const [strokeWidth, setStrokeWidth] = useState<number>(cfg.defaultStrokeWidth);
   const [effectStrength, setEffectStrength] = useState<number>(cfg.blurStrength);
   const [stepValue, setStepValue] = useState<string>('1');
@@ -625,7 +707,10 @@ export function ScreenOverlayWindow() {
             x2: current.x,
             y2: current.y,
             text: val,
-            fontSize: Math.max(16, strokeWidth * 4 + 10),
+            fontSize: textFontSize,
+            fontFamily: textFontFamily,
+            textBgColor,
+            textBgOpacity,
           };
           setAnnotations((prev) => [...prev, newAnn]);
           setRedoStack([]);
@@ -648,7 +733,7 @@ export function ScreenOverlayWindow() {
       }
       return null;
     });
-  }, [color, strokeWidth]);
+  }, [color, strokeWidth, textBgColor, textBgOpacity, textFontFamily, textFontSize]);
 
   const handleUndo = useCallback(() => {
     setAnnotations((prev) => {
@@ -709,7 +794,7 @@ export function ScreenOverlayWindow() {
               strength: ann.strength || (ann.type === 'blur' ? cfg.blurStrength : cfg.mosaicBlockSize),
             });
           }
-        } else {
+        } else if (ann.type !== 'eraser') {
           hasRasterAnnotations = true;
         }
       }
@@ -727,7 +812,7 @@ export function ScreenOverlayWindow() {
           octx.scale(outW / localBounds.width, outH / localBounds.height);
           octx.translate(-localBounds.x, -localBounds.y);
           for (const ann of items) {
-            drawOverlayAnnotation(octx, ann, { isSelected: false, forExport: true });
+            drawOverlayAnnotation(octx, ann, { forExport: true });
           }
           octx.restore();
           overlayDataUrl = off.toDataURL('image/png');
@@ -761,7 +846,10 @@ export function ScreenOverlayWindow() {
               x2: inlineEditor.x,
               y2: inlineEditor.y,
               text: val,
-              fontSize: Math.max(16, strokeWidth * 4 + 10),
+              fontSize: textFontSize,
+              fontFamily: textFontFamily,
+              textBgColor,
+              textBgOpacity,
             },
           ];
         } else if (inlineEditor.mode === 'edit-text' && inlineEditor.targetId && val) {
@@ -817,6 +905,10 @@ export function ScreenOverlayWindow() {
       inlineEditor,
       selection,
       strokeWidth,
+      textBgColor,
+      textBgOpacity,
+      textFontFamily,
+      textFontSize,
     ],
   );
 
@@ -833,7 +925,9 @@ export function ScreenOverlayWindow() {
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (inlineEditor) {
+        if (clearConfirmOpen) {
+          setClearConfirmOpen(false);
+        } else if (inlineEditor) {
           setInlineEditor(null);
         } else if (activeTool) {
           setActiveTool(null);
@@ -843,6 +937,8 @@ export function ScreenOverlayWindow() {
         }
         return;
       }
+
+      if (clearConfirmOpen) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && cfg.mode === 'capture') {
         e.preventDefault();
@@ -897,6 +993,7 @@ export function ScreenOverlayWindow() {
     annotations.length,
     cfg.defaultAction,
     cfg.mode,
+    clearConfirmOpen,
     handleCancel,
     handleConfirm,
     handleRedo,
@@ -905,16 +1002,18 @@ export function ScreenOverlayWindow() {
     selectedAnnId,
   ]);
 
-  // Repaint dimmed mask, clear selection hole, live annotations, crosshairs, and resize handles
+  // Repaint dimmed mask, clear selection hole, live annotations (with partial-erase raster layer), crosshairs, and resize handles
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const vw = window.innerWidth || cfg.dw;
     const vh = window.innerHeight || cfg.dh;
-    if (canvas.width !== Math.round(vw * dpr) || canvas.height !== Math.round(vh * dpr)) {
-      canvas.width = Math.round(vw * dpr);
-      canvas.height = Math.round(vh * dpr);
+    const targetW = Math.round(vw * dpr);
+    const targetH = Math.round(vh * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -957,21 +1056,92 @@ export function ScreenOverlayWindow() {
         ctx.fillRect(rx, ry, rw, rh);
       }
 
-      // Draw live annotations clipped neatly inside the selected region
+      // Draw live annotations clipped neatly inside the selected region.
+      // Raster annotations + eraser strokes render onto an offscreen layer so partial erasing
+      // (`destination-out`) cleanly carves shapes/strokes without punching through the selection UI.
       if (annotations.length > 0 || draftAnn) {
+        const allItems = draftAnn ? [...annotations, draftAnn] : annotations;
+
         ctx.save();
         ctx.beginPath();
         ctx.rect(rx, ry, rw, rh);
         ctx.clip();
-        for (const ann of annotations) {
-          drawOverlayAnnotation(ctx, ann, {
-            isSelected: activeTool === 'select' && ann.id === selectedAnnId,
-            forExport: false,
-          });
+
+        // 1. Effect previews (blur / mosaic)
+        for (const ann of allItems) {
+          if (ann.type === 'blur' || ann.type === 'mosaic') {
+            drawOverlayAnnotation(ctx, ann, { forExport: false });
+          }
         }
-        if (draftAnn) {
-          drawOverlayAnnotation(ctx, draftAnn, { isSelected: false, forExport: false });
+
+        // 2. Raster annotations + partial eraser strokes on dedicated offscreen layer
+        let layer = annotLayerRef.current;
+        if (!layer) {
+          layer = document.createElement('canvas');
+          annotLayerRef.current = layer;
         }
+        if (layer.width !== targetW || layer.height !== targetH) {
+          layer.width = targetW;
+          layer.height = targetH;
+        }
+        const lctx = layer.getContext('2d');
+        if (lctx) {
+          lctx.save();
+          lctx.setTransform(1, 0, 0, 1, 0, 0);
+          lctx.clearRect(0, 0, targetW, targetH);
+          lctx.scale(dpr, dpr);
+          for (const ann of allItems) {
+            if (ann.type !== 'blur' && ann.type !== 'mosaic') {
+              drawOverlayAnnotation(lctx, ann, { forExport: false });
+            }
+          }
+          lctx.restore();
+          ctx.drawImage(layer, 0, 0, targetW, targetH, 0, 0, vw, vh);
+        }
+
+        // 3. Selection highlight outline
+        if (activeTool === 'select' && selectedAnnId) {
+          const selItem = annotations.find((a) => a.id === selectedAnnId);
+          if (selItem) {
+            drawAnnotationSelectionBox(ctx, selItem);
+          }
+        }
+
+        // 4. Live circular eraser cursor preview
+        if (
+          activeTool === 'eraser' &&
+          cursor &&
+          cursor.x >= rx &&
+          cursor.x <= rx + rw &&
+          cursor.y >= ry &&
+          cursor.y <= ry + rh
+        ) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cursor.x, cursor.y, Math.max(3, eraserSize / 2), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255,255,255,0.16)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      } else if (
+        activeTool === 'eraser' &&
+        cursor &&
+        cursor.x >= rx &&
+        cursor.x <= rx + rw &&
+        cursor.y >= ry &&
+        cursor.y <= ry + rh
+      ) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cursor.x, cursor.y, Math.max(3, eraserSize / 2), 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -1017,7 +1187,7 @@ export function ScreenOverlayWindow() {
     }
 
     ctx.restore();
-  }, [activeTool, annotations, cfg.dh, cfg.dw, cfg.maskKind, cfg.maskOpacity, cfg.mode, cursor, draftAnn, selectedAnnId, selection]);
+  }, [activeTool, annotations, cfg.dh, cfg.dw, cfg.maskKind, cfg.maskOpacity, cfg.mode, cursor, draftAnn, eraserSize, selectedAnnId, selection]);
 
   const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (e.button === 2) {
@@ -1123,17 +1293,21 @@ export function ScreenOverlayWindow() {
           return;
         }
 
-        // Shape / Arrow / Line / Pen / Highlighter / Blur / Mosaic / Cover drag-to-draw
+        // Shape / Arrow / Line / Pen / Highlighter / Eraser / Blur / Mosaic / Cover drag-to-draw
+        const isShapeTool = activeTool === 'rect' || activeTool === 'roundRect' || activeTool === 'ellipse';
+        const isFreehand = activeTool === 'pen' || activeTool === 'highlighter' || activeTool === 'eraser';
         const newDraft: OverlayAnnotation = {
           id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           type: activeTool,
           color: activeTool === 'cover' ? coverColor : color,
-          strokeWidth,
+          strokeWidth: activeTool === 'eraser' ? eraserSize : strokeWidth,
           x1: px,
           y1: py,
           x2: px,
           y2: py,
-          points: activeTool === 'pen' || activeTool === 'highlighter' ? [{ x: px, y: py }] : undefined,
+          points: isFreehand ? [{ x: px, y: py }] : undefined,
+          fillColor: isShapeTool ? shapeFillColor : undefined,
+          fillOpacity: isShapeTool ? shapeFillOpacity : undefined,
           strength:
             activeTool === 'blur'
               ? effectStrength
@@ -1215,7 +1389,7 @@ export function ScreenOverlayWindow() {
             ny = cur.y1 + Math.sin(angle) * dist;
           }
         }
-        if (cur.type === 'pen' || cur.type === 'highlighter') {
+        if (cur.type === 'pen' || cur.type === 'highlighter' || cur.type === 'eraser') {
           const pts = cur.points ? [...cur.points, { x: px, y: py }] : [{ x: px, y: py }];
           const updated = { ...cur, points: pts };
           ad.draft = updated;
@@ -1239,6 +1413,8 @@ export function ScreenOverlayWindow() {
           setHoverCursor('move');
         } else if (activeTool === 'text') {
           setHoverCursor('text');
+        } else if (activeTool === 'eraser') {
+          setHoverCursor('none');
         } else {
           setHoverCursor('crosshair');
         }
@@ -1294,13 +1470,17 @@ export function ScreenOverlayWindow() {
         const cur = ad.draft;
         setDraftAnn(null);
         const valid =
-          cur.type === 'pen' || cur.type === 'highlighter'
-            ? (cur.points?.length || 0) >= 2
-            : Math.hypot(cur.x2 - cur.x1, cur.y2 - cur.y1) >= 4;
+          cur.type === 'eraser'
+            ? (cur.points?.length || 0) >= 1
+            : cur.type === 'pen' || cur.type === 'highlighter'
+              ? (cur.points?.length || 0) >= 2
+              : Math.hypot(cur.x2 - cur.x1, cur.y2 - cur.y1) >= 4;
         if (valid) {
           setAnnotations((prev) => [...prev, cur]);
           setRedoStack([]);
-          setSelectedAnnId(cur.id);
+          if (cur.type !== 'eraser') {
+            setSelectedAnnId(cur.id);
+          }
         }
       }
       return;
@@ -1374,8 +1554,8 @@ export function ScreenOverlayWindow() {
   // Compute toolbar anchor cleanly inside viewport bounds
   const showToolbar = Boolean(selection && selection.w >= 8 && selection.h >= 8 && !dragging);
   const showStyleBar = cfg.mode === 'capture';
-  const toolbarWidth = cfg.mode === 'capture' ? 860 : cfg.mode === 'record' ? 344 : 260;
-  const toolbarEstHeight = showStyleBar ? 84 : 44;
+  const toolbarWidth = cfg.mode === 'capture' ? 910 : cfg.mode === 'record' ? 344 : 260;
+  const toolbarEstHeight = showStyleBar ? 92 : 44;
   const toolbarLeft = selection
     ? Math.max(
         10,
@@ -1562,8 +1742,16 @@ export function ScreenOverlayWindow() {
                   ? '输入标注文字，回车确认'
                   : 'Type text, Enter to confirm'
             }
-            style={{ color: inlineEditor.mode === 'edit-step' ? '#ffffff' : color }}
-            className="w-44 bg-transparent text-sm font-semibold outline-none placeholder:text-slate-400 placeholder:font-normal px-1"
+            style={{
+              color: inlineEditor.mode === 'edit-step' ? '#ffffff' : color,
+              fontFamily: inlineEditor.mode === 'edit-step' ? undefined : textFontFamily,
+              fontSize: inlineEditor.mode === 'edit-step' ? undefined : `${Math.min(28, Math.max(12, textFontSize))}px`,
+              backgroundColor:
+                inlineEditor.mode === 'edit-step' || textBgOpacity <= 0
+                  ? 'transparent'
+                  : textBgColor,
+            }}
+            className="w-52 rounded text-sm font-semibold outline-none placeholder:text-slate-400 placeholder:font-normal px-1.5 py-0.5"
           />
           <button
             type="button"
@@ -1701,6 +1889,20 @@ export function ScreenOverlayWindow() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => toggleTool('eraser')}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (annotations.length > 0) {
+                      setClearConfirmOpen(true);
+                    }
+                  }}
+                  className={toolBtnClass('eraser')}
+                  title={isZh ? '橡皮擦（支持局部擦除形状/笔画；双击清空所有标注）' : 'Eraser (partial erase; double-click to clear all)'}
+                >
+                  <Eraser className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => toggleTool('select')}
                   className={toolBtnClass('select')}
                   title={isZh ? '移动 / 选中标注（Delete 删除）' : 'Move / Select'}
@@ -1731,7 +1933,9 @@ export function ScreenOverlayWindow() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleClearAnnotations}
+                  onClick={() => {
+                    if (annotations.length > 0) setClearConfirmOpen(true);
+                  }}
                   disabled={annotations.length === 0}
                   className="inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-200 hover:bg-red-500/20 hover:text-red-300 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
                   title={isZh ? '清空标注' : 'Clear Annotations'}
@@ -1865,72 +2069,197 @@ export function ScreenOverlayWindow() {
             </button>
           </div>
 
-          {/* Style sub-bar: immediately visible in capture mode so mask annotation is effortless */}
+          {/* Style sub-bar: color pickers, shape fill+opacity, text font/size/bg, eraser size */}
           {showStyleBar && (
             <div className="self-start flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/15 bg-[#151922]/95 text-white text-xs shadow-xl backdrop-blur-md">
-              {/* Stroke / Badge Size */}
-              <div className="flex items-center gap-1">
-                {STROKE_SIZES.map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => setStrokeWidth(sz)}
-                    className={`w-6 h-6 rounded flex items-center justify-center cursor-pointer transition-colors ${
-                      strokeWidth === sz ? 'bg-sky-500/30 ring-1 ring-sky-400' : 'hover:bg-white/10'
-                    }`}
-                    title={isZh ? `线宽 / 大小 ${sz}` : `Size ${sz}`}
+              {/* Stroke / Badge Size (hidden for text & eraser where dedicated size controls apply) */}
+              {activeTool !== 'text' && activeTool !== 'eraser' && (
+                <>
+                  <div className="flex items-center gap-1">
+                    {STROKE_SIZES.map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => setStrokeWidth(sz)}
+                        className={`w-6 h-6 rounded flex items-center justify-center cursor-pointer transition-colors ${
+                          strokeWidth === sz ? 'bg-sky-500/30 ring-1 ring-sky-400' : 'hover:bg-white/10'
+                        }`}
+                        title={isZh ? `线宽 / 大小 ${sz}` : `Size ${sz}`}
+                      >
+                        <span
+                          className="rounded-full bg-white block"
+                          style={{ width: `${sz + 4}px`, height: `${sz + 4}px` }}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="w-px h-4 bg-white/15" />
+                </>
+              )}
+
+              {/* Main Color Picker (border / stroke / text / badge / cover) */}
+              {activeTool !== 'blur' && activeTool !== 'mosaic' && activeTool !== 'eraser' && (
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                  <span className="text-[11px] text-slate-300">
+                    {activeTool === 'cover'
+                      ? isZh ? '遮挡色' : 'Cover'
+                      : activeTool === 'text'
+                        ? isZh ? '文字色' : 'Color'
+                        : isZh ? '颜色' : 'Color'}
+                  </span>
+                  <span
+                    className="relative w-5 h-5 rounded border border-white/30 overflow-hidden inline-block shrink-0"
+                    style={{ backgroundColor: activeTool === 'cover' ? coverColor : color }}
                   >
-                    <span
-                      className="rounded-full bg-white block"
-                      style={{ width: `${sz + 4}px`, height: `${sz + 4}px` }}
-                    />
-                  </button>
-                ))}
-              </div>
-
-              <div className="w-px h-4 bg-white/15" />
-
-              {/* Color Swatches (applies to coverColor when cover tool is active) */}
-              <div className="flex items-center gap-1.5">
-                {SWATCH_COLORS.map((sw) => {
-                  const activeSwatch = activeTool === 'cover' ? coverColor === sw : color === sw;
-                  return (
-                    <button
-                      key={sw}
-                      type="button"
-                      onClick={() => {
-                        if (activeTool === 'cover') setCoverColor(sw);
-                        else setColor(sw);
+                    <input
+                      type="color"
+                      value={activeTool === 'cover' ? coverColor : color}
+                      onChange={(e) => {
+                        if (activeTool === 'cover') setCoverColor(e.target.value);
+                        else setColor(e.target.value);
                       }}
-                      className={`w-4 h-4 rounded-full cursor-pointer transition-transform border border-white/25 ${
-                        activeSwatch ? 'scale-125 ring-2 ring-white ring-offset-1 ring-offset-[#151922]' : 'hover:scale-110'
-                      }`}
-                      style={{ backgroundColor: sw }}
-                      title={sw}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                     />
-                  );
-                })}
-              </div>
+                  </span>
+                </label>
+              )}
 
-              {/* Tool-specific controls */}
-              {(activeTool === 'blur' || activeTool === 'mosaic') && (
+              {/* Shape Fill Background & Opacity (rect, roundRect, ellipse) */}
+              {(activeTool === 'rect' || activeTool === 'roundRect' || activeTool === 'ellipse') && (
                 <>
                   <div className="w-px h-4 bg-white/15" />
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-slate-300">
-                      {activeTool === 'blur' ? (isZh ? '模糊度' : 'Blur') : isZh ? '块大小' : 'Block'}
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <span className="text-[11px] text-slate-300">{isZh ? '背景色' : 'Fill'}</span>
+                    <span
+                      className="relative w-5 h-5 rounded border border-white/30 overflow-hidden inline-block shrink-0"
+                      style={{ backgroundColor: shapeFillColor }}
+                    >
+                      <input
+                        type="color"
+                        value={shapeFillColor}
+                        onChange={(e) => {
+                          setShapeFillColor(e.target.value);
+                          if (shapeFillOpacity === 0) setShapeFillOpacity(0.35);
+                        }}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
                     </span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-300">{isZh ? '透明度' : 'Opacity'}</span>
                     <input
                       type="range"
-                      min={6}
-                      max={32}
-                      value={effectStrength}
-                      onChange={(e) => setEffectStrength(Number(e.target.value))}
+                      min={0}
+                      max={100}
+                      value={Math.round(shapeFillOpacity * 100)}
+                      onChange={(e) => setShapeFillOpacity(Number(e.target.value) / 100)}
                       className="w-20 accent-sky-400 cursor-pointer"
                     />
-                    <span className="font-mono text-[11px] text-sky-300 w-6">{effectStrength}</span>
+                    <span className="font-mono text-[11px] text-sky-300 w-8">
+                      {Math.round(shapeFillOpacity * 100)}%
+                    </span>
                   </div>
                 </>
+              )}
+
+              {/* Text Controls: Font Family, Font Size, Background Color & Opacity */}
+              {activeTool === 'text' && (
+                <>
+                  <div className="w-px h-4 bg-white/15" />
+                  <select
+                    value={textFontFamily}
+                    onChange={(e) => setTextFontFamily(e.target.value)}
+                    className="h-6 px-1.5 rounded bg-black/45 border border-white/20 text-[11px] text-white outline-none cursor-pointer"
+                    title={isZh ? '字体' : 'Font Family'}
+                  >
+                    {TEXT_FONT_FAMILIES.map((f) => (
+                      <option key={f.value} value={f.value} className="bg-[#151922] text-white">
+                        {isZh ? f.labelZh : f.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={textFontSize}
+                    onChange={(e) => setTextFontSize(Number(e.target.value))}
+                    className="h-6 px-1.5 rounded bg-black/45 border border-white/20 text-[11px] text-white font-mono outline-none cursor-pointer"
+                    title={isZh ? '字号' : 'Font Size'}
+                  >
+                    {TEXT_FONT_SIZES.map((sz) => (
+                      <option key={sz} value={sz} className="bg-[#151922] text-white">
+                        {sz}px
+                      </option>
+                    ))}
+                  </select>
+                  <div className="w-px h-4 bg-white/15" />
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <span className="text-[11px] text-slate-300">{isZh ? '背景色' : 'Bg'}</span>
+                    <span
+                      className="relative w-5 h-5 rounded border border-white/30 overflow-hidden inline-block shrink-0"
+                      style={{ backgroundColor: textBgColor }}
+                    >
+                      <input
+                        type="color"
+                        value={textBgColor}
+                        onChange={(e) => {
+                          setTextBgColor(e.target.value);
+                          if (textBgOpacity === 0) setTextBgOpacity(0.75);
+                        }}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-300">{isZh ? '透明' : 'Alpha'}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(textBgOpacity * 100)}
+                      onChange={(e) => setTextBgOpacity(Number(e.target.value) / 100)}
+                      className="w-16 accent-sky-400 cursor-pointer"
+                    />
+                    <span className="font-mono text-[11px] text-sky-300 w-8">
+                      {Math.round(textBgOpacity * 100)}%
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {/* Eraser Size & Double-Click Clear Hint */}
+              {activeTool === 'eraser' && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-300">{isZh ? '橡皮大小' : 'Eraser Size'}</span>
+                  <input
+                    type="range"
+                    min={8}
+                    max={64}
+                    value={eraserSize}
+                    onChange={(e) => setEraserSize(Number(e.target.value))}
+                    className="w-24 accent-sky-400 cursor-pointer"
+                  />
+                  <span className="font-mono text-[11px] text-sky-300 w-8">{eraserSize}px</span>
+                  <span className="text-[11px] text-slate-400">
+                    {isZh ? '· 双击橡皮擦可一键清空所有标注' : '· Double-click eraser to clear all'}
+                  </span>
+                </div>
+              )}
+
+              {/* Blur / Mosaic strength */}
+              {(activeTool === 'blur' || activeTool === 'mosaic') && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-slate-300">
+                    {activeTool === 'blur' ? (isZh ? '模糊度' : 'Blur') : isZh ? '块大小' : 'Block'}
+                  </span>
+                  <input
+                    type="range"
+                    min={6}
+                    max={32}
+                    value={effectStrength}
+                    onChange={(e) => setEffectStrength(Number(e.target.value))}
+                    className="w-20 accent-sky-400 cursor-pointer"
+                  />
+                  <span className="font-mono text-[11px] text-sky-300 w-6">{effectStrength}</span>
+                </div>
               )}
 
               {activeTool === 'step' && (
@@ -1980,6 +2309,44 @@ export function ScreenOverlayWindow() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* In-app Confirmation Modal for Clearing All Annotations (double-click Eraser / Clear button) */}
+      {clearConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px]"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="w-[320px] rounded-xl border border-white/15 bg-[#161a24] p-4 text-white shadow-2xl">
+            <div className="text-sm font-semibold text-white">
+              {isZh ? '确认清空所有标注？' : 'Clear all annotations?'}
+            </div>
+            <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
+              {isZh
+                ? `当前共有 ${annotations.length} 项标注，清空后可通过 Ctrl+Z 撤销恢复。`
+                : `This will clear ${annotations.length} annotations. You can undo with Ctrl+Z.`}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setClearConfirmOpen(false)}
+                className="px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs text-slate-200 cursor-pointer transition-colors"
+              >
+                {isZh ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleClearAnnotations();
+                  setClearConfirmOpen(false);
+                }}
+                className="px-3 py-1.5 rounded-md bg-red-500 hover:bg-red-400 text-xs font-semibold text-white cursor-pointer transition-colors"
+              >
+                {isZh ? '确认清空' : 'Clear All'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -2082,12 +2449,8 @@ export function RecordingFrameWindow() {
                     'repeating-conic-gradient(rgba(15,23,42,0.55) 0% 25%, rgba(148,163,184,0.45) 0% 50%)',
                   backgroundSize: `${Math.max(8, Math.min(24, m.strength || 14))}px ${Math.max(8, Math.min(24, m.strength || 14))}px`,
                 }}
-                className="absolute border border-dashed border-amber-300/85 flex items-center justify-center"
-              >
-                <span className="px-1 py-0.5 rounded bg-black/55 text-[10px] font-medium text-amber-200">
-                  {m.label || '马赛克'}
-                </span>
-              </div>
+                className="absolute border border-dashed border-amber-300/85"
+              />
             );
           }
           return (
@@ -2098,15 +2461,11 @@ export function RecordingFrameWindow() {
                 top,
                 width,
                 height,
-                backgroundColor: 'rgba(15, 23, 42, 0.28)',
+                backgroundColor: 'rgba(15, 23, 42, 0.24)',
                 backdropFilter: `blur(${Math.max(4, Math.min(28, m.strength || 14))}px)`,
               }}
-              className="absolute border border-dashed border-sky-300/85 flex items-center justify-center"
-            >
-              <span className="px-1 py-0.5 rounded bg-black/50 text-[10px] font-medium text-sky-200">
-                {m.label || '模糊'}
-              </span>
-            </div>
+              className="absolute border border-dashed border-sky-300/85"
+            />
           );
         })}
       </div>
