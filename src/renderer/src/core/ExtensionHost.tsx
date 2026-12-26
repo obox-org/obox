@@ -759,12 +759,36 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     const unsubChildClosed = electronBridge.onChildWindowClosed((windowId) => {
       oboxRuntime.notifyNativeChildClosed(windowId);
     });
+    const unsubFloatingCmd = electronBridge.onFloatingCommandRequest((req) => {
+      void Promise.resolve(
+        req.arg === undefined
+          ? oboxApi.commands.executeCommand(req.commandId)
+          : oboxApi.commands.executeCommand(req.commandId, req.arg),
+      )
+        .then((result) =>
+          electronBridge.replyFloatingCommandResult({
+            windowId: req.windowId,
+            requestId: req.requestId,
+            ok: true,
+            result,
+          }),
+        )
+        .catch((err) =>
+          electronBridge.replyFloatingCommandResult({
+            windowId: req.windowId,
+            requestId: req.requestId,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+    });
     const unsubNotifAction = electronBridge.onNotificationAction((event) => {
       oboxRuntime.notifyNotificationAction(event);
     });
     return () => {
       disposables.forEach((d) => d.dispose());
       unsubChildClosed();
+      unsubFloatingCmd();
       unsubNotifAction();
     };
   }, [electronBridge, oboxApi, oboxRuntime]);

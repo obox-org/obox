@@ -99,6 +99,51 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
       hardwareAccelerationActive: Boolean(deps.isHardwareAccelerationActive?.()),
     };
   });
+
+  ipcMain.handle('window:get-bounds', (event) => {
+    const win = targetWindow(event);
+    if (!win || win.isDestroyed()) return null;
+    const b = win.getBounds();
+    const center = { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+    const disp =
+      deps.screen?.getDisplayNearestPoint?.(center) ?? deps.screen?.getPrimaryDisplay?.();
+    const wa = disp?.workArea ?? disp?.bounds ?? { x: 0, y: 0, width: 1920, height: 1080 };
+    return {
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: b.height,
+      workArea: { x: wa.x, y: wa.y, width: wa.width, height: wa.height },
+    };
+  });
+
+  ipcMain.handle('window:set-bounds', (event, rawBounds) => {
+    const win = targetWindow(event);
+    if (!win || win.isDestroyed()) return false;
+    const input = asRecord<{ x?: unknown; y?: unknown; width?: unknown; height?: unknown }>(
+      rawBounds,
+    );
+    const cur = win.getBounds();
+    const x =
+      typeof input.x === 'number' && Number.isFinite(input.x) ? Math.round(input.x) : cur.x;
+    const y =
+      typeof input.y === 'number' && Number.isFinite(input.y) ? Math.round(input.y) : cur.y;
+    const width =
+      typeof input.width === 'number' && Number.isFinite(input.width)
+        ? Math.max(48, Math.min(3840, Math.round(input.width)))
+        : cur.width;
+    const height =
+      typeof input.height === 'number' && Number.isFinite(input.height)
+        ? Math.max(48, Math.min(2160, Math.round(input.height)))
+        : cur.height;
+    if (typeof win.setBounds === 'function') {
+      win.setBounds({ x, y, width, height }, false);
+    } else {
+      win.setPosition(x, y, false);
+      win.setSize(width, height, false);
+    }
+    return true;
+  });
 }
 
 function registerChildWindowHandlers(deps: RegisterIpcDeps): void {
@@ -129,6 +174,22 @@ function registerChildWindowHandlers(deps: RegisterIpcDeps): void {
     return childManager.postMessage(payload.id || '', payload.message);
   });
   ipcMain.handle('window:list-children', () => childManager.list());
+  ipcMain.handle('window:floating-exec-command-reply', (_event, rawPayload) => {
+    const payload = asRecord<{
+      windowId?: string;
+      requestId?: string;
+      ok?: boolean;
+      result?: unknown;
+      error?: string;
+    }>(rawPayload);
+    if (!payload.windowId || !payload.requestId) return false;
+    return childManager.replyFloatingCommand(String(payload.windowId), {
+      requestId: String(payload.requestId),
+      ok: Boolean(payload.ok),
+      result: payload.result,
+      error: typeof payload.error === 'string' ? payload.error : undefined,
+    });
+  });
 }
 
 function registerNotificationHandlers(deps: RegisterIpcDeps): void {

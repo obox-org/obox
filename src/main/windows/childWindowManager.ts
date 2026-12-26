@@ -288,6 +288,23 @@ export function createChildWindowManager(deps: {
           child.unref();
 
           floatingProcesses.set(windowId, child);
+          child.on('message', (rawMsg: unknown) => {
+            if (!rawMsg || typeof rawMsg !== 'object') return;
+            const msg = rawMsg as {
+              type?: string;
+              requestId?: string;
+              commandId?: string;
+              arg?: unknown;
+            };
+            if (msg.type === 'execute-host-command' && msg.requestId && msg.commandId) {
+              deps.getMainWindow()?.webContents.send('window:floating-exec-command', {
+                windowId,
+                requestId: String(msg.requestId),
+                commandId: String(msg.commandId),
+                arg: msg.arg,
+              });
+            }
+          });
           child.on('exit', () => {
             if (floatingProcesses.get(windowId) === child) {
               floatingProcesses.delete(windowId);
@@ -327,30 +344,36 @@ export function createChildWindowManager(deps: {
       const desiredTitle = (opts.title || opts.appId || 'obox').trim();
       const resolvedIcon = resolveWindowIcon(opts.iconDataUrl);
 
-      const canRecycle = !opts.modal && !opts.frame && !opts.url && !opts.html;
+      const canRecycle = !opts.modal && !opts.frame && !opts.transparent && !opts.url && !opts.html;
       let child = canRecycle ? takePooledWindow(windowId, opts) : null;
       const fromPool = Boolean(child);
 
       if (!child) {
         const mainWindow = deps.getMainWindow();
+        const isTransparent = Boolean(opts.transparent);
+        const useFrame = isTransparent ? false : (opts.frame ?? false);
         child = new deps.BrowserWindow({
           title: desiredTitle,
           ...(resolvedIcon ? { icon: resolvedIcon } : {}),
           width: opts.width ?? 860,
           height: opts.height ?? 600,
-          minWidth: opts.minWidth ?? 360,
-          minHeight: opts.minHeight ?? 240,
+          minWidth: opts.minWidth ?? (isTransparent ? 48 : 360),
+          minHeight: opts.minHeight ?? (isTransparent ? 48 : 240),
           ...(typeof opts.x === 'number' ? { x: opts.x } : {}),
           ...(typeof opts.y === 'number' ? { y: opts.y } : {}),
-          resizable: opts.resizable ?? true,
+          resizable: isTransparent ? (opts.resizable ?? false) : (opts.resizable ?? true),
           alwaysOnTop: Boolean(opts.alwaysOnTop),
           modal: Boolean(opts.modal),
           parent: opts.modal && mainWindow ? mainWindow : undefined,
-          frame: opts.frame ?? false,
-          ...(process.platform === 'darwin' && !(opts.frame ?? false)
-            ? { titleBarStyle: 'hidden' }
-            : {}),
-          backgroundColor: '#121417',
+          frame: useFrame,
+          ...(isTransparent ? { transparent: true } : {}),
+          ...(typeof opts.hasShadow === 'boolean'
+            ? { hasShadow: opts.hasShadow }
+            : isTransparent
+              ? { hasShadow: false }
+              : {}),
+          ...(process.platform === 'darwin' && !useFrame ? { titleBarStyle: 'hidden' } : {}),
+          backgroundColor: isTransparent ? '#00000000' : '#121417',
           webPreferences: {
             preload: deps.preloadPath,
             contextIsolation: true,
@@ -520,6 +543,21 @@ export function createChildWindowManager(deps: {
       for (const proc of floatingProcesses.values()) {
         sendControlMessage(proc, { type: 'broadcast', channel, payload });
       }
+    },
+
+    replyFloatingCommand(
+      windowId: string,
+      payload: { requestId: string; ok: boolean; result?: unknown; error?: string },
+    ): boolean {
+      const proc = floatingProcesses.get(windowId);
+      if (!proc) return false;
+      return sendControlMessage(proc, {
+        type: 'execute-host-command-reply',
+        requestId: payload.requestId,
+        ok: payload.ok,
+        result: payload.result,
+        error: payload.error,
+      });
     },
 
     list(): string[] {

@@ -701,21 +701,29 @@ async function bootstrapFloatingWindowProcess(
     }
   }
 
+  const isTransparentFloating = Boolean(floatingOpts.transparent);
+  const useFloatingFrame = isTransparentFloating ? false : (floatingOpts.frame ?? false);
   floatingWin = new BrowserWindow({
     title: desiredFloatingTitle,
     width: floatingOpts.width ?? 860,
     height: floatingOpts.height ?? 600,
-    minWidth: floatingOpts.minWidth ?? 400,
-    minHeight: floatingOpts.minHeight ?? 280,
+    minWidth: floatingOpts.minWidth ?? (isTransparentFloating ? 48 : 400),
+    minHeight: floatingOpts.minHeight ?? (isTransparentFloating ? 48 : 280),
     ...(typeof floatingOpts.x === 'number' ? { x: floatingOpts.x } : {}),
     ...(typeof floatingOpts.y === 'number' ? { y: floatingOpts.y } : {}),
-    resizable: floatingOpts.resizable ?? true,
+    resizable: isTransparentFloating
+      ? (floatingOpts.resizable ?? false)
+      : (floatingOpts.resizable ?? true),
     alwaysOnTop: Boolean(floatingOpts.alwaysOnTop),
-    frame: floatingOpts.frame ?? false,
-    ...(process.platform === 'darwin' && !(floatingOpts.frame ?? false)
-      ? { titleBarStyle: 'hidden' }
-      : {}),
-    backgroundColor: '#121417',
+    frame: useFloatingFrame,
+    ...(isTransparentFloating ? { transparent: true } : {}),
+    ...(typeof floatingOpts.hasShadow === 'boolean'
+      ? { hasShadow: floatingOpts.hasShadow }
+      : isTransparentFloating
+        ? { hasShadow: false }
+        : {}),
+    ...(process.platform === 'darwin' && !useFloatingFrame ? { titleBarStyle: 'hidden' } : {}),
+    backgroundColor: isTransparentFloating ? '#00000000' : '#121417',
     show: true,
     ...(resolvedFloatingIcon ? { icon: resolvedFloatingIcon } : {}),
     webPreferences: {
@@ -786,11 +794,53 @@ async function bootstrapFloatingWindowProcess(
     floatingWin.setTitle(desiredFloatingTitle);
   }
 
-  // Handle optional control messages from the spawning obox process (focus / close / update / broadcast)
+  const pendingHostCommands = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
+  >();
+  let hostCmdSeq = 0;
+
+  ipcMain.handle('window:execute-host-command', (_event, rawPayload) => {
+    if (typeof process.send !== 'function') {
+      return Promise.resolve(null);
+    }
+    const payload = (rawPayload && typeof rawPayload === 'object' ? rawPayload : {}) as {
+      commandId?: string;
+      arg?: unknown;
+    };
+    const commandId = String(payload.commandId || '').trim();
+    if (!commandId) return Promise.resolve(null);
+    const requestId = `fcmd-${Date.now()}-${++hostCmdSeq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingHostCommands.delete(requestId);
+        resolve(null);
+      }, 30000);
+      pendingHostCommands.set(requestId, { resolve, reject, timer });
+      try {
+        process.send?.({
+          type: 'execute-host-command',
+          requestId,
+          commandId,
+          arg: payload.arg,
+        });
+      } catch (err) {
+        clearTimeout(timer);
+        pendingHostCommands.delete(requestId);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  });
+
+  // Handle optional control messages from the spawning obox process (focus / close / update / broadcast / command reply)
   process.on('message', (rawMsg: unknown) => {
-    if (!floatingWin || floatingWin.isDestroyed() || !rawMsg || typeof rawMsg !== 'object') return;
+    if (!rawMsg || typeof rawMsg !== 'object') return;
     const msg = rawMsg as {
       type?: string;
+      requestId?: string;
+      ok?: boolean;
+      result?: unknown;
+      error?: string;
       payload?: {
         title?: string;
         alwaysOnTop?: boolean;
@@ -799,6 +849,17 @@ async function bootstrapFloatingWindowProcess(
       message?: unknown;
       channel?: string;
     };
+    if (msg.type === 'execute-host-command-reply' && msg.requestId) {
+      const entry = pendingHostCommands.get(msg.requestId);
+      if (entry) {
+        clearTimeout(entry.timer);
+        pendingHostCommands.delete(msg.requestId);
+        if (msg.ok) entry.resolve(msg.result);
+        else entry.reject(new Error(msg.error || 'Host command failed'));
+      }
+      return;
+    }
+    if (!floatingWin || floatingWin.isDestroyed()) return;
     if (msg.type === 'focus') {
       if (!floatingWin.isVisible()) floatingWin.show();
       floatingWin.focus();

@@ -248,6 +248,8 @@ export interface ChildWindowOpenOptions {
   alwaysOnTop?: boolean;
   modal?: boolean;
   frame?: boolean;
+  transparent?: boolean;
+  hasShadow?: boolean;
   url?: string;
   html?: string;
   appId?: string;

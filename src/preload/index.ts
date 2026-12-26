@@ -53,6 +53,9 @@ const api = {
   restartApp: () => ipcRenderer.invoke('app:restart'),
   togglePin: () => ipcRenderer.invoke('window:toggle-pin'),
   getWindowState: () => ipcRenderer.invoke('window:get-state'),
+  getWindowBounds: () => ipcRenderer.invoke('window:get-bounds'),
+  setWindowBounds: (bounds: { x?: number; y?: number; width?: number; height?: number }) =>
+    ipcRenderer.invoke('window:set-bounds', bounds ?? {}),
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => {
     const handler = (_event: unknown, maximized: unknown) => callback(Boolean(maximized));
     ipcRenderer.on('window:maximize-changed', handler);
@@ -69,6 +72,33 @@ const api = {
   postMessageToChildWindow: (id: string, message: unknown) =>
     ipcRenderer.invoke('window:post-message-child', { id, message }),
   listChildWindows: () => ipcRenderer.invoke('window:list-children'),
+  executeHostCommand: (commandId: string, arg?: unknown) =>
+    ipcRenderer.invoke('window:execute-host-command', { commandId, arg }),
+  onFloatingCommandRequest: (
+    callback: (payload: {
+      windowId: string;
+      requestId: string;
+      commandId: string;
+      arg?: unknown;
+    }) => void,
+  ) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      if (payload && typeof payload === 'object') {
+        callback(
+          payload as { windowId: string; requestId: string; commandId: string; arg?: unknown },
+        );
+      }
+    };
+    ipcRenderer.on('window:floating-exec-command', handler);
+    return () => ipcRenderer.removeListener('window:floating-exec-command', handler);
+  },
+  replyFloatingCommandResult: (payload: {
+    windowId: string;
+    requestId: string;
+    ok: boolean;
+    result?: unknown;
+    error?: string;
+  }) => ipcRenderer.invoke('window:floating-exec-command-reply', payload),
   onChildWindowClosed: (callback: (windowId: string) => void) => {
     const handler = (_event: unknown, windowId: unknown) => callback(String(windowId));
     ipcRenderer.on('window:child-closed', handler);

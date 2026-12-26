@@ -129,6 +129,8 @@ export interface OpenNewWindowOptions {
   alwaysOnTop?: boolean;
   modal?: boolean;
   frame?: boolean;
+  transparent?: boolean;
+  hasShadow?: boolean;
   appId?: string;
   url?: string;
   html?: string;

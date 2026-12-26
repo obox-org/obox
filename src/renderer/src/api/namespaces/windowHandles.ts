@@ -38,6 +38,8 @@ export async function openNativeChildWindowHandle(params: {
     alwaysOnTop: options.alwaysOnTop,
     modal: options.modal,
     frame: options.frame,
+    transparent: options.transparent,
+    hasShadow: options.hasShadow,
     appId: options.appId,
     url: options.url,
     html: options.html,

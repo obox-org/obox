@@ -41,6 +41,8 @@ export interface NativeChildWindowOptions {
   alwaysOnTop?: boolean;
   modal?: boolean;
   frame?: boolean;
+  transparent?: boolean;
+  hasShadow?: boolean;
   url?: string;
   html?: string;
   appId?: string;
@@ -102,6 +104,19 @@ export interface OboxElectronAPI {
     platform: string;
     hardwareAccelerationActive?: boolean;
   }>;
+  getWindowBounds: () => Promise<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    workArea: { x: number; y: number; width: number; height: number };
+  } | null>;
+  setWindowBounds: (bounds: {
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  }) => Promise<boolean>;
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void;
 
   // Native child / standalone independent process window API
@@ -119,6 +134,22 @@ export interface OboxElectronAPI {
   }) => Promise<boolean>;
   postMessageToChildWindow: (id: string, message: unknown) => Promise<boolean>;
   listChildWindows: () => Promise<string[]>;
+  executeHostCommand: (commandId: string, arg?: unknown) => Promise<unknown>;
+  onFloatingCommandRequest: (
+    callback: (payload: {
+      windowId: string;
+      requestId: string;
+      commandId: string;
+      arg?: unknown;
+    }) => void,
+  ) => () => void;
+  replyFloatingCommandResult: (payload: {
+    windowId: string;
+    requestId: string;
+    ok: boolean;
+    result?: unknown;
+    error?: string;
+  }) => Promise<boolean>;
   onChildWindowClosed: (callback: (windowId: string) => void) => () => void;
 
   // Bottom-right Desktop Reminder / Notification Window API (`obox.window.showNotification`)

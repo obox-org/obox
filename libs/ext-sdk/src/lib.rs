@@ -1238,6 +1238,10 @@ pub struct OpenNewWindowOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub transparent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_shadow: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,

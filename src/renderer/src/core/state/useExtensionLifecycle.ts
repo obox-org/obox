@@ -400,6 +400,8 @@ function replayNativeHostCalls(
           alwaysOnTop: typeof params.alwaysOnTop === 'boolean' ? params.alwaysOnTop : undefined,
           modal: typeof params.modal === 'boolean' ? params.modal : undefined,
           frame: typeof params.frame === 'boolean' ? params.frame : undefined,
+          transparent: typeof params.transparent === 'boolean' ? params.transparent : undefined,
+          hasShadow: typeof params.hasShadow === 'boolean' ? params.hasShadow : undefined,
           appId: typeof params.appId === 'string' ? params.appId : undefined,
           url: typeof params.url === 'string' ? params.url : undefined,
           html: typeof params.html === 'string' ? params.html : undefined,

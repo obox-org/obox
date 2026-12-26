@@ -77,6 +77,19 @@ function createWebWindowFallback() {
       platform: 'web',
       hardwareAccelerationActive: false,
     }),
+    getWindowBounds: async () => ({
+      x: 0,
+      y: 0,
+      width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+      height: typeof window !== 'undefined' ? window.innerHeight : 800,
+      workArea: {
+        x: 0,
+        y: 0,
+        width: typeof window !== 'undefined' ? window.screen.availWidth : 1920,
+        height: typeof window !== 'undefined' ? window.screen.availHeight : 1080,
+      },
+    }),
+    setWindowBounds: async () => true,
     onMaximizeChange: (cb: (maximized: boolean) => void) => {
       maxListeners.add(cb);
       return () => maxListeners.delete(cb);
@@ -94,6 +107,9 @@ function createWebWindowFallback() {
     updateChildWindow: async () => true,
     postMessageToChildWindow: async () => true,
     listChildWindows: async () => [],
+    executeHostCommand: async () => null,
+    onFloatingCommandRequest: () => () => {},
+    replyFloatingCommandResult: async () => false,
     onChildWindowClosed: (cb: (windowId: string) => void) => {
       childClosedListeners.add(cb);
       return () => childClosedListeners.delete(cb);
