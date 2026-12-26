@@ -156,6 +156,15 @@ const api = {
     ipcRenderer.on('obox:record-frame-update', listener);
     return () => ipcRenderer.removeListener('obox:record-frame-update', listener);
   },
+  onRecordingIndicatorHotkey: (callback: (payload: { action: 'escape' | 'toggle-pause' }) => void) => {
+    const listener = (_event: unknown, payload: unknown) => {
+      if (payload && typeof payload === 'object') {
+        callback(payload as { action: 'escape' | 'toggle-pause' });
+      }
+    };
+    ipcRenderer.on('obox:record-frame-hotkey', listener);
+    return () => ipcRenderer.removeListener('obox:record-frame-hotkey', listener);
+  },
   launchMstsc: (options: Record<string, unknown>) =>
     ipcRenderer.invoke('system:launch-mstsc', options),
 
@@ -204,6 +213,8 @@ const api = {
   pyRunFile: (payload: Record<string, unknown>) => ipcRenderer.invoke('py:run-file', payload),
   pyCompileToPyd: (payload: Record<string, unknown>) =>
     ipcRenderer.invoke('py:compile-pyd', payload),
+  pyAnalyzeOix: (oixPath: string) => ipcRenderer.invoke('py:analyze-oix', oixPath),
+  pyCompileOix: (payload: Record<string, unknown>) => ipcRenderer.invoke('py:compile-oix', payload),
 
   // Global Proxy & Proxy-Aware Network Fetch (`obox.net`)
   getProxyConfig: () => ipcRenderer.invoke('proxy:get-config'),

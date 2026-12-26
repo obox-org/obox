@@ -135,7 +135,7 @@ html[data-theme-glass='true']:not(.launcher-window):not(.notification-window):no
   background-color: var(--wb-bg);
   background-image:
     radial-gradient(
-      520px circle at var(--wb-glass-mx, 50%) var(--wb-glass-my, 20%),
+      260px circle at var(--wb-glass-mx, 50%) var(--wb-glass-my, 20%),
       var(--wb-glass-caustic, rgba(125, 211, 252, 0.26)) 0%,
       transparent 66%
     ),

@@ -112,6 +112,7 @@ export function createScreenOverlayManager(deps: {
   app: ElectronModule['app'];
   BrowserWindow: ElectronModule['BrowserWindow'];
   screen: ElectronModule['screen'];
+  globalShortcut?: ElectronModule['globalShortcut'];
   preloadPath: string;
   rendererHtmlPath: string;
   onMemoryReclaimHint?: () => void;
@@ -122,6 +123,7 @@ export function createScreenOverlayManager(deps: {
   let currentDisplays: ScreenOverlayDisplaySummary[] = [];
   let indicatorWindow: ElectronBrowserWindow | null = null;
   let countdownFinishTimer: ReturnType<typeof setTimeout> | null = null;
+  const registeredRecordingHotkeys = new Set<string>();
   let lastIndicatorState: {
     label?: string;
     paused?: boolean;
@@ -142,6 +144,45 @@ export function createScreenOverlayManager(deps: {
       clearTimeout(countdownFinishTimer);
       countdownFinishTimer = null;
     }
+  };
+
+  const unregisterRecordingHotkeys = () => {
+    if (!deps.globalShortcut || registeredRecordingHotkeys.size === 0) return;
+    for (const acc of Array.from(registeredRecordingHotkeys)) {
+      try {
+        deps.globalShortcut.unregister(acc);
+      } catch {
+        // Ignore shortcut unregister failure
+      }
+    }
+    registeredRecordingHotkeys.clear();
+  };
+
+  const syncRecordingHotkeys = (isRecordingMode: boolean) => {
+    if (!deps.globalShortcut) return;
+    if (!isRecordingMode) {
+      unregisterRecordingHotkeys();
+      return;
+    }
+    const bindTemp = (accelerator: string, action: 'escape' | 'toggle-pause') => {
+      if (registeredRecordingHotkeys.has(accelerator)) return;
+      try {
+        // Never hijack a shortcut already owned by another user binding
+        if (deps.globalShortcut?.isRegistered(accelerator)) return;
+        const ok = deps.globalShortcut?.register(accelerator, () => {
+          if (indicatorWindow && !indicatorWindow.isDestroyed()) {
+            indicatorWindow.webContents.send('obox:record-frame-hotkey', { action });
+          }
+        });
+        if (ok) {
+          registeredRecordingHotkeys.add(accelerator);
+        }
+      } catch {
+        // Ignore transient OS hotkey registration failure
+      }
+    };
+    bindTemp('Escape', 'escape');
+    bindTemp('CommandOrControl+1', 'toggle-pause');
   };
 
   const destroyOverlayWindows = () => {
@@ -466,6 +507,7 @@ export function createScreenOverlayManager(deps: {
 
   const destroyIndicator = () => {
     clearCountdownTimer();
+    unregisterRecordingHotkeys();
     if (indicatorWindow && !indicatorWindow.isDestroyed()) {
       try {
         indicatorWindow.destroy();
@@ -577,6 +619,10 @@ export function createScreenOverlayManager(deps: {
         : lastIndicatorState.annotations ?? [],
     };
 
+    const isRecordingSession =
+      lastIndicatorState.status !== 'scroll-countdown' && lastIndicatorState.status !== 'scrolling';
+    syncRecordingHotkeys(isRecordingSession);
+
     // If indicator is already open and caller only wants to update countdown/pause/masks/annotations
     if (!hasBounds && indicatorWindow && !indicatorWindow.isDestroyed()) {
       if (requestedCountdown && requestedCountdown > 0) {
@@ -624,6 +670,7 @@ export function createScreenOverlayManager(deps: {
       indicatorWindow.setIgnoreMouseEvents?.(true, { forward: true });
       indicatorWindow.on('closed', () => {
         clearCountdownTimer();
+        unregisterRecordingHotkeys();
         indicatorWindow = null;
       });
       indicatorWindow.webContents.on?.('did-finish-load', () => {

@@ -2545,6 +2545,7 @@ export function RecordingFrameWindow() {
   const [countdownFrac, setCountdownFrac] = useState<number>(0);
 
   const scrollFinishTriggeredRef = useRef<boolean>(false);
+  const recordStopTriggeredRef = useRef<boolean>(false);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -2573,6 +2574,9 @@ export function RecordingFrameWindow() {
         setStatus(payload.status);
         if (payload.status === 'scroll-countdown' || payload.status === 'scrolling') {
           scrollFinishTriggeredRef.current = false;
+        }
+        if (payload.status === 'countdown' || payload.status === 'recording') {
+          recordStopTriggeredRef.current = false;
         }
         if (payload.status === 'scrolling' || payload.status === 'recording') {
           setCountdownEndMs(0);
@@ -2618,6 +2622,30 @@ export function RecordingFrameWindow() {
       }
     });
   }, [electronBridge]);
+
+  // Listen for main-process temporary recording hotkeys (Esc to exit, Ctrl+1 to pause/resume)
+  useEffect(() => {
+    if (!electronBridge.onRecordingIndicatorHotkey) return undefined;
+    return electronBridge.onRecordingIndicatorHotkey((payload) => {
+      if (status === 'scrolling' || status === 'scroll-countdown') return;
+      if (payload?.action === 'escape') {
+        if (recordStopTriggeredRef.current) return;
+        recordStopTriggeredRef.current = true;
+        void electronBridge.executeHostCommand('screenshots.stopRecording');
+      } else if (payload?.action === 'toggle-pause') {
+        void electronBridge
+          .executeHostCommand('screenshots.togglePauseRecording')
+          .then((res) => {
+            const data = res as { paused?: boolean } | null;
+            if (data && typeof data.paused === 'boolean') {
+              setPaused(data.paused);
+              setStatus(data.paused ? 'paused' : 'recording');
+            }
+          })
+          .catch(() => {});
+      }
+    });
+  }, [electronBridge, status]);
 
   // Drive smooth 60fps cinema leader radar sweep during countdown strictly from wall-clock countdownEndMs
   useEffect(() => {
@@ -2672,6 +2700,40 @@ export function RecordingFrameWindow() {
           // Ignore transient poll errors
         });
     }, 220);
+    return () => window.clearInterval(timer);
+  }, [electronBridge, status]);
+
+  // Poll native recording status so OS-level Esc / Ctrl+1 detection (e.g. Windows GetAsyncKeyState)
+  // stays in sync with the border badge and triggers clean stop/save on Esc.
+  useEffect(() => {
+    if (status !== 'recording' && status !== 'paused' && status !== 'countdown') return undefined;
+    const timer = window.setInterval(() => {
+      void electronBridge
+        .executeHostCommand('screenshots.recordingStatus')
+        .then((res) => {
+          const data = res as {
+            recording?: boolean;
+            paused?: boolean;
+            escRequested?: boolean;
+          } | null;
+          if (!data) return;
+          if (data.escRequested && !recordStopTriggeredRef.current) {
+            recordStopTriggeredRef.current = true;
+            void electronBridge.executeHostCommand('screenshots.stopRecording');
+            return;
+          }
+          if (data.recording && typeof data.paused === 'boolean') {
+            setPaused(data.paused);
+            setStatus((prev) => {
+              if (prev === 'countdown') return prev;
+              return data.paused ? 'paused' : 'recording';
+            });
+          }
+        })
+        .catch(() => {
+          // Ignore transient poll errors
+        });
+    }, 180);
     return () => window.clearInterval(timer);
   }, [electronBridge, status]);
 

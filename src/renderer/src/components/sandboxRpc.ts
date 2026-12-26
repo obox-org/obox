@@ -8,8 +8,10 @@ import type {
   MstscLaunchOptions,
   NetFetchOptions,
   OboxAPI,
+  OpenDialogOptions,
   OpenNewWindowOptions,
   PyCallFileOptions,
+  PyCompileOixOptions,
   PyCompilePydOptions,
   PyExecOptions,
   PyRunFileOptions,
@@ -96,6 +98,8 @@ async function handleWindowRpc(
     }
     case 'window.closeNotification':
       return obox.window.closeNotification(String(args[0] ?? ''));
+    case 'window.showOpenDialog':
+      return obox.window.showOpenDialog(args[0] as OpenDialogOptions | undefined);
     case 'window.showSaveDialog':
       return obox.window.showSaveDialog(args[0] as SaveDialogOptions | undefined);
     default:
@@ -115,6 +119,10 @@ async function handlePythonRpc(obox: OboxAPI, method: string, args: unknown[]): 
       return obox.python.runFile(String(args[0] ?? ''), args[1] as PyRunFileOptions | undefined);
     case 'python.compileToPyd':
       return obox.python.compileToPyd((args[0] ?? {}) as PyCompilePydOptions);
+    case 'python.analyzeOix':
+      return obox.python.analyzeOix(String(args[0] ?? ''));
+    case 'python.compileOix':
+      return obox.python.compileOix((args[0] ?? {}) as PyCompileOixOptions);
     case 'python.listPackages':
       return obox.python.listPackages();
     case 'python.installPackage':

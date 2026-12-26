@@ -38,10 +38,16 @@ import type {
   NetFetchResponse,
   ProxyConfig,
   ProxyTestResult,
+  PyAnalyzeOixResult,
   PyCallFileOptions,
   PyCallFileResult,
+  PyCompileOixOptions,
+  PyCompileOixResult,
   PyCompilePydOptions,
   PyCompilePydResult,
+  PyCompiledOixModuleItem,
+  PyOixFileEntry,
+  PyOixManifestSummary,
   PyPackageEntry,
   PyPackageListResponse,
   PyPipActionResponse,
@@ -72,10 +78,16 @@ export type {
   NetFetchResponse,
   ProxyConfig,
   ProxyTestResult,
+  PyAnalyzeOixResult,
   PyCallFileOptions,
   PyCallFileResult,
+  PyCompileOixOptions,
+  PyCompileOixResult,
   PyCompilePydOptions,
   PyCompilePydResult,
+  PyCompiledOixModuleItem,
+  PyOixFileEntry,
+  PyOixManifestSummary,
   PyPackageEntry,
   PyPackageListResponse,
   PyPipActionResponse,
@@ -239,6 +251,8 @@ export interface OboxPythonAPI {
   callFile<T = unknown>(options: PyCallFileOptions): Promise<PyCallFileResult<T>>;
   runFile(filePath: string, options?: PyRunFileOptions): Promise<PyExecResult>;
   compileToPyd(options: PyCompilePydOptions): Promise<PyCompilePydResult>;
+  analyzeOix(oixPath: string): Promise<PyAnalyzeOixResult>;
+  compileOix(options: PyCompileOixOptions): Promise<PyCompileOixResult>;
   listPackages(): Promise<PyPackageListResponse>;
   installPackage(pkgSpec: string): Promise<PyPipActionResponse>;
   uninstallPackage(pkgName: string): Promise<PyPipActionResponse>;

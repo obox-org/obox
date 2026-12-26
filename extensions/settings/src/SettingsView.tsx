@@ -713,12 +713,20 @@ export default function SettingsView() {
     return !selectedUserExtension && (activeCategory === 'common' || activeCategory === 'extensions');
   }, [activeCategory, search, selectedUserExtension, t]);
 
+  const hasGlassTheme = useMemo(
+    () => registeredThemes.some((th) => Boolean(th.glass)),
+    [registeredThemes],
+  );
+
   const visibleSettings = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q && selectedUserExtension) {
       return [];
     }
     return SETTING_DESCRIPTORS.filter((item) => {
+      if (item.key === 'workbench.glassTint' && !hasGlassTheme) {
+        return false;
+      }
       if (q) {
         return (
           t(item.titleKey).toLowerCase().includes(q) ||
@@ -729,7 +737,7 @@ export default function SettingsView() {
       }
       return item.categories.includes(activeCategory);
     });
-  }, [activeCategory, search, selectedUserExtension, t]);
+  }, [activeCategory, hasGlassTheme, search, selectedUserExtension, t]);
 
   const visibleExtensionSettings = useMemo(() => {
     const q = search.trim().toLowerCase();

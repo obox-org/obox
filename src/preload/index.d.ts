@@ -188,6 +188,9 @@ export interface OboxElectronAPI {
   onRecordingIndicatorUpdate?: (
     callback: (payload: RecordingIndicatorUpdateEvent) => void,
   ) => () => void;
+  onRecordingIndicatorHotkey?: (
+    callback: (payload: { action: 'escape' | 'toggle-pause' }) => void,
+  ) => () => void;
   launchMstsc: (options: MstscLaunchOptions) => Promise<MstscLaunchResult>;
 
   // Workspace FileSystem
@@ -247,6 +250,8 @@ export interface OboxElectronAPI {
   pyCallFile: (payload: PyCallFileOptions) => Promise<PyCallFileResult>;
   pyRunFile: (payload: { filePath: string } & PyRunFileOptions) => Promise<PyExecResponse>;
   pyCompileToPyd: (payload: PyCompilePydOptions) => Promise<PyCompilePydResult>;
+  pyAnalyzeOix: (oixPath: string) => Promise<PyAnalyzeOixResult>;
+  pyCompileOix: (payload: PyCompileOixOptions) => Promise<PyCompileOixResult>;
 
   // Global Proxy & Proxy-Aware Network Fetch (`obox.net`)
   getProxyConfig: () => Promise<ProxyConfig>;
@@ -530,6 +535,80 @@ export interface PyCompilePydResult {
   stdout: string;
   stderr: string;
   durationMs: number;
+  error?: string;
+}
+
+export interface PyOixFileEntry {
+  relPath: string;
+  sizeBytes: number;
+  moduleName: string;
+  packageDir: string | null;
+  isEntry: boolean;
+  isInit: boolean;
+}
+
+export interface PyOixManifestSummary {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  runtime: string;
+  main: string | null;
+  target: string | null;
+  description: string;
+}
+
+export interface PyAnalyzeOixResult {
+  ok: boolean;
+  oixPath: string;
+  fileName: string;
+  archiveSizeBytes: number;
+  rootPrefix: string;
+  manifest: PyOixManifestSummary | null;
+  pythonFiles: PyOixFileEntry[];
+  existingBinaries: string[];
+  totalEntries: number;
+  otherFilesCount: number;
+  pythonReady: boolean;
+  nuitkaVersion: string | null;
+  pythonVersion: string | null;
+  targetPlatform: string;
+  binaryExt: '.pyd' | '.so';
+  error?: string;
+}
+
+export interface PyCompileOixOptions {
+  sourceOixPath: string;
+  outputOixPath?: string;
+  compiler?: 'auto' | 'mingw64' | 'msvc' | 'clang' | 'gcc';
+  jobs?: number;
+  includePackages?: string[];
+  timeoutMs?: number;
+}
+
+export interface PyCompiledOixModuleItem {
+  sourceRelPath: string;
+  kind: 'file' | 'package';
+  moduleName: string;
+  outputRelPath: string | null;
+  sizeBytes: number;
+  durationMs: number;
+  ok: boolean;
+  error?: string;
+}
+
+export interface PyCompileOixResult {
+  ok: boolean;
+  sourceOixPath: string;
+  outputOixPath: string | null;
+  outputSizeBytes: number;
+  compiledModules: PyCompiledOixModuleItem[];
+  removedPyCount: number;
+  remainingPyCount: number;
+  manifestUpdated: boolean;
+  updatedMain: string | null;
+  totalDurationMs: number;
+  logs: string;
   error?: string;
 }
 

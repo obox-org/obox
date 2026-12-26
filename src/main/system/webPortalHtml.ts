@@ -155,7 +155,7 @@ export function renderWebPortalHtml(opts: WebPortalRenderOptions): string {
 html,body{height:100%;background:var(--wb-bg);color:var(--wb-text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:var(--wb-font-size);-webkit-font-smoothing:antialiased}
 body{display:flex;flex-direction:column;overflow:hidden;position:relative}
 html[data-theme-glass="true"] body{background-color:var(--wb-bg);background-image:var(--wb-glass-backdrop);background-attachment:fixed;background-size:cover}
-html[data-theme-glass="true"] body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:radial-gradient(560px circle at var(--wb-glass-mx) var(--wb-glass-my),var(--wb-glass-caustic),transparent 62%)}
+html[data-theme-glass="true"] body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:radial-gradient(280px circle at var(--wb-glass-mx) var(--wb-glass-my),var(--wb-glass-caustic),transparent 62%)}
 button,input,select,textarea{font:inherit;color:inherit}
 .topbar{height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 16px;background:var(--wb-titlebar);border-bottom:1px solid var(--wb-border);z-index:30;position:relative}
 html[data-theme-glass="true"] .topbar,html[data-theme-glass="true"] .activitybar,html[data-theme-glass="true"] .settings-nav{backdrop-filter:blur(var(--wb-glass-blur)) saturate(var(--wb-glass-saturate));-webkit-backdrop-filter:blur(var(--wb-glass-blur)) saturate(var(--wb-glass-saturate))}
@@ -1438,10 +1438,11 @@ html[data-theme-glass="true"] .card::before,html[data-theme-glass="true"] .setti
         inner.appendChild(makeSettingCard(themeTitle, themeDesc, tGrid, function() { resetSetting('workbench.colorTheme'); }));
       }
 
-      // 3. Liquid Glass Tint
+      // 3. Liquid Glass Tint (only visible when a Liquid Glass theme extension is installed)
       var tintTitle = tDesk('setting.glassTint.title', '玻璃着色');
       var tintDesc = tDesk('setting.glassTint.desc', '自定义拟态玻璃主题的环境着色基调');
-      if (state.glassTintPresets.length > 0 && matchCat(['appearance'], tintTitle, tintDesc)) {
+      var hasGlassTheme = Array.isArray(state.themes) && state.themes.some(function(th) { return Boolean(th && th.glass); });
+      if (hasGlassTheme && state.glassTintPresets.length > 0 && matchCat(['appearance'], tintTitle, tintDesc)) {
         var tintRow = document.createElement('div');
         tintRow.className = 'tint-row';
         var curTint = s['workbench.glassTint'] || state.glassTint || 'auto';

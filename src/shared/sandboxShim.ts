@@ -451,7 +451,8 @@ export const SANDBOX_OBOX_SHIM = `<script>
       showQuickPick: function(items, opts) { return call('window.showQuickPick', [items, opts]); },
       showNotification: function(opts) { return call('window.showNotification', [opts]); },
       closeNotification: function(id) { return call('window.closeNotification', [id]); },
-      showSaveDialog: function(opts) { return call('window.showSaveDialog', [opts]); },
+      showOpenDialog: function(opts) { return call('window.showOpenDialog', [opts], 300000); },
+      showSaveDialog: function(opts) { return call('window.showSaveDialog', [opts], 300000); },
       onDidNotificationAction: function(cb) {
         if (typeof cb === 'function') notifActionListeners.add(cb);
         return { dispose: function() { notifActionListeners.delete(cb); } };
@@ -544,6 +545,11 @@ export const SANDBOX_OBOX_SHIM = `<script>
       compileToPyd: function(options) {
         var t = options && typeof options.timeoutMs === 'number' ? options.timeoutMs + 15000 : 315000;
         return call('python.compileToPyd', [options], t);
+      },
+      analyzeOix: function(oixPath) { return call('python.analyzeOix', [oixPath], 60000); },
+      compileOix: function(options) {
+        var t = options && typeof options.timeoutMs === 'number' ? options.timeoutMs * 4 + 30000 : 900000;
+        return call('python.compileOix', [options], t);
       },
       listPackages: function() { return call('python.listPackages', []); },
       installPackage: function(pkgSpec) { return call('python.installPackage', [pkgSpec]); },

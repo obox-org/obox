@@ -1,5 +1,10 @@
 import { getOboxNativeAddon, getOboxNativeAddonPath } from '../native/oboxNative';
 import {
+  analyzeOixPythonPackage,
+  compileOixPythonPackage,
+  type OixPyCompileOptions,
+} from '../python/oixPyCompiler';
+import {
   callPythonFileFunction,
   compilePythonToPyd,
   execPythonNative,
@@ -105,6 +110,21 @@ function registerPythonAndDebugHandlers(deps: RegisterIpcDeps): void {
       {
         ...payload,
         sourcePath: String(payload.sourcePath ?? ''),
+      },
+      deps.app,
+    );
+  });
+
+  ipcMain.handle('py:analyze-oix', async (_event, rawOixPath) =>
+    analyzeOixPythonPackage(String(rawOixPath ?? ''), deps.app),
+  );
+
+  ipcMain.handle('py:compile-oix', async (_event, rawPayload) => {
+    const payload = asRecord<OixPyCompileOptions>(rawPayload);
+    return compileOixPythonPackage(
+      {
+        ...payload,
+        sourceOixPath: String(payload.sourceOixPath ?? ''),
       },
       deps.app,
     );

@@ -23,8 +23,11 @@ import {
 import type { OboxHostBridge } from '../runtime/hostBridge';
 import type {
   OboxPythonAPI,
+  PyAnalyzeOixResult,
   PyCallFileOptions,
   PyCallFileResult,
+  PyCompileOixOptions,
+  PyCompileOixResult,
   PyCompilePydOptions,
   PyCompilePydResult,
   PyExecOptions,
@@ -78,6 +81,14 @@ export function createPythonNamespace(host: OboxHostBridge): { python: OboxPytho
 
     async compileToPyd(options: PyCompilePydOptions): Promise<PyCompilePydResult> {
       return host.electronBridge.pyCompileToPyd(options);
+    },
+
+    async analyzeOix(oixPath: string): Promise<PyAnalyzeOixResult> {
+      return host.electronBridge.pyAnalyzeOix(oixPath);
+    },
+
+    async compileOix(options: PyCompileOixOptions): Promise<PyCompileOixResult> {
+      return host.electronBridge.pyCompileOix(options);
     },
 
     listPackages() {

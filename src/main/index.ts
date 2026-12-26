@@ -574,6 +574,7 @@ async function bootstrapFloatingWindowProcess(
     app,
     BrowserWindow,
     screen: electron.screen,
+    globalShortcut: electron.globalShortcut,
     preloadPath,
     rendererHtmlPath,
   });
@@ -1036,6 +1037,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     app,
     BrowserWindow,
     screen,
+    globalShortcut: electron.globalShortcut,
     preloadPath,
     rendererHtmlPath,
   });
