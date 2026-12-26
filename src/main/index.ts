@@ -41,6 +41,7 @@ import {
   createChildWindowManager,
   isSafeExternalUrl,
   parseFloatingWindowArgv,
+  writeTempFloatingHtmlFile,
   type StandaloneFloatingWindowPayload,
 } from './windows/childWindowManager';
 import { createLauncherWindowManager } from './windows/launcherWindowManager';
@@ -716,7 +717,14 @@ async function bootstrapFloatingWindowProcess(
       : (floatingOpts.resizable ?? true),
     alwaysOnTop: Boolean(floatingOpts.alwaysOnTop),
     frame: useFloatingFrame,
-    ...(isTransparentFloating ? { transparent: true } : {}),
+    ...(isTransparentFloating
+      ? {
+          transparent: true,
+          thickFrame: false,
+          roundedCorners: false,
+          backgroundMaterial: 'none',
+        }
+      : {}),
     ...(typeof floatingOpts.hasShadow === 'boolean'
       ? { hasShadow: floatingOpts.hasShadow }
       : isTransparentFloating
@@ -736,6 +744,9 @@ async function bootstrapFloatingWindowProcess(
       enableWebSQL: false,
     },
   });
+  if (isTransparentFloating) {
+    floatingWin.setBackgroundColor?.('#00000000');
+  }
 
   floatingWin.on('page-title-updated', (rawEvent: unknown, rawTitle: unknown) => {
     if (
@@ -755,7 +766,16 @@ async function bootstrapFloatingWindowProcess(
   );
   floatingWin.on('minimize', () => memoryReclaim.schedule(1000));
   floatingWin.on('hide', () => memoryReclaim.schedule(1000));
+  let floatingTmpHtmlPath: string | null = null;
   floatingWin.on('closed', () => {
+    if (floatingTmpHtmlPath) {
+      try {
+        fs.unlinkSync(floatingTmpHtmlPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+      floatingTmpHtmlPath = null;
+    }
     floatingWin = null;
     cleanupAndQuit();
   });
@@ -765,8 +785,8 @@ async function bootstrapFloatingWindowProcess(
   if (floatingOpts.url && isSafeExternalUrl(floatingOpts.url)) {
     await floatingWin.loadURL(floatingOpts.url);
   } else if (floatingOpts.html) {
-    const encoded = Buffer.from(floatingOpts.html, 'utf-8').toString('base64');
-    await floatingWin.loadURL(`data:text/html;charset=utf-8;base64,${encoded}`);
+    floatingTmpHtmlPath = writeTempFloatingHtmlFile(floatingOpts.html);
+    await floatingWin.loadFile(floatingTmpHtmlPath);
   } else {
     const qs = new URLSearchParams({
       windowId: floatingOpts.windowId,

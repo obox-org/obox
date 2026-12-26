@@ -1061,7 +1061,7 @@ export interface ScreenOverlayEffectRegion {
 }
 
 export interface ScreenRegionSelectionOptions {
-  mode?: 'capture' | 'record' | 'scroll' | 'ocr' | 'mask';
+  mode?: 'capture' | 'record' | 'scroll' | 'ocr' | 'mask' | 'rec-annotate';
   locale?: string;
   maskKind?: 'blur' | 'cover' | 'mosaic';
   defaultColor?: string;
@@ -1071,6 +1071,7 @@ export interface ScreenRegionSelectionOptions {
   blurStrength?: number;
   mosaicBlockSize?: number;
   coverColor?: string;
+  initialBounds?: ScreenRegionRect;
 }
 
 export interface ScreenRegionCompletePayload {
@@ -1112,6 +1113,11 @@ export interface RecordingMaskOverlayItem {
   label?: string;
 }
 
+export interface RecordingAnnotationOverlayItem {
+  id: string;
+  dataUrl: string;
+}
+
 export interface RecordingIndicatorOptions {
   active: boolean;
   x?: number;
@@ -1120,13 +1126,25 @@ export interface RecordingIndicatorOptions {
   height?: number;
   label?: string;
   paused?: boolean;
+  status?: 'countdown' | 'recording' | 'paused' | 'scroll-countdown' | 'scrolling';
+  countdown?: number | null;
+  escHint?: string;
+  borderColor?: string;
   masks?: RecordingMaskOverlayItem[];
+  annotations?: RecordingAnnotationOverlayItem[];
 }
 
 export interface RecordingIndicatorUpdateEvent {
   label?: string;
   paused?: boolean;
+  status?: 'countdown' | 'recording' | 'paused' | 'scroll-countdown' | 'scrolling';
+  countdown?: number | null;
+  escHint?: string;
+  borderColor?: string;
+  edgePos?: 'top' | 'bottom';
+  stripH?: number;
   masks?: RecordingMaskOverlayItem[];
+  annotations?: RecordingAnnotationOverlayItem[];
 }
 
 export interface TrayMenuActionIpcPayload {

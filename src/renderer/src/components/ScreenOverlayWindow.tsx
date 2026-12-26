@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  RecordingAnnotationOverlayItem,
   RecordingIndicatorUpdateEvent,
   RecordingMaskOverlayItem,
   ScreenOverlayEffectRegion,
@@ -44,7 +45,7 @@ interface OverlayRect {
 
 type DragHandle = 'create' | 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
-type OverlayMode = 'capture' | 'record' | 'scroll' | 'ocr' | 'mask';
+type OverlayMode = 'capture' | 'record' | 'scroll' | 'ocr' | 'mask' | 'rec-annotate';
 
 type OverlayAnnotTool =
   | 'rect'
@@ -74,6 +75,7 @@ interface OverlayAnnotation {
   points?: Array<{ x: number; y: number }>;
   text?: string;
   label?: string;
+  stepSize?: number;
   fontSize?: number;
   fontFamily?: string;
   textBgColor?: string;
@@ -124,6 +126,7 @@ function parseOverlayParams() {
       mosaicBlockSize: 14,
       coverColor: '#0f172a',
       locale: 'zh-CN',
+      initialSelection: null as OverlayRect | null,
     };
   }
   const hash = window.location.hash || '';
@@ -131,7 +134,11 @@ function parseOverlayParams() {
   const params = new URLSearchParams(qIdx >= 0 ? hash.slice(qIdx + 1) : '');
   const rawMode = params.get('mode');
   const mode: OverlayMode =
-    rawMode === 'record' || rawMode === 'scroll' || rawMode === 'ocr' || rawMode === 'mask'
+    rawMode === 'record' ||
+    rawMode === 'scroll' ||
+    rawMode === 'ocr' ||
+    rawMode === 'mask' ||
+    rawMode === 'rec-annotate'
       ? rawMode
       : 'capture';
   const rawMaskKind = params.get('maskKind');
@@ -142,6 +149,21 @@ function parseOverlayParams() {
   const parsedStroke = Number(params.get('defaultStrokeWidth'));
   const parsedBlur = Number(params.get('blurStrength'));
   const parsedMosaic = Number(params.get('mosaicBlockSize'));
+
+  const initX = Number(params.get('initX'));
+  const initY = Number(params.get('initY'));
+  const initW = Number(params.get('initW'));
+  const initH = Number(params.get('initH'));
+  const initialSelection: OverlayRect | null =
+    params.has('initW') &&
+    Number.isFinite(initX) &&
+    Number.isFinite(initY) &&
+    Number.isFinite(initW) &&
+    Number.isFinite(initH) &&
+    initW >= 16 &&
+    initH >= 16
+      ? { x: Math.max(0, initX), y: Math.max(0, initY), w: initW, h: initH }
+      : null;
 
   return {
     sessionId: params.get('sessionId') || '',
@@ -163,6 +185,7 @@ function parseOverlayParams() {
     mosaicBlockSize: Number.isFinite(parsedMosaic) && parsedMosaic > 0 ? Math.min(36, Math.max(6, parsedMosaic)) : 14,
     coverColor: params.get('coverColor') || '#0f172a',
     locale: params.get('locale') || 'zh-CN',
+    initialSelection,
   };
 }
 
@@ -256,15 +279,57 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
-function stepBadgeMetrics(ctx: CanvasRenderingContext2D, ann: OverlayAnnotation) {
+function stepBadgeMetrics(ctx: CanvasRenderingContext2D | null, ann: OverlayAnnotation) {
   const label = ann.label || '1';
-  const radius = Math.max(13, ann.strokeWidth * 3 + 7);
-  const fontSize = Math.round(radius * 1.05);
-  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
-  const textW = ctx.measureText(label).width;
-  const diameter = radius * 2;
-  const pillW = textW > radius * 1.32 ? Math.ceil(textW + radius * 1.15) : diameter;
-  return { label, radius, fontSize, pillW, pillH: diameter };
+  const diameter = Math.max(18, Math.min(96, Math.round(ann.stepSize || Math.max(28, ann.strokeWidth * 6 + 14))));
+  const radius = diameter / 2;
+  const fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+  let fontSize = Math.max(9, Math.round(diameter * 0.52));
+  const maxInnerW = diameter * 0.74;
+  let textW = label.length * fontSize * 0.62;
+  if (ctx) {
+    ctx.save();
+    ctx.font = `700 ${fontSize}px ${fontFamily}`;
+    textW = ctx.measureText(label).width;
+    if (textW > maxInnerW && label.length > 0) {
+      const scaled = Math.floor(fontSize * (maxInnerW / Math.max(1, textW)));
+      fontSize = Math.max(9, Math.min(fontSize, scaled));
+      ctx.font = `700 ${fontSize}px ${fontFamily}`;
+      textW = ctx.measureText(label).width;
+    }
+    ctx.restore();
+  }
+  const pillW = textW > maxInnerW ? Math.ceil(textW + diameter * 0.44) : diameter;
+  return { label, radius, diameter, fontSize, fontFamily, pillW, pillH: diameter };
+}
+
+function textAnnotationMetrics(ctx: CanvasRenderingContext2D | null, ann: OverlayAnnotation) {
+  const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
+  const fontFamily = ann.fontFamily || DEFAULT_FONT_FAMILY;
+  const content = ann.text || '';
+  const padX = Math.max(6, Math.round(fontSize * 0.3));
+  const padY = Math.max(4, Math.round(fontSize * 0.2));
+  let tw = Math.max(24, (content.length || 1) * fontSize * 0.65);
+  let ascent = fontSize * 0.74;
+  let descent = fontSize * 0.18;
+  if (ctx) {
+    ctx.save();
+    ctx.font = `600 ${fontSize}px ${fontFamily}`;
+    const tm = ctx.measureText(content || 'Ag');
+    tw = Math.max(content ? 10 : 24, ctx.measureText(content).width);
+    if (typeof tm.actualBoundingBoxAscent === 'number' && tm.actualBoundingBoxAscent > 0) {
+      ascent = tm.actualBoundingBoxAscent;
+      descent = Math.max(0, tm.actualBoundingBoxDescent || 0);
+    }
+    ctx.restore();
+  }
+  const glyphH = Math.max(fontSize * 0.85, ascent + descent);
+  const boxH = Math.max(fontSize * 1.25, glyphH + padY * 2);
+  const boxW = tw + padX * 2;
+  const boxX = ann.x1 - padX;
+  const boxY = ann.y1 - boxH / 2;
+  const baselineY = ann.y1 + (ascent - descent) / 2;
+  return { fontSize, fontFamily, content, tw, padX, padY, boxX, boxY, boxW, boxH, baselineY };
 }
 
 function drawOverlayAnnotation(
@@ -438,7 +503,7 @@ function drawOverlayAnnotation(
       ctx.setLineDash([]);
     }
   } else if (ann.type === 'step') {
-    const { label, radius, fontSize, pillW, pillH } = stepBadgeMetrics(ctx, ann);
+    const { label, radius, fontSize, fontFamily, pillW, pillH } = stepBadgeMetrics(ctx, ann);
     const isLightFill = ann.color.toLowerCase() === '#ffffff' || ann.color.toLowerCase() === '#facc15';
     ctx.shadowColor = 'rgba(0,0,0,0.32)';
     ctx.shadowBlur = 5;
@@ -448,43 +513,42 @@ function drawOverlayAnnotation(
       ctx.arc(ann.x1, ann.y1, radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowColor = 'transparent';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = Math.max(1.5, Math.min(3, radius * 0.12));
       ctx.strokeStyle = isLightFill ? '#0f172a' : '#ffffff';
       ctx.stroke();
     } else {
       drawRoundedRectPath(ctx, ann.x1 - pillW / 2, ann.y1 - radius, pillW, pillH, radius);
       ctx.fill();
       ctx.shadowColor = 'transparent';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = Math.max(1.5, Math.min(3, radius * 0.12));
       ctx.strokeStyle = isLightFill ? '#0f172a' : '#ffffff';
       ctx.stroke();
     }
     ctx.fillStyle = isLightFill ? '#0f172a' : '#ffffff';
-    ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.font = `700 ${fontSize}px ${fontFamily}`;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, ann.x1, ann.y1 + 0.5);
+    ctx.textBaseline = 'alphabetic';
+    const tm = ctx.measureText(label);
+    const ascent = typeof tm.actualBoundingBoxAscent === 'number' && tm.actualBoundingBoxAscent > 0 ? tm.actualBoundingBoxAscent : fontSize * 0.72;
+    const descent = typeof tm.actualBoundingBoxDescent === 'number' ? Math.max(0, tm.actualBoundingBoxDescent) : fontSize * 0.16;
+    ctx.fillText(label, ann.x1, ann.y1 + (ascent - descent) / 2);
   } else if (ann.type === 'text') {
-    const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
-    const fontFamily = ann.fontFamily || DEFAULT_FONT_FAMILY;
-    ctx.font = `600 ${fontSize}px ${fontFamily}`;
-    ctx.textBaseline = 'top';
-    const content = ann.text || '';
-    if ((ann.textBgOpacity ?? 0) > 0 && ann.textBgColor && content) {
-      const padX = Math.max(5, Math.round(fontSize * 0.28));
-      const padY = Math.max(3, Math.round(fontSize * 0.16));
-      const tw = ctx.measureText(content).width;
+    const m = textAnnotationMetrics(ctx, ann);
+    ctx.font = `600 ${m.fontSize}px ${m.fontFamily}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    if ((ann.textBgOpacity ?? 0) > 0 && ann.textBgColor && m.content) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, ann.textBgOpacity ?? 0));
       ctx.fillStyle = ann.textBgColor;
-      drawRoundedRectPath(ctx, ann.x1 - padX, ann.y1 - padY, tw + padX * 2, fontSize * 1.2 + padY * 2, 5);
+      drawRoundedRectPath(ctx, m.boxX, m.boxY, m.boxW, m.boxH, 5);
       ctx.fill();
       ctx.restore();
     }
     ctx.fillStyle = ann.color;
     ctx.shadowColor = (ann.textBgOpacity ?? 0) > 0.35 ? 'transparent' : 'rgba(0,0,0,0.55)';
     ctx.shadowBlur = (ann.textBgOpacity ?? 0) > 0.35 ? 0 : 4;
-    ctx.fillText(content, ann.x1, ann.y1);
+    ctx.fillText(m.content, ann.x1, m.baselineY);
   }
 
   ctx.restore();
@@ -500,11 +564,8 @@ function drawAnnotationSelectionBox(ctx: CanvasRenderingContext2D, ann: OverlayA
     const { radius, pillW, pillH } = stepBadgeMetrics(ctx, ann);
     ctx.strokeRect(ann.x1 - pillW / 2 - 4, ann.y1 - radius - 4, pillW + 8, pillH + 8);
   } else if (ann.type === 'text') {
-    const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
-    const fontFamily = ann.fontFamily || DEFAULT_FONT_FAMILY;
-    ctx.font = `600 ${fontSize}px ${fontFamily}`;
-    const tw = Math.max(24, ctx.measureText(ann.text || '').width);
-    ctx.strokeRect(ann.x1 - 6, ann.y1 - 4, tw + 12, fontSize * 1.2 + 8);
+    const m = textAnnotationMetrics(ctx, ann);
+    ctx.strokeRect(m.boxX - 2, m.boxY - 2, m.boxW + 4, m.boxH + 4);
   } else if ((ann.type === 'pen' || ann.type === 'highlighter') && ann.points && ann.points.length) {
     let minX = Infinity;
     let minY = Infinity;
@@ -536,24 +597,12 @@ function hitTestOverlayAnnotation(
 ): boolean {
   if (ann.type === 'eraser') return false;
   if (ann.type === 'step') {
-    const r = Math.max(13, ann.strokeWidth * 3 + 7);
-    let halfW = r;
-    if (ctx) {
-      halfW = stepBadgeMetrics(ctx, ann).pillW / 2;
-    }
-    return Math.abs(px - ann.x1) <= halfW + 5 && Math.abs(py - ann.y1) <= r + 5;
+    const { radius, pillW } = stepBadgeMetrics(ctx, ann);
+    return Math.abs(px - ann.x1) <= pillW / 2 + 5 && Math.abs(py - ann.y1) <= radius + 5;
   }
   if (ann.type === 'text') {
-    const fontSize = ann.fontSize || Math.max(16, ann.strokeWidth * 4 + 10);
-    const fontFamily = ann.fontFamily || DEFAULT_FONT_FAMILY;
-    let w = (ann.text?.length || 1) * fontSize * 0.68;
-    if (ctx) {
-      ctx.save();
-      ctx.font = `600 ${fontSize}px ${fontFamily}`;
-      w = Math.max(24, ctx.measureText(ann.text || '').width);
-      ctx.restore();
-    }
-    return px >= ann.x1 - 6 && px <= ann.x1 + w + 6 && py >= ann.y1 - 4 && py <= ann.y1 + fontSize * 1.25 + 6;
+    const m = textAnnotationMetrics(ctx, ann);
+    return px >= m.boxX - 4 && px <= m.boxX + m.boxW + 4 && py >= m.boxY - 4 && py <= m.boxY + m.boxH + 4;
   }
   if (ann.type === 'pen' || ann.type === 'highlighter') {
     return (ann.points || []).some((p) => Math.hypot(px - p.x, py - p.y) <= Math.max(10, ann.strokeWidth + 6));
@@ -597,18 +646,21 @@ export function ScreenOverlayWindow() {
   const { electronBridge } = useWorkbench();
   const cfg = useMemo(() => parseOverlayParams(), []);
   const isZh = cfg.locale === 'zh-CN';
+  const canAnnotate = cfg.mode === 'capture' || cfg.mode === 'rec-annotate';
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const annotLayerRef = useRef<HTMLCanvasElement | null>(null);
   const inlineInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [selection, setSelection] = useState<OverlayRect | null>(null);
+  const [selection, setSelection] = useState<OverlayRect | null>(() => cfg.initialSelection);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [hoverCursor, setHoverCursor] = useState<string>('crosshair');
   const [dragging, setDragging] = useState(false);
 
-  // Live PixPin annotation state (available directly on the mask in capture mode)
-  const [activeTool, setActiveTool] = useState<OverlayAnnotTool | null>(null);
+  // Live PixPin annotation state (available directly on the mask in capture & rec-annotate modes)
+  const [activeTool, setActiveTool] = useState<OverlayAnnotTool | null>(() =>
+    cfg.mode === 'rec-annotate' ? 'arrow' : null,
+  );
   const [color, setColor] = useState<string>(cfg.defaultColor);
   const [coverColor, setCoverColor] = useState<string>(cfg.coverColor);
   const [shapeFillColor, setShapeFillColor] = useState<string>('#38bdf8');
@@ -618,6 +670,7 @@ export function ScreenOverlayWindow() {
   const [textBgColor, setTextBgColor] = useState<string>('#0f172a');
   const [textBgOpacity, setTextBgOpacity] = useState<number>(0);
   const [eraserSize, setEraserSize] = useState<number>(22);
+  const [stepSize, setStepSize] = useState<number>(32);
   const [clearConfirmOpen, setClearConfirmOpen] = useState<boolean>(false);
   const [strokeWidth, setStrokeWidth] = useState<number>(cfg.defaultStrokeWidth);
   const [effectStrength, setEffectStrength] = useState<number>(cfg.blurStrength);
@@ -940,20 +993,20 @@ export function ScreenOverlayWindow() {
 
       if (clearConfirmOpen) return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && cfg.mode === 'capture') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && canAnnotate) {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && cfg.mode === 'capture') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && canAnnotate) {
         e.preventDefault();
         handleRedo();
         return;
       }
 
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnId && cfg.mode === 'capture') {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnId && canAnnotate) {
         e.preventDefault();
         setAnnotations((prev) => {
           setRedoStack((rs) => [...rs, prev]);
@@ -966,17 +1019,19 @@ export function ScreenOverlayWindow() {
       if (e.key === 'Enter') {
         e.preventDefault();
         const defaultAction =
-          cfg.mode === 'record'
-            ? 'record'
-            : cfg.mode === 'scroll'
-              ? 'scroll'
-              : cfg.mode === 'ocr'
-                ? 'ocr'
-                : cfg.mode === 'mask'
-                  ? 'mask'
-                  : annotations.length > 0
-                    ? 'copy'
-                    : cfg.defaultAction || 'copy';
+          cfg.mode === 'rec-annotate'
+            ? 'rec-annotate'
+            : cfg.mode === 'record'
+              ? 'record'
+              : cfg.mode === 'scroll'
+                ? 'scroll'
+                : cfg.mode === 'ocr'
+                  ? 'ocr'
+                  : cfg.mode === 'mask'
+                    ? 'mask'
+                    : annotations.length > 0
+                      ? 'copy'
+                      : cfg.defaultAction || 'copy';
         handleConfirm(defaultAction);
         return;
       }
@@ -1197,6 +1252,8 @@ export function ScreenOverlayWindow() {
       } else if (activeTool) {
         setActiveTool(null);
         setSelectedAnnId(null);
+      } else if (cfg.mode === 'rec-annotate') {
+        handleCancel();
       } else if (selection) {
         setSelection(null);
         setAnnotations([]);
@@ -1216,19 +1273,21 @@ export function ScreenOverlayWindow() {
     const px = e.clientX;
     const py = e.clientY;
 
-    // If an annotation tool is active in capture mode and we have a selection:
-    if (cfg.mode === 'capture' && activeTool && selection && selection.w >= 8 && selection.h >= 8) {
-      // Always allow resizing via the 8 handles
-      const resizeHit = hitTestResizeHandleOnly(px, py, selection);
-      if (resizeHit) {
-        dragRef.current = {
-          handle: resizeHit,
-          startX: px,
-          startY: py,
-          originRect: { ...selection },
-        };
-        setDragging(true);
-        return;
+    // If an annotation tool is active in capture or rec-annotate mode and we have a selection:
+    if (canAnnotate && activeTool && selection && selection.w >= 8 && selection.h >= 8) {
+      // Allow resizing via the 8 handles in capture mode (locked to recording bounds in rec-annotate)
+      if (cfg.mode !== 'rec-annotate') {
+        const resizeHit = hitTestResizeHandleOnly(px, py, selection);
+        if (resizeHit) {
+          dragRef.current = {
+            handle: resizeHit,
+            startX: px,
+            startY: py,
+            originRect: { ...selection },
+          };
+          setDragging(true);
+          return;
+        }
       }
 
       const insideSelection =
@@ -1270,6 +1329,7 @@ export function ScreenOverlayWindow() {
             type: 'step',
             color,
             strokeWidth,
+            stepSize,
             x1: px,
             y1: py,
             x2: px,
@@ -1287,7 +1347,7 @@ export function ScreenOverlayWindow() {
           setInlineEditor({
             mode: 'new-text',
             x: px,
-            y: Math.max(selection.y + 2, py - 10),
+            y: Math.max(selection.y + 8, Math.min(selection.y + selection.h - 8, py)),
             value: '',
           });
           return;
@@ -1320,6 +1380,10 @@ export function ScreenOverlayWindow() {
         return;
       }
       // Clicking outside selection while a tool is active does not destroy existing annotations
+      return;
+    }
+
+    if (cfg.mode === 'rec-annotate') {
       return;
     }
 
@@ -1506,7 +1570,7 @@ export function ScreenOverlayWindow() {
     const py = e.clientY;
 
     // Double-click any placed numbered badge or text annotation to edit its text manually
-    if (cfg.mode === 'capture' && annotations.length > 0) {
+    if (canAnnotate && annotations.length > 0) {
       const ctx = canvasRef.current?.getContext('2d') ?? null;
       for (let i = annotations.length - 1; i >= 0; i--) {
         const ann = annotations[i];
@@ -1525,17 +1589,19 @@ export function ScreenOverlayWindow() {
 
     if (!activeTool) {
       handleConfirm(
-        cfg.mode === 'record'
-          ? 'record'
-          : cfg.mode === 'scroll'
-            ? 'scroll'
-            : cfg.mode === 'ocr'
-              ? 'ocr'
-              : cfg.mode === 'mask'
-                ? 'mask'
-                : annotations.length > 0
-                  ? 'copy'
-                  : cfg.defaultAction || 'copy',
+        cfg.mode === 'rec-annotate'
+          ? 'rec-annotate'
+          : cfg.mode === 'record'
+            ? 'record'
+            : cfg.mode === 'scroll'
+              ? 'scroll'
+              : cfg.mode === 'ocr'
+                ? 'ocr'
+                : cfg.mode === 'mask'
+                  ? 'mask'
+                  : annotations.length > 0
+                    ? 'copy'
+                    : cfg.defaultAction || 'copy',
       );
     }
   };
@@ -1553,8 +1619,8 @@ export function ScreenOverlayWindow() {
 
   // Compute toolbar anchor cleanly inside viewport bounds
   const showToolbar = Boolean(selection && selection.w >= 8 && selection.h >= 8 && !dragging);
-  const showStyleBar = cfg.mode === 'capture';
-  const toolbarWidth = cfg.mode === 'capture' ? 910 : cfg.mode === 'record' ? 344 : 260;
+  const showStyleBar = canAnnotate;
+  const toolbarWidth = cfg.mode === 'capture' ? 910 : cfg.mode === 'rec-annotate' ? 680 : cfg.mode === 'record' ? 344 : 260;
   const toolbarEstHeight = showStyleBar ? 92 : 44;
   const toolbarLeft = selection
     ? Math.max(
@@ -1599,6 +1665,8 @@ export function ScreenOverlayWindow() {
         else if (activeTool) {
           setActiveTool(null);
           setSelectedAnnId(null);
+        } else if (cfg.mode === 'rec-annotate') {
+          handleCancel();
         } else if (selection) {
           setSelection(null);
           setAnnotations([]);
@@ -1631,23 +1699,27 @@ export function ScreenOverlayWindow() {
           </span>
           <span className="text-slate-500">·</span>
           <span className="text-slate-200">
-            {cfg.mode === 'record'
+            {cfg.mode === 'rec-annotate'
               ? isZh
-                ? '拖拽框选录制区域（录制直接进行，可在扩展内暂停/停止/添加模糊与遮挡）'
-                : 'Drag to select recording region'
-              : cfg.mode === 'mask'
+                ? '在录制区域内绘制实时标注，点击「确认添加标注」叠加到录屏画面（录屏结束自动清除）'
+                : 'Draw live annotations inside the recording region, then confirm'
+              : cfg.mode === 'record'
                 ? isZh
-                  ? `拖拽框选要添加「${maskKindLabel}」的区域 · 松开即生效 · Esc 取消`
-                  : `Drag to add ${cfg.maskKind} mask · Release to confirm · Esc cancel`
-                : cfg.mode === 'scroll'
+                  ? '拖拽框选录制区域（确认后倒计时 3 秒开始录制）'
+                  : 'Drag to select recording region'
+                : cfg.mode === 'mask'
                   ? isZh
-                    ? '拖拽框选滚动长图区域'
-                    : 'Drag to select scroll region'
-                  : isZh
-                    ? '拖拽框选后可直接在蒙版工具栏标注（图形/标数字/文本/模糊/遮挡）· 右键退回'
-                    : 'Drag region then annotate directly on the mask · Right-click reset · Esc cancel'}
+                    ? `拖拽框选要添加「${maskKindLabel}」的区域 · 松开即生效 · Esc 取消`
+                    : `Drag to add ${cfg.maskKind} mask · Release to confirm · Esc cancel`
+                  : cfg.mode === 'scroll'
+                    ? isZh
+                      ? '拖拽框选滚动长图区域（确认后倒计时 3 秒开始自动滚动）'
+                      : 'Drag to select scroll region'
+                    : isZh
+                      ? '拖拽框选后可直接在蒙版工具栏标注（图形/标数字/文本/模糊/遮挡）· 右键退回'
+                      : 'Drag region then annotate directly on the mask · Right-click reset · Esc cancel'}
           </span>
-          {cfg.mode !== 'mask' && (
+          {cfg.mode !== 'mask' && cfg.mode !== 'rec-annotate' && (
             <>
               <button
                 type="button"
@@ -1710,8 +1782,9 @@ export function ScreenOverlayWindow() {
       {inlineEditor && (
         <div
           style={{
-            left: `${Math.max(8, Math.min(vw - 240, Math.round(inlineEditor.x)))}px`,
-            top: `${Math.max(8, Math.min(vh - 46, Math.round(inlineEditor.y - (inlineEditor.mode === 'edit-step' ? 18 : 4))))}px`,
+            left: `${Math.max(8, Math.min(vw - 260, Math.round(inlineEditor.x - 6)))}px`,
+            top: `${Math.max(24, Math.min(vh - 28, Math.round(inlineEditor.y)))}px`,
+            transform: 'translateY(-50%)',
           }}
           className="fixed z-40 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-sky-400/70 bg-[#11151e]/95 shadow-2xl backdrop-blur-md"
           onMouseDown={(e) => e.stopPropagation()}
@@ -1746,12 +1819,13 @@ export function ScreenOverlayWindow() {
               color: inlineEditor.mode === 'edit-step' ? '#ffffff' : color,
               fontFamily: inlineEditor.mode === 'edit-step' ? undefined : textFontFamily,
               fontSize: inlineEditor.mode === 'edit-step' ? undefined : `${Math.min(28, Math.max(12, textFontSize))}px`,
+              lineHeight: 1.25,
               backgroundColor:
                 inlineEditor.mode === 'edit-step' || textBgOpacity <= 0
                   ? 'transparent'
                   : textBgColor,
             }}
-            className="w-52 rounded text-sm font-semibold outline-none placeholder:text-slate-400 placeholder:font-normal px-1.5 py-0.5"
+            className="w-52 rounded text-sm font-semibold outline-none placeholder:text-slate-400 placeholder:font-normal px-1.5 py-0.5 align-middle"
           />
           <button
             type="button"
@@ -1780,7 +1854,7 @@ export function ScreenOverlayWindow() {
           onMouseDown={(e) => e.stopPropagation()}
         >
           <div className="flex flex-wrap items-center gap-0.5 px-1.5 py-1 rounded-lg border border-white/15 bg-[#151922]/95 text-white shadow-2xl backdrop-blur-md">
-            {cfg.mode === 'capture' && (
+            {canAnnotate && (
               <>
                 {/* Shapes, Arrow, Line, Pen, Highlighter, Blur, Mosaic, Cover, Number Badge, Text, Move */}
                 <button
@@ -1841,22 +1915,26 @@ export function ScreenOverlayWindow() {
                 >
                   <Highlighter className="w-3.5 h-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => toggleTool('blur')}
-                  className={toolBtnClass('blur')}
-                  title={isZh ? '模糊隐私打码' : 'Blur Privacy Mask'}
-                >
-                  <Droplets className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleTool('mosaic')}
-                  className={toolBtnClass('mosaic')}
-                  title={isZh ? '马赛克打码' : 'Mosaic'}
-                >
-                  <Grid2x2 className="w-3.5 h-3.5" />
-                </button>
+                {cfg.mode === 'capture' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => toggleTool('blur')}
+                      className={toolBtnClass('blur')}
+                      title={isZh ? '模糊隐私打码' : 'Blur Privacy Mask'}
+                    >
+                      <Droplets className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleTool('mosaic')}
+                      className={toolBtnClass('mosaic')}
+                      title={isZh ? '马赛克打码' : 'Mosaic'}
+                    >
+                      <Grid2x2 className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => toggleTool('cover')}
@@ -1871,8 +1949,8 @@ export function ScreenOverlayWindow() {
                   className={toolBtnClass('step')}
                   title={
                     isZh
-                      ? '标数字（自动从1递增，可手输新文本，双击圆圈可编辑）'
-                      : 'Numbered Badge (auto 1,2,3..., custom text supported)'
+                      ? '标数字（可调尺寸，自动递增，双击圆圈可改字）'
+                      : 'Numbered Badge (resizable, auto 1,2,3...)'
                   }
                 >
                   <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border-[1.6px] border-current text-[10px] font-bold leading-none">
@@ -1883,7 +1961,7 @@ export function ScreenOverlayWindow() {
                   type="button"
                   onClick={() => toggleTool('text')}
                   className={toolBtnClass('text')}
-                  title={isZh ? '文本标注（点击输入，双击可修改）' : 'Text'}
+                  title={isZh ? '文本标注（垂直居中，双击可修改）' : 'Text'}
                 >
                   <Type className="w-3.5 h-3.5" />
                 </button>
@@ -1945,52 +2023,67 @@ export function ScreenOverlayWindow() {
 
                 <div className="w-px h-4 bg-white/15 mx-1" />
 
-                {/* Capture actions */}
-                <button
-                  type="button"
-                  onClick={() => handleConfirm('pin')}
-                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-                  title={isZh ? '置顶贴图' : 'Pin to Screen'}
-                >
-                  <Pin className="w-3.5 h-3.5 text-amber-400" />
-                  {isZh ? '贴图' : 'Pin'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConfirm('ocr')}
-                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-                  title={isZh ? 'AI OCR 翻译' : 'AI OCR Translate'}
-                >
-                  <Languages className="w-3.5 h-3.5 text-violet-400" />
-                  OCR
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConfirm('save')}
-                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-                  title={isZh ? '保存截图到本地' : 'Save Screenshot'}
-                >
-                  <Download className="w-3.5 h-3.5 text-sky-300" />
-                  {isZh ? '保存' : 'Save'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConfirm('annotate')}
-                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
-                  title={isZh ? '打开工作台继续编辑' : 'Open in Studio'}
-                >
-                  <Camera className="w-3.5 h-3.5 text-sky-400" />
-                  {isZh ? '工作台' : 'Studio'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConfirm('copy')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold cursor-pointer transition-colors"
-                  title={isZh ? '完成并复制到剪贴板 (Ctrl+C)' : 'Copy (Ctrl+C)'}
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  {isZh ? '完成复制' : 'Copy'}
-                </button>
+                {cfg.mode === 'rec-annotate' ? (
+                  <button
+                    type="button"
+                    onClick={() => handleConfirm('rec-annotate')}
+                    disabled={annotations.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 text-xs font-semibold cursor-pointer transition-colors"
+                    title={isZh ? '将当前标注叠加到录屏画面 (Enter)' : 'Apply live annotation to recording'}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {isZh ? '确认添加标注' : 'Apply Annotation'}
+                  </button>
+                ) : (
+                  <>
+                    {/* Capture actions */}
+                    <button
+                      type="button"
+                      onClick={() => handleConfirm('pin')}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                      title={isZh ? '置顶贴图' : 'Pin to Screen'}
+                    >
+                      <Pin className="w-3.5 h-3.5 text-amber-400" />
+                      {isZh ? '贴图' : 'Pin'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirm('ocr')}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                      title={isZh ? 'AI OCR 翻译' : 'AI OCR Translate'}
+                    >
+                      <Languages className="w-3.5 h-3.5 text-violet-400" />
+                      OCR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirm('save')}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                      title={isZh ? '保存截图到本地' : 'Save Screenshot'}
+                    >
+                      <Download className="w-3.5 h-3.5 text-sky-300" />
+                      {isZh ? '保存' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirm('annotate')}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/10 text-xs text-slate-200 cursor-pointer transition-colors"
+                      title={isZh ? '打开工作台继续编辑' : 'Open in Studio'}
+                    >
+                      <Camera className="w-3.5 h-3.5 text-sky-400" />
+                      {isZh ? '工作台' : 'Studio'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirm('copy')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold cursor-pointer transition-colors"
+                      title={isZh ? '完成并复制到剪贴板 (Ctrl+C)' : 'Copy (Ctrl+C)'}
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      {isZh ? '完成复制' : 'Copy'}
+                    </button>
+                  </>
+                )}
               </>
             )}
 
@@ -2072,8 +2165,8 @@ export function ScreenOverlayWindow() {
           {/* Style sub-bar: color pickers, shape fill+opacity, text font/size/bg, eraser size */}
           {showStyleBar && (
             <div className="self-start flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/15 bg-[#151922]/95 text-white text-xs shadow-xl backdrop-blur-md">
-              {/* Stroke / Badge Size (hidden for text & eraser where dedicated size controls apply) */}
-              {activeTool !== 'text' && activeTool !== 'eraser' && (
+              {/* Stroke Width (hidden for text, eraser, and step where dedicated size controls apply) */}
+              {activeTool !== 'text' && activeTool !== 'eraser' && activeTool !== 'step' && (
                 <>
                   <div className="flex items-center gap-1">
                     {STROKE_SIZES.map((sz) => (
@@ -2267,6 +2360,33 @@ export function ScreenOverlayWindow() {
                   <div className="w-px h-4 bg-white/15" />
                   <div className="flex items-center gap-1.5">
                     <span className="text-[11px] text-slate-300">
+                      {isZh ? '尺寸' : 'Size'}
+                    </span>
+                    <input
+                      type="range"
+                      min={20}
+                      max={80}
+                      value={stepSize}
+                      onChange={(e) => {
+                        const nextSz = Number(e.target.value);
+                        setStepSize(nextSz);
+                        if (selectedAnnId) {
+                          setAnnotations((prev) =>
+                            prev.map((a) =>
+                              a.id === selectedAnnId && a.type === 'step'
+                                ? { ...a, stepSize: nextSz }
+                                : a,
+                            ),
+                          );
+                        }
+                      }}
+                      className="w-20 accent-sky-400 cursor-pointer"
+                    />
+                    <span className="font-mono text-[11px] text-sky-300 w-8">{stepSize}px</span>
+                  </div>
+                  <div className="w-px h-4 bg-white/15" />
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-300">
                       {isZh ? '当前标号' : 'Next'}
                     </span>
                     <input
@@ -2354,25 +2474,78 @@ export function ScreenOverlayWindow() {
 }
 
 /**
- * Click-through transparent recording border (`#record-frame`) outlining the live desktop region
- * currently being recorded, including live Pause indicator and real-time Blur / Cover / Mosaic masks.
+ * Click-through transparent recording / scroll-capture border (`#record-frame`) outlining the
+ * live desktop region. Displays:
+ * - An outer-edge status bar strictly outside the captured bounds (`录制中` / `录制暂停` / `滚动截屏中 · 按 Esc 退出`)
+ * - A cinema film-leader 3-second countdown (`3 → 2 → 1`) centered in the region before capture starts
+ * - Live Blur / Cover / Mosaic masks and live recording annotation overlays
  */
 export function RecordingFrameWindow() {
   const { electronBridge } = useWorkbench();
   const initial = useMemo(() => {
-    if (typeof window === 'undefined') return { paused: false, label: '' };
+    if (typeof window === 'undefined') {
+      return {
+        paused: false,
+        label: '',
+        status: 'recording' as 'countdown' | 'recording' | 'paused' | 'scroll-countdown' | 'scrolling',
+        countdown: 0,
+        escHint: '',
+        borderColor: '',
+        edgePos: 'top' as 'top' | 'bottom',
+        stripH: 28,
+      };
+    }
     const hash = window.location.hash || '';
     const qIdx = hash.indexOf('?');
     const params = new URLSearchParams(qIdx >= 0 ? hash.slice(qIdx + 1) : '');
+    const rawStatus = params.get('status');
+    const paused = params.get('paused') === '1';
+    const status =
+      rawStatus === 'countdown' ||
+      rawStatus === 'recording' ||
+      rawStatus === 'paused' ||
+      rawStatus === 'scroll-countdown' ||
+      rawStatus === 'scrolling'
+        ? rawStatus
+        : paused
+          ? 'paused'
+          : 'recording';
+    const cd = Math.max(0, Math.min(10, Number(params.get('countdown') || '0') || 0));
+    const edgePos: 'top' | 'bottom' = params.get('edgePos') === 'bottom' ? 'bottom' : 'top';
+    const stripH = Math.max(20, Math.min(48, Number(params.get('stripH') || '28') || 28));
     return {
-      paused: params.get('paused') === '1',
+      paused,
       label: params.get('label') || '',
+      status,
+      countdown: cd,
+      escHint: params.get('escHint') || '',
+      borderColor: params.get('borderColor') || '',
+      edgePos,
+      stripH,
     };
   }, []);
 
   const [paused, setPaused] = useState<boolean>(initial.paused);
   const [label, setLabel] = useState<string>(initial.label);
+  const [status, setStatus] = useState<
+    'countdown' | 'recording' | 'paused' | 'scroll-countdown' | 'scrolling'
+  >(initial.status);
+  const [escHint, setEscHint] = useState<string>(initial.escHint);
+  const [borderColor, setBorderColor] = useState<string>(initial.borderColor);
+  const [edgePos, setEdgePos] = useState<'top' | 'bottom'>(initial.edgePos);
+  const [stripH, setStripH] = useState<number>(initial.stripH);
   const [masks, setMasks] = useState<RecordingMaskOverlayItem[]>([]);
+  const [annotations, setAnnotations] = useState<RecordingAnnotationOverlayItem[]>([]);
+
+  // Smooth 60fps local cinema countdown state (`3 -> 2 -> 1 -> 0`)
+  const [countdownTotalSec, setCountdownTotalSec] = useState<number>(initial.countdown);
+  const [countdownStartMs, setCountdownStartMs] = useState<number>(() =>
+    initial.countdown > 0 ? performance.now() : 0,
+  );
+  const [countdownDigit, setCountdownDigit] = useState<number>(initial.countdown);
+  const [countdownFrac, setCountdownFrac] = useState<number>(0);
+
+  const scrollFinishTriggeredRef = useRef<boolean>(false);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -2397,46 +2570,242 @@ export function RecordingFrameWindow() {
     return electronBridge.onRecordingIndicatorUpdate((payload: RecordingIndicatorUpdateEvent) => {
       if (typeof payload.paused === 'boolean') setPaused(payload.paused);
       if (typeof payload.label === 'string') setLabel(payload.label);
+      if (payload.status) {
+        setStatus(payload.status);
+        if (payload.status === 'scroll-countdown' || payload.status === 'scrolling') {
+          scrollFinishTriggeredRef.current = false;
+        }
+      }
+      if (typeof payload.escHint === 'string') setEscHint(payload.escHint);
+      if (typeof payload.borderColor === 'string') setBorderColor(payload.borderColor);
+      if (payload.edgePos === 'top' || payload.edgePos === 'bottom') setEdgePos(payload.edgePos);
+      if (typeof payload.stripH === 'number' && payload.stripH >= 20) setStripH(payload.stripH);
       if (Array.isArray(payload.masks)) setMasks(payload.masks);
+      if (Array.isArray(payload.annotations)) setAnnotations(payload.annotations);
+      if (payload.countdown === null || payload.countdown === 0) {
+        setCountdownTotalSec(0);
+        setCountdownDigit(0);
+        setCountdownStartMs(0);
+      } else if (typeof payload.countdown === 'number' && payload.countdown > 0) {
+        setCountdownTotalSec(payload.countdown);
+        setCountdownDigit(payload.countdown);
+        setCountdownFrac(0);
+        setCountdownStartMs(performance.now());
+      }
     });
   }, [electronBridge]);
 
+  // Drive smooth 60fps cinema leader radar sweep during countdown
+  useEffect(() => {
+    if (countdownTotalSec <= 0 || countdownStartMs <= 0) return undefined;
+    let rafId = 0;
+    const totalMs = countdownTotalSec * 1000;
+    const tick = (now: number) => {
+      const elapsed = Math.max(0, now - countdownStartMs);
+      if (elapsed >= totalMs) {
+        setCountdownDigit(0);
+        setCountdownTotalSec(0);
+        setCountdownFrac(0);
+        setStatus((prev) => {
+          if (prev === 'countdown') return 'recording';
+          if (prev === 'scroll-countdown') return 'scrolling';
+          return prev;
+        });
+        return;
+      }
+      const remaining = Math.max(1, Math.ceil((totalMs - elapsed) / 1000));
+      setCountdownDigit(remaining);
+      setCountdownFrac((elapsed % 1000) / 1000);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [countdownTotalSec, countdownStartMs]);
+
+  // Poll scroll-capture status so pressing Esc or reaching page bottom automatically opens the scaled annotation window
+  useEffect(() => {
+    if (status !== 'scrolling' && status !== 'scroll-countdown') return undefined;
+    const timer = window.setInterval(() => {
+      if (scrollFinishTriggeredRef.current) return;
+      void electronBridge
+        .executeHostCommand('screenshots.scrollStatus')
+        .then((res) => {
+          const data = res as {
+            running?: boolean;
+            pendingFinish?: boolean;
+            canceledDuringCountdown?: boolean;
+          } | null;
+          if (!data || data.running !== false || scrollFinishTriggeredRef.current) return;
+          if (data.pendingFinish) {
+            scrollFinishTriggeredRef.current = true;
+            void electronBridge.executeHostCommand('screenshots.finishScrollAndAnnotate');
+          } else if (data.canceledDuringCountdown) {
+            scrollFinishTriggeredRef.current = true;
+            void electronBridge.executeHostCommand('screenshots.stopAutoScroll');
+          }
+        })
+        .catch(() => {
+          // Ignore transient poll errors
+        });
+    }, 220);
+    return () => window.clearInterval(timer);
+  }, [electronBridge, status]);
+
+  const isScrollMode = status === 'scrolling' || status === 'scroll-countdown';
+  const isPaused = !isScrollMode && (paused || status === 'paused');
+  const resolvedBorderColor =
+    borderColor || (isScrollMode ? '#38bdf8' : isPaused ? '#fbbf24' : '#ef4444');
+  const showCountdown = countdownDigit > 0;
+  const sweepDeg = Math.round(countdownFrac * 360);
+
   return (
-    <div className="fixed inset-0 w-screen h-screen pointer-events-none bg-transparent p-[2px]">
+    <div
+      className={`fixed inset-0 w-screen h-screen pointer-events-none bg-transparent flex ${
+        edgePos === 'bottom' ? 'flex-col-reverse' : 'flex-col'
+      }`}
+    >
+      {/* Outer-edge status strip — strictly OUTSIDE the captured region bounds */}
       <div
-        className={`relative w-full h-full border-2 border-dashed rounded-[2px] shadow-[0_0_0_1px_rgba(0,0,0,0.5)] overflow-hidden ${
-          paused ? 'border-amber-400' : 'border-red-500'
-        }`}
+        style={{ height: `${stripH}px` }}
+        className="w-full shrink-0 flex items-center justify-between px-1.5"
       >
-        {/* Subtle corner status chip */}
         <div
-          className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wide text-white shadow ${
-            paused ? 'bg-amber-500/90' : 'bg-red-600/85'
+          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-semibold tracking-wide text-white shadow-lg border border-white/15 backdrop-blur-md ${
+            isScrollMode
+              ? 'bg-sky-600/92'
+              : isPaused
+                ? 'bg-amber-500/95 text-slate-950'
+                : 'bg-red-600/92'
           }`}
         >
-          {paused ? '❚❚ 已暂停' : `● REC${label ? ` · ${label}` : ''}`}
+          {isScrollMode ? (
+            <>
+              <span className="inline-block w-2 h-2 rounded-full bg-white animate-pulse" />
+              <span>
+                {showCountdown
+                  ? `准备滚动截屏 (${countdownDigit}s)`
+                  : '滚动截屏中'}
+              </span>
+            </>
+          ) : isPaused ? (
+            <>
+              <span className="font-bold leading-none">❚❚</span>
+              <span>录制暂停{label ? ` · ${label}` : ''}</span>
+            </>
+          ) : (
+            <>
+              <span className="inline-block w-2 h-2 rounded-full bg-white animate-pulse" />
+              <span>
+                {showCountdown
+                  ? `准备录制 (${countdownDigit}s)`
+                  : `录制中${label ? ` · ${label}` : ''}`}
+              </span>
+            </>
+          )}
         </div>
 
-        {/* Real-time live privacy masks (blur / cover / mosaic) inside the recording frame */}
-        {masks.map((m) => {
-          const left = `${Math.max(0, Math.min(100, m.x * 100))}%`;
-          const top = `${Math.max(0, Math.min(100, m.y * 100))}%`;
-          const width = `${Math.max(0.5, Math.min(100, m.width * 100))}%`;
-          const height = `${Math.max(0.5, Math.min(100, m.height * 100))}%`;
-          if (m.kind === 'cover') {
-            return (
-              <div
-                key={m.id}
-                style={{ left, top, width, height, backgroundColor: m.color || '#0f172a' }}
-                className="absolute border border-white/25 flex items-center justify-center"
-              >
-                <span className="text-[10px] font-medium text-white/75 select-none">
-                  {m.label || '遮挡'}
+        {(isScrollMode || escHint) && (
+          <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold text-white bg-slate-900/90 border border-white/20 shadow-lg backdrop-blur-md">
+            <span>{escHint || '按 Esc 退出'}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Inner dashed frame exactly hugging the captured region */}
+      <div className="flex-1 w-full p-[2px] min-h-0">
+        <div
+          style={{ borderColor: resolvedBorderColor }}
+          className="relative w-full h-full border-2 border-dashed rounded-[2px] shadow-[0_0_0_1px_rgba(0,0,0,0.55)] overflow-hidden"
+        >
+          {/* Cinema film-leader 3-second countdown centered inside the region */}
+          {showCountdown && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/15">
+              <div className="relative w-32 h-32 rounded-full flex items-center justify-center shadow-[0_0_40px_rgba(0,0,0,0.65)]">
+                {/* Rotating film-leader radar sweep */}
+                <div
+                  style={{
+                    background: `conic-gradient(from 0deg, ${
+                      isScrollMode ? 'rgba(56,189,248,0.42)' : 'rgba(239,68,68,0.42)'
+                    } 0deg ${sweepDeg}deg, rgba(15,23,42,0.78) ${sweepDeg}deg 360deg)`,
+                  }}
+                  className="absolute inset-0 rounded-full border-2 border-white/75"
+                />
+                {/* Concentric film leader rings & crosshairs */}
+                <svg
+                  className="absolute inset-0 w-full h-full"
+                  viewBox="0 0 128 128"
+                  fill="none"
+                >
+                  <circle cx="64" cy="64" r="52" stroke="rgba(255,255,255,0.55)" strokeWidth="1.5" />
+                  <circle
+                    cx="64"
+                    cy="64"
+                    r="42"
+                    stroke="rgba(255,255,255,0.28)"
+                    strokeWidth="1"
+                    strokeDasharray="4 4"
+                  />
+                  <line x1="64" y1="4" x2="64" y2="124" stroke="rgba(255,255,255,0.38)" strokeWidth="1" />
+                  <line x1="4" y1="64" x2="124" y2="64" stroke="rgba(255,255,255,0.38)" strokeWidth="1" />
+                  {/* Rotating leader hand */}
+                  <line
+                    x1="64"
+                    y1="64"
+                    x2="64"
+                    y2="8"
+                    stroke="#ffffff"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    transform={`rotate(${sweepDeg} 64 64)`}
+                  />
+                </svg>
+                {/* Bold cinema countdown numeral */}
+                <span
+                  style={{ textShadow: '0 2px 14px rgba(0,0,0,0.85)' }}
+                  className="relative z-10 text-6xl font-black text-white leading-none tracking-tight font-mono select-none"
+                >
+                  {countdownDigit}
                 </span>
               </div>
-            );
-          }
-          if (m.kind === 'mosaic') {
+            </div>
+          )}
+
+          {/* Real-time live privacy masks (blur / cover / mosaic) inside the recording frame */}
+          {masks.map((m) => {
+            const left = `${Math.max(0, Math.min(100, m.x * 100))}%`;
+            const top = `${Math.max(0, Math.min(100, m.y * 100))}%`;
+            const width = `${Math.max(0.5, Math.min(100, m.width * 100))}%`;
+            const height = `${Math.max(0.5, Math.min(100, m.height * 100))}%`;
+            if (m.kind === 'cover') {
+              return (
+                <div
+                  key={m.id}
+                  style={{ left, top, width, height, backgroundColor: m.color || '#0f172a' }}
+                  className="absolute border border-white/25 flex items-center justify-center"
+                >
+                  <span className="text-[10px] font-medium text-white/75 select-none">
+                    {m.label || '遮挡'}
+                  </span>
+                </div>
+              );
+            }
+            if (m.kind === 'mosaic') {
+              return (
+                <div
+                  key={m.id}
+                  style={{
+                    left,
+                    top,
+                    width,
+                    height,
+                    backgroundImage:
+                      'repeating-conic-gradient(rgba(15,23,42,0.55) 0% 25%, rgba(148,163,184,0.45) 0% 50%)',
+                    backgroundSize: `${Math.max(8, Math.min(24, m.strength || 14))}px ${Math.max(8, Math.min(24, m.strength || 14))}px`,
+                  }}
+                  className="absolute border border-dashed border-amber-300/85"
+                />
+              );
+            }
             return (
               <div
                 key={m.id}
@@ -2445,29 +2814,24 @@ export function RecordingFrameWindow() {
                   top,
                   width,
                   height,
-                  backgroundImage:
-                    'repeating-conic-gradient(rgba(15,23,42,0.55) 0% 25%, rgba(148,163,184,0.45) 0% 50%)',
-                  backgroundSize: `${Math.max(8, Math.min(24, m.strength || 14))}px ${Math.max(8, Math.min(24, m.strength || 14))}px`,
+                  backgroundColor: 'rgba(15, 23, 42, 0.24)',
+                  backdropFilter: `blur(${Math.max(4, Math.min(28, m.strength || 14))}px)`,
                 }}
-                className="absolute border border-dashed border-amber-300/85"
+                className="absolute border border-dashed border-sky-300/85"
               />
             );
-          }
-          return (
-            <div
-              key={m.id}
-              style={{
-                left,
-                top,
-                width,
-                height,
-                backgroundColor: 'rgba(15, 23, 42, 0.24)',
-                backdropFilter: `blur(${Math.max(4, Math.min(28, m.strength || 14))}px)`,
-              }}
-              className="absolute border border-dashed border-sky-300/85"
+          })}
+
+          {/* Real-time live recording annotation layers */}
+          {annotations.map((ann) => (
+            <img
+              key={ann.id}
+              src={ann.dataUrl}
+              alt=""
+              className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none"
             />
-          );
-        })}
+          ))}
+        </div>
       </div>
     </div>
   );

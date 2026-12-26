@@ -173,7 +173,36 @@ function registerChildWindowHandlers(deps: RegisterIpcDeps): void {
     const payload = asRecord<{ id?: string; message?: unknown }>(rawPayload);
     return childManager.postMessage(payload.id || '', payload.message);
   });
+  const inProcessPendingCmds = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
+  >();
+  let inProcessCmdSeq = 0;
+
   ipcMain.handle('window:list-children', () => childManager.list());
+  if (!process.argv.includes('--obox-floating-window')) {
+    ipcMain.handle('window:execute-host-command', (_event, rawPayload) => {
+      const mainWin = deps.getMainWindow();
+      if (!mainWin || mainWin.isDestroyed()) return Promise.resolve(null);
+      const payload = asRecord<{ commandId?: string; arg?: unknown }>(rawPayload);
+      const commandId = String(payload.commandId || '').trim();
+      if (!commandId) return Promise.resolve(null);
+      const requestId = `incmd-${Date.now()}-${++inProcessCmdSeq}`;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          inProcessPendingCmds.delete(requestId);
+          resolve(null);
+        }, 30000);
+        inProcessPendingCmds.set(requestId, { resolve, reject, timer });
+        mainWin.webContents.send('window:floating-exec-command', {
+          windowId: '__inprocess__',
+          requestId,
+          commandId,
+          arg: payload.arg,
+        });
+      });
+    });
+  }
   ipcMain.handle('window:floating-exec-command-reply', (_event, rawPayload) => {
     const payload = asRecord<{
       windowId?: string;
@@ -183,6 +212,15 @@ function registerChildWindowHandlers(deps: RegisterIpcDeps): void {
       error?: string;
     }>(rawPayload);
     if (!payload.windowId || !payload.requestId) return false;
+    if (payload.windowId === '__inprocess__') {
+      const entry = inProcessPendingCmds.get(String(payload.requestId));
+      if (!entry) return false;
+      clearTimeout(entry.timer);
+      inProcessPendingCmds.delete(String(payload.requestId));
+      if (payload.ok) entry.resolve(payload.result);
+      else entry.reject(new Error(typeof payload.error === 'string' ? payload.error : 'Host command failed'));
+      return true;
+    }
     return childManager.replyFloatingCommand(String(payload.windowId), {
       requestId: String(payload.requestId),
       ok: Boolean(payload.ok),

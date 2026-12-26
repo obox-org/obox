@@ -29,7 +29,7 @@ export interface ScreenOverlayEffectRegion {
 }
 
 export interface ScreenRegionSelectionOptions {
-  mode?: 'capture' | 'record' | 'scroll' | 'ocr' | 'mask';
+  mode?: 'capture' | 'record' | 'scroll' | 'ocr' | 'mask' | 'rec-annotate';
   locale?: string;
   maskKind?: 'blur' | 'cover' | 'mosaic';
   defaultColor?: string;
@@ -39,6 +39,7 @@ export interface ScreenRegionSelectionOptions {
   blurStrength?: number;
   mosaicBlockSize?: number;
   coverColor?: string;
+  initialBounds?: ScreenRegionRect;
 }
 
 export interface ScreenRegionSelectionResult {
@@ -69,6 +70,11 @@ export interface RecordingMaskOverlayItem {
   label?: string;
 }
 
+export interface RecordingAnnotationOverlayItem {
+  id: string;
+  dataUrl: string;
+}
+
 export interface RecordingIndicatorOptions {
   active: boolean;
   x?: number;
@@ -77,7 +83,12 @@ export interface RecordingIndicatorOptions {
   height?: number;
   label?: string;
   paused?: boolean;
+  status?: 'countdown' | 'recording' | 'paused' | 'scroll-countdown' | 'scrolling';
+  countdown?: number | null;
+  escHint?: string;
+  borderColor?: string;
   masks?: RecordingMaskOverlayItem[];
+  annotations?: RecordingAnnotationOverlayItem[];
 }
 
 function getDisplayBounds(d: ElectronDisplayInfo): ScreenRegionRect {
@@ -94,8 +105,8 @@ function getDisplayBounds(d: ElectronDisplayInfo): ScreenRegionRect {
  * Manages:
  * 1. Multi-monitor fullscreen transparent selection overlays (`#screen-overlay`) so users
  *    select screenshot/recording regions directly over the live desktop across any display.
- * 2. Click-through transparent recording border indicator (`#record-frame`) outlining the
- *    live region being recorded without intercepting mouse/keyboard input.
+ * 2. Click-through transparent recording/scroll border indicator (`#record-frame`) outlining the
+ *    live region, with outer-edge status badge, cinema 3s countdown, and live masks/annotations.
  */
 export function createScreenOverlayManager(deps: {
   app: ElectronModule['app'];
@@ -113,7 +124,14 @@ export function createScreenOverlayManager(deps: {
   let lastIndicatorState: {
     label?: string;
     paused?: boolean;
+    status?: 'countdown' | 'recording' | 'paused' | 'scroll-countdown' | 'scrolling';
+    countdown?: number | null;
+    escHint?: string;
+    borderColor?: string;
+    edgePos?: 'top' | 'bottom';
+    stripH?: number;
     masks?: RecordingMaskOverlayItem[];
+    annotations?: RecordingAnnotationOverlayItem[];
   } = {};
 
   const destroyOverlayWindows = () => {
@@ -258,6 +276,22 @@ export function createScreenOverlayManager(deps: {
           qs.set('defaultStrokeWidth', String(opts.defaultStrokeWidth));
         }
         if (opts?.defaultAction) qs.set('defaultAction', opts.defaultAction);
+        if (opts?.initialBounds) {
+          const ib = opts.initialBounds;
+          const ibCx = ib.x + ib.width / 2;
+          const ibCy = ib.y + ib.height / 2;
+          if (
+            ibCx >= disp.x &&
+            ibCx < disp.x + disp.width &&
+            ibCy >= disp.y &&
+            ibCy < disp.y + disp.height
+          ) {
+            qs.set('initX', String(Math.max(0, Math.round(ib.x - disp.x))));
+            qs.set('initY', String(Math.max(0, Math.round(ib.y - disp.y))));
+            qs.set('initW', String(Math.max(16, Math.round(ib.width))));
+            qs.set('initH', String(Math.max(16, Math.round(ib.height))));
+          }
+        }
         if (typeof opts?.maskOpacity === 'number') {
           qs.set('maskOpacity', String(opts.maskOpacity));
         }
@@ -438,40 +472,65 @@ export function createScreenOverlayManager(deps: {
       return true;
     }
 
-    lastIndicatorState = {
-      label: typeof opts.label === 'string' ? opts.label : lastIndicatorState.label,
-      paused: typeof opts.paused === 'boolean' ? opts.paused : Boolean(lastIndicatorState.paused),
-      masks: Array.isArray(opts.masks) ? opts.masks : lastIndicatorState.masks ?? [],
-    };
-
     const hasBounds =
       typeof opts.width === 'number' &&
       opts.width >= 16 &&
       typeof opts.height === 'number' &&
       opts.height >= 16;
 
-    // If indicator is already open and caller only wants to update pause/masks state
+    const stripH = 28;
+    let edgePos: 'top' | 'bottom' = lastIndicatorState.edgePos ?? 'top';
+    let frameBounds: ScreenRegionRect | null = null;
+
+    if (hasBounds) {
+      const x = Math.round(Number(opts.x ?? 0));
+      const y = Math.round(Number(opts.y ?? 0));
+      const width = Math.max(16, Math.round(Number(opts.width ?? 0)));
+      const height = Math.max(16, Math.round(Number(opts.height ?? 0)));
+      const pad = 4;
+      const disp =
+        deps.screen.getDisplayNearestPoint?.({
+          x: Math.round(x + width / 2),
+          y: Math.round(y + height / 2),
+        }) ?? deps.screen.getPrimaryDisplay();
+      const dispBounds = getDisplayBounds(disp);
+      edgePos = y - dispBounds.y >= stripH + pad ? 'top' : 'bottom';
+      frameBounds = {
+        x: x - pad,
+        y: edgePos === 'top' ? y - pad - stripH : y - pad,
+        width: width + pad * 2,
+        height: height + pad * 2 + stripH,
+      };
+    }
+
+    lastIndicatorState = {
+      label: typeof opts.label === 'string' ? opts.label : lastIndicatorState.label,
+      paused: typeof opts.paused === 'boolean' ? opts.paused : Boolean(lastIndicatorState.paused),
+      status: opts.status !== undefined ? opts.status : lastIndicatorState.status,
+      countdown: opts.countdown !== undefined ? opts.countdown : lastIndicatorState.countdown,
+      escHint: typeof opts.escHint === 'string' ? opts.escHint : lastIndicatorState.escHint,
+      borderColor:
+        typeof opts.borderColor === 'string' ? opts.borderColor : lastIndicatorState.borderColor,
+      edgePos,
+      stripH,
+      masks: Array.isArray(opts.masks) ? opts.masks : lastIndicatorState.masks ?? [],
+      annotations: Array.isArray(opts.annotations)
+        ? opts.annotations
+        : lastIndicatorState.annotations ?? [],
+    };
+
+    // If indicator is already open and caller only wants to update countdown/pause/masks/annotations
     if (!hasBounds && indicatorWindow && !indicatorWindow.isDestroyed()) {
       indicatorWindow.webContents.send('obox:record-frame-update', lastIndicatorState);
       return true;
     }
 
-    const x = Math.round(Number(opts.x ?? 0));
-    const y = Math.round(Number(opts.y ?? 0));
-    const width = Math.max(16, Math.round(Number(opts.width ?? 0)));
-    const height = Math.max(16, Math.round(Number(opts.height ?? 0)));
-    const pad = 4;
-    const frameBounds = {
-      x: x - pad,
-      y: y - pad,
-      width: width + pad * 2,
-      height: height + pad * 2,
-    };
+    const resolvedBounds = frameBounds ?? { x: 0, y: 0, width: 320, height: 240 };
 
     if (!indicatorWindow || indicatorWindow.isDestroyed()) {
       indicatorWindow = new deps.BrowserWindow({
         title: 'obox Recording Border',
-        ...frameBounds,
+        ...resolvedBounds,
         frame: false,
         transparent: true,
         hasShadow: false,
@@ -512,6 +571,14 @@ export function createScreenOverlayManager(deps: {
       const qs = new URLSearchParams();
       if (lastIndicatorState.label) qs.set('label', lastIndicatorState.label);
       if (lastIndicatorState.paused) qs.set('paused', '1');
+      if (lastIndicatorState.status) qs.set('status', lastIndicatorState.status);
+      if (typeof lastIndicatorState.countdown === 'number' && lastIndicatorState.countdown > 0) {
+        qs.set('countdown', String(lastIndicatorState.countdown));
+      }
+      if (lastIndicatorState.escHint) qs.set('escHint', lastIndicatorState.escHint);
+      if (lastIndicatorState.borderColor) qs.set('borderColor', lastIndicatorState.borderColor);
+      qs.set('edgePos', edgePos);
+      qs.set('stripH', String(stripH));
       const hash = qs.toString() ? `record-frame?${qs.toString()}` : 'record-frame';
       if (!deps.app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
         await indicatorWindow.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#${hash}`);
@@ -521,7 +588,7 @@ export function createScreenOverlayManager(deps: {
     }
 
     if (indicatorWindow && !indicatorWindow.isDestroyed()) {
-      if (hasBounds) {
+      if (frameBounds) {
         indicatorWindow.setBounds?.(frameBounds, false);
       }
       indicatorWindow.setIgnoreMouseEvents?.(true, { forward: true });

@@ -1,9 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { ChildWindowOpenOptions, ElectronBrowserWindow, ElectronModule } from '../types';
 
 export const FLOATING_WINDOW_FLAG = '--obox-floating-window';
 export const FLOATING_PAYLOAD_PREFIX = '--obox-window-payload=';
+export const FLOATING_PAYLOAD_FILE_PREFIX = '--obox-window-payload-file=';
 
 export interface StandaloneFloatingWindowPayload extends ChildWindowOpenOptions {
   windowId: string;
@@ -26,16 +29,46 @@ export function encodeFloatingWindowPayload(payload: StandaloneFloatingWindowPay
   return Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
 }
 
+export function writeTempFloatingHtmlFile(html: string): string {
+  const fileName = `obox-float-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.html`;
+  const tmpPath = path.join(os.tmpdir(), fileName);
+  fs.writeFileSync(tmpPath, html, { encoding: 'utf-8', mode: 0o600 });
+  return tmpPath;
+}
+
 export function parseFloatingWindowArgv(argv: string[]): StandaloneFloatingWindowPayload | null {
   if (!argv.includes(FLOATING_WINDOW_FLAG)) return null;
-  const payloadArg = argv.find((arg) => arg.startsWith(FLOATING_PAYLOAD_PREFIX));
-  if (!payloadArg) return null;
+  let rawJson: string | null = null;
+  const payloadFileArg = argv.find((arg) => arg.startsWith(FLOATING_PAYLOAD_FILE_PREFIX));
+  if (payloadFileArg) {
+    const filePath = payloadFileArg.slice(FLOATING_PAYLOAD_FILE_PREFIX.length);
+    try {
+      rawJson = fs.readFileSync(filePath, 'utf-8');
+    } catch {
+      rawJson = null;
+    } finally {
+      try {
+        fs.unlinkSync(filePath);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  } else {
+    const payloadArg = argv.find((arg) => arg.startsWith(FLOATING_PAYLOAD_PREFIX));
+    if (payloadArg) {
+      try {
+        rawJson = Buffer.from(
+          payloadArg.slice(FLOATING_PAYLOAD_PREFIX.length),
+          'base64url',
+        ).toString('utf-8');
+      } catch {
+        rawJson = null;
+      }
+    }
+  }
+  if (!rawJson) return null;
   try {
-    const raw = Buffer.from(
-      payloadArg.slice(FLOATING_PAYLOAD_PREFIX.length),
-      'base64url',
-    ).toString('utf-8');
-    const parsed = JSON.parse(raw) as Partial<StandaloneFloatingWindowPayload>;
+    const parsed = JSON.parse(rawJson) as Partial<StandaloneFloatingWindowPayload>;
     if (!parsed || typeof parsed !== 'object') return null;
     return {
       ...parsed,
@@ -62,7 +95,15 @@ function buildFloatingProcessArgs(
     }
   }
   args.push(FLOATING_WINDOW_FLAG);
-  args.push(`${FLOATING_PAYLOAD_PREFIX}${encodeFloatingWindowPayload(payload)}`);
+  const serialized = JSON.stringify(payload);
+  if (serialized.length > 2048) {
+    const fileName = `obox-float-payload-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`;
+    const tmpPath = path.join(os.tmpdir(), fileName);
+    fs.writeFileSync(tmpPath, serialized, { encoding: 'utf-8', mode: 0o600 });
+    args.push(`${FLOATING_PAYLOAD_FILE_PREFIX}${tmpPath}`);
+  } else {
+    args.push(`${FLOATING_PAYLOAD_PREFIX}${Buffer.from(serialized, 'utf-8').toString('base64url')}`);
+  }
   return args;
 }
 
@@ -366,7 +407,14 @@ export function createChildWindowManager(deps: {
           modal: Boolean(opts.modal),
           parent: opts.modal && mainWindow ? mainWindow : undefined,
           frame: useFrame,
-          ...(isTransparent ? { transparent: true } : {}),
+          ...(isTransparent
+            ? {
+                transparent: true,
+                thickFrame: false,
+                roundedCorners: false,
+                backgroundMaterial: 'none',
+              }
+            : {}),
           ...(typeof opts.hasShadow === 'boolean'
             ? { hasShadow: opts.hasShadow }
             : isTransparent
@@ -384,6 +432,9 @@ export function createChildWindowManager(deps: {
             enableWebSQL: false,
           },
         });
+        if (isTransparent) {
+          child.setBackgroundColor?.('#00000000');
+        }
 
         const binding: RecyclableChildBinding = {
           windowId,
@@ -431,8 +482,15 @@ export function createChildWindowManager(deps: {
       if (opts.url && isSafeExternalUrl(opts.url)) {
         await child.loadURL(opts.url);
       } else if (opts.html) {
-        const encoded = Buffer.from(opts.html, 'utf-8').toString('base64');
-        await child.loadURL(`data:text/html;charset=utf-8;base64,${encoded}`);
+        const tmpHtmlPath = writeTempFloatingHtmlFile(opts.html);
+        child.on('closed', () => {
+          try {
+            fs.unlinkSync(tmpHtmlPath);
+          } catch {
+            // Ignore cleanup failure
+          }
+        });
+        await child.loadFile(tmpHtmlPath);
       } else {
         const qs = new URLSearchParams({ windowId });
         if (opts.appId) qs.set('appId', opts.appId);
