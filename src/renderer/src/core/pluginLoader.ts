@@ -419,8 +419,10 @@ export function parseExtensionManifest(
             item.type === 'boolean' ||
             item.type === 'number' ||
             item.type === 'select' ||
-            item.type === 'string'
-              ? (item.type as 'boolean' | 'number' | 'select' | 'string')
+            item.type === 'string' ||
+            item.type === 'color' ||
+            item.type === 'directory'
+              ? (item.type as 'boolean' | 'number' | 'select' | 'string' | 'color' | 'directory')
               : ('string' as const),
           defaultValue:
             typeof item.defaultValue === 'boolean' ||
@@ -436,6 +438,10 @@ export function parseExtensionManifest(
                   label: resolveNlsValue(o.label, i18nBundles, String(o.value ?? '')),
                 }))
             : undefined,
+          min: typeof item.min === 'number' && Number.isFinite(item.min) ? item.min : undefined,
+          max: typeof item.max === 'number' && Number.isFinite(item.max) ? item.max : undefined,
+          step: typeof item.step === 'number' && Number.isFinite(item.step) ? item.step : undefined,
+          placeholder: item.placeholder ? resolveNlsValue(item.placeholder, i18nBundles) : undefined,
         }))
     : [];
 

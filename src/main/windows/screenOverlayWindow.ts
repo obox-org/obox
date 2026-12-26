@@ -121,11 +121,14 @@ export function createScreenOverlayManager(deps: {
   let activeResolver: ((result: ScreenRegionSelectionResult) => void) | null = null;
   let currentDisplays: ScreenOverlayDisplaySummary[] = [];
   let indicatorWindow: ElectronBrowserWindow | null = null;
+  let countdownFinishTimer: ReturnType<typeof setTimeout> | null = null;
   let lastIndicatorState: {
     label?: string;
     paused?: boolean;
     status?: 'countdown' | 'recording' | 'paused' | 'scroll-countdown' | 'scrolling';
     countdown?: number | null;
+    countdownEndMs?: number | null;
+    countdownTotalSec?: number | null;
     escHint?: string;
     borderColor?: string;
     edgePos?: 'top' | 'bottom';
@@ -133,6 +136,13 @@ export function createScreenOverlayManager(deps: {
     masks?: RecordingMaskOverlayItem[];
     annotations?: RecordingAnnotationOverlayItem[];
   } = {};
+
+  const clearCountdownTimer = () => {
+    if (countdownFinishTimer) {
+      clearTimeout(countdownFinishTimer);
+      countdownFinishTimer = null;
+    }
+  };
 
   const destroyOverlayWindows = () => {
     const wins = overlayWindows;
@@ -455,6 +465,7 @@ export function createScreenOverlayManager(deps: {
   };
 
   const destroyIndicator = () => {
+    clearCountdownTimer();
     if (indicatorWindow && !indicatorWindow.isDestroyed()) {
       try {
         indicatorWindow.destroy();
@@ -465,8 +476,32 @@ export function createScreenOverlayManager(deps: {
     indicatorWindow = null;
   };
 
+  const scheduleCountdownFinish = (countdownSec: number) => {
+    clearCountdownTimer();
+    const finishDelayMs = Math.max(100, countdownSec * 1000 + 20);
+    countdownFinishTimer = setTimeout(() => {
+      countdownFinishTimer = null;
+      lastIndicatorState = {
+        ...lastIndicatorState,
+        countdown: null,
+        countdownEndMs: null,
+        countdownTotalSec: null,
+        status:
+          lastIndicatorState.status === 'scroll-countdown'
+            ? 'scrolling'
+            : lastIndicatorState.status === 'countdown'
+              ? 'recording'
+              : lastIndicatorState.status,
+      };
+      if (indicatorWindow && !indicatorWindow.isDestroyed()) {
+        indicatorWindow.webContents.send('obox:record-frame-update', lastIndicatorState);
+      }
+    }, finishDelayMs);
+  };
+
   const setRecordingIndicator = async (opts: RecordingIndicatorOptions): Promise<boolean> => {
     if (!opts.active) {
+      clearCountdownTimer();
       lastIndicatorState = {};
       destroyIndicator();
       return true;
@@ -503,11 +538,34 @@ export function createScreenOverlayManager(deps: {
       };
     }
 
+    const requestedCountdown =
+      typeof opts.countdown === 'number' && opts.countdown > 0
+        ? Math.min(10, Math.round(opts.countdown))
+        : opts.countdown === null || opts.countdown === 0
+          ? 0
+          : undefined;
+
+    if (requestedCountdown === 0) {
+      clearCountdownTimer();
+    }
+
     lastIndicatorState = {
       label: typeof opts.label === 'string' ? opts.label : lastIndicatorState.label,
       paused: typeof opts.paused === 'boolean' ? opts.paused : Boolean(lastIndicatorState.paused),
       status: opts.status !== undefined ? opts.status : lastIndicatorState.status,
-      countdown: opts.countdown !== undefined ? opts.countdown : lastIndicatorState.countdown,
+      countdown:
+        requestedCountdown === 0
+          ? null
+          : requestedCountdown !== undefined
+            ? requestedCountdown
+            : lastIndicatorState.countdown,
+      countdownEndMs: requestedCountdown === 0 ? null : lastIndicatorState.countdownEndMs,
+      countdownTotalSec:
+        requestedCountdown === 0
+          ? null
+          : requestedCountdown !== undefined
+            ? requestedCountdown
+            : lastIndicatorState.countdownTotalSec,
       escHint: typeof opts.escHint === 'string' ? opts.escHint : lastIndicatorState.escHint,
       borderColor:
         typeof opts.borderColor === 'string' ? opts.borderColor : lastIndicatorState.borderColor,
@@ -521,6 +579,11 @@ export function createScreenOverlayManager(deps: {
 
     // If indicator is already open and caller only wants to update countdown/pause/masks/annotations
     if (!hasBounds && indicatorWindow && !indicatorWindow.isDestroyed()) {
+      if (requestedCountdown && requestedCountdown > 0) {
+        lastIndicatorState.countdownEndMs = Date.now() + requestedCountdown * 1000;
+        lastIndicatorState.countdownTotalSec = requestedCountdown;
+        scheduleCountdownFinish(requestedCountdown);
+      }
       indicatorWindow.webContents.send('obox:record-frame-update', lastIndicatorState);
       return true;
     }
@@ -560,6 +623,7 @@ export function createScreenOverlayManager(deps: {
       indicatorWindow.setAlwaysOnTop(true, 'screen-saver');
       indicatorWindow.setIgnoreMouseEvents?.(true, { forward: true });
       indicatorWindow.on('closed', () => {
+        clearCountdownTimer();
         indicatorWindow = null;
       });
       indicatorWindow.webContents.on?.('did-finish-load', () => {
@@ -591,6 +655,12 @@ export function createScreenOverlayManager(deps: {
       if (frameBounds) {
         indicatorWindow.setBounds?.(frameBounds, false);
       }
+      if (requestedCountdown && requestedCountdown > 0) {
+        lastIndicatorState.countdown = requestedCountdown;
+        lastIndicatorState.countdownTotalSec = requestedCountdown;
+        lastIndicatorState.countdownEndMs = Date.now() + requestedCountdown * 1000;
+        scheduleCountdownFinish(requestedCountdown);
+      }
       indicatorWindow.setIgnoreMouseEvents?.(true, { forward: true });
       indicatorWindow.setAlwaysOnTop(true, 'screen-saver');
       indicatorWindow.webContents.send('obox:record-frame-update', lastIndicatorState);
@@ -598,6 +668,17 @@ export function createScreenOverlayManager(deps: {
         indicatorWindow.showInactive();
       } else {
         indicatorWindow.show();
+      }
+      // Idempotent sync resend so if React mounts slightly after loadFile resolves,
+      // it immediately locks onto the exact same authoritative wall-clock countdownEndMs.
+      if (requestedCountdown && requestedCountdown > 0) {
+        const snapshot = { ...lastIndicatorState };
+        const winRef = indicatorWindow;
+        setTimeout(() => {
+          if (winRef && !winRef.isDestroyed() && lastIndicatorState.countdownEndMs === snapshot.countdownEndMs) {
+            winRef.webContents.send('obox:record-frame-update', lastIndicatorState);
+          }
+        }, 120);
       }
     }
     return true;

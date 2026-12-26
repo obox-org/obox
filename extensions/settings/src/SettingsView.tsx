@@ -4,11 +4,13 @@ import {
   ChevronRight,
   Code2,
   Database,
+  FolderOpen,
   Loader2,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -453,8 +455,16 @@ export default function SettingsView() {
   const [rebuildingModes, setRebuildingModes] = useState<
     Record<string, 'incremental' | 'full' | null>
   >({});
-  const [extensionsGroupExpanded, setExtensionsGroupExpanded] = useState(false);
+  const [extensionsGroupExpanded, setExtensionsGroupExpanded] = useState(() =>
+    settingsSection.startsWith('ext:'),
+  );
   const [hwAccelActive, setHwAccelActive] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (settingsSection.startsWith('ext:')) {
+      setExtensionsGroupExpanded(true);
+    }
+  }, [settingsSection]);
 
   useEffect(() => {
     let mounted = true;
@@ -1093,6 +1103,9 @@ export default function SettingsView() {
     }
   };
 
+  const normalizeSettingDirectory = (raw: string): string =>
+    raw.trim().replace(/\\/g, '/').replace(/\\/g, '/');
+
   const renderExtensionControl = (schema: SettingSchemaContribution) => {
     const currentValue = settings[schema.key] ?? schema.defaultValue;
     switch (schema.type) {
@@ -1108,15 +1121,105 @@ export default function SettingsView() {
             <span>{rt(schema.description)}</span>
           </label>
         );
-      case 'number':
+      case 'number': {
+        const numericVal = Number.isFinite(Number(currentValue))
+          ? Number(currentValue)
+          : Number(schema.defaultValue ?? 0);
+        const hasRange = typeof schema.min === 'number' && typeof schema.max === 'number';
+        const commitNumber = (raw: number) => {
+          if (!Number.isFinite(raw)) return;
+          let clamped = raw;
+          if (typeof schema.min === 'number') clamped = Math.max(schema.min, clamped);
+          if (typeof schema.max === 'number') clamped = Math.min(schema.max, clamped);
+          updateSetting(schema.key, clamped);
+        };
         return (
-          <input
-            type="number"
-            value={Number(currentValue ?? 0)}
-            onChange={(e) => updateSetting(schema.key, Number(e.target.value))}
-            className="w-40 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-          />
+          <div className="flex items-center gap-3 max-w-md">
+            {hasRange && (
+              <input
+                type="range"
+                min={schema.min}
+                max={schema.max}
+                step={schema.step ?? 1}
+                value={numericVal}
+                onChange={(e) => commitNumber(Number(e.target.value))}
+                className="flex-1 accent-[var(--wb-accent)] cursor-pointer"
+              />
+            )}
+            <input
+              type="number"
+              min={schema.min}
+              max={schema.max}
+              step={schema.step}
+              value={numericVal}
+              onChange={(e) => commitNumber(Number(e.target.value))}
+              className="w-28 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)] tabular-nums"
+            />
+          </div>
         );
+      }
+      case 'color': {
+        const rawColor = String(currentValue ?? schema.defaultValue ?? '#ef4444');
+        const pickerColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#ef4444';
+        return (
+          <div className="inline-flex items-center gap-2.5">
+            <input
+              type="color"
+              value={pickerColor}
+              onChange={(e) => updateSetting(schema.key, e.target.value)}
+              className="w-9 h-8 p-0.5 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] cursor-pointer"
+            />
+            <input
+              type="text"
+              value={rawColor}
+              onChange={(e) => updateSetting(schema.key, e.target.value.trim())}
+              placeholder="#ef4444"
+              className="w-28 px-2.5 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
+            />
+          </div>
+        );
+      }
+      case 'directory': {
+        const dirValue = normalizeSettingDirectory(String(currentValue ?? ''));
+        return (
+          <div className="flex items-center gap-2 max-w-xl">
+            <input
+              type="text"
+              value={dirValue}
+              placeholder={schema.placeholder ? rt(schema.placeholder) : ''}
+              onChange={(e) => updateSetting(schema.key, normalizeSettingDirectory(e.target.value))}
+              className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                if (!electronBridge.isElectron) return;
+                const picked = await electronBridge.showOpenDialog({
+                  title: rt(schema.title),
+                  properties: ['openDirectory'],
+                });
+                if (!picked.canceled && picked.filePaths?.[0]) {
+                  updateSetting(schema.key, normalizeSettingDirectory(picked.filePaths[0]));
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-[var(--wb-text-secondary)]" />
+              选择目录
+            </button>
+            {dirValue && (
+              <button
+                type="button"
+                title="清空"
+                onClick={() => updateSetting(schema.key, '')}
+                className="inline-flex items-center justify-center p-1.5 rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] transition-colors shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        );
+      }
       case 'select':
         return (
           <select
@@ -1136,6 +1239,7 @@ export default function SettingsView() {
           <input
             type="text"
             value={String(currentValue ?? '')}
+            placeholder={schema.placeholder ? rt(schema.placeholder) : undefined}
             onChange={(e) => updateSetting(schema.key, e.target.value)}
             className="w-full max-w-md px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
           />

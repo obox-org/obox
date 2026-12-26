@@ -933,9 +933,13 @@ export interface WebServerExtensionSettingSchema {
   section: string;
   title: string;
   description: string;
-  type: 'boolean' | 'string' | 'number' | 'select';
+  type: 'boolean' | 'string' | 'number' | 'select' | 'color' | 'directory';
   defaultValue: boolean | string | number;
   options?: { value: string; label: string }[];
+  min?: number;
+  max?: number;
+  step?: number;
+  placeholder?: string;
   extensionId?: string;
   extensionName?: string;
 }
@@ -1139,6 +1143,8 @@ export interface RecordingIndicatorUpdateEvent {
   paused?: boolean;
   status?: 'countdown' | 'recording' | 'paused' | 'scroll-countdown' | 'scrolling';
   countdown?: number | null;
+  countdownEndMs?: number | null;
+  countdownTotalSec?: number | null;
   escHint?: string;
   borderColor?: string;
   edgePos?: 'top' | 'bottom';

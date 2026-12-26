@@ -488,6 +488,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         value: opt.value,
         label: settingsState.rt(opt.label),
       })),
+      min: schema.min,
+      max: schema.max,
+      step: schema.step,
+      placeholder: schema.placeholder ? settingsState.rt(schema.placeholder) : undefined,
       extensionId: schema.extensionId,
       extensionName: schema.extensionName ? settingsState.rt(schema.extensionName) : undefined,
     }));

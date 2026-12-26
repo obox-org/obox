@@ -53,7 +53,10 @@ export function buildExtensionContext(params: {
     params;
 
   const extensionName = manifest.extensionName ?? manifest.folderName ?? manifest.id;
-  const extensionPath = manifest.installPath ?? `./extensions/${manifest.folderName ?? extensionName}`;
+  const extensionPath =
+    (manifest.extensionDir && manifest.extensionDir.trim()) ||
+    manifest.installPath ||
+    `./extensions/${manifest.folderName ?? extensionName}`;
   const extensionUri = Uri.file(extensionPath);
   const globalStorageUri = Uri.joinPath(extensionUri, 'data');
   const globalStoragePath = globalStorageUri.fsPath;

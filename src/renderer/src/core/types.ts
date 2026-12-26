@@ -139,9 +139,13 @@ export interface SettingSchemaContribution {
   section: 'appearance' | 'localization' | 'windows' | 'web' | 'extensions';
   title: LocalizedText;
   description: LocalizedText;
-  type: 'boolean' | 'string' | 'number' | 'select';
+  type: 'boolean' | 'string' | 'number' | 'select' | 'color' | 'directory';
   defaultValue: boolean | string | number;
   options?: { value: string; label: LocalizedText }[];
+  min?: number;
+  max?: number;
+  step?: number;
+  placeholder?: LocalizedText;
   /** Automatically attached by the host from the owning extension */
   extensionId?: string;
   /** Automatically attached by the host from the owning extension */

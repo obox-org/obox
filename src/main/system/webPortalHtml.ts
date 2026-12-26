@@ -1814,10 +1814,51 @@ html[data-theme-glass="true"] .card::before,html[data-theme-glass="true"] .setti
             ctrl = makeToggleControl(Boolean(curVal), function(v) { updateSetting(sc.key, v, false); });
           } else if (sc.type === 'select' && Array.isArray(sc.options)) {
             ctrl = makeSelectControl(String(curVal), sc.options, function(v) { updateSetting(sc.key, v, false); });
+          } else if (sc.type === 'color') {
+            var colorWrap = document.createElement('div');
+            colorWrap.style.cssText = 'display:inline-flex;align-items:center;gap:8px;';
+            var picker = document.createElement('input');
+            picker.type = 'color';
+            var hexVal = /^#[0-9a-fA-F]{6}$/.test(String(curVal || '')) ? String(curVal) : '#ef4444';
+            picker.value = hexVal;
+            picker.style.cssText = 'width:34px;height:28px;padding:2px;border:1px solid var(--wb-border-strong);border-radius:6px;background:var(--wb-input-bg);cursor:pointer;';
+            var hexInp = document.createElement('input');
+            hexInp.type = 'text';
+            hexInp.className = 'setting-input';
+            hexInp.style.width = '112px';
+            hexInp.value = String(curVal || hexVal);
+            picker.addEventListener('change', function() {
+              hexInp.value = picker.value;
+              updateSetting(sc.key, picker.value, false);
+            });
+            hexInp.addEventListener('change', function() {
+              var next = String(hexInp.value || '').trim();
+              if (/^#[0-9a-fA-F]{6}$/.test(next)) picker.value = next;
+              updateSetting(sc.key, next, false);
+            });
+            colorWrap.appendChild(picker);
+            colorWrap.appendChild(hexInp);
+            ctrl = colorWrap;
+          } else if (sc.type === 'directory') {
+            ctrl = makeTextControl(
+              String(curVal || '').replace(/\\\\/g, '/').replace(/\\\\/g, '/'),
+              sc.placeholder || String(sc.defaultValue || ''),
+              function(v) {
+                var norm = String(v || '').trim().replace(/\\\\/g, '/').replace(/\\\\/g, '/');
+                updateSetting(sc.key, norm, false);
+              },
+              'text'
+            );
           } else if (sc.type === 'number') {
-            ctrl = makeTextControl(curVal, String(sc.defaultValue), function(v) { updateSetting(sc.key, v, false); }, 'number');
+            ctrl = makeTextControl(curVal, String(sc.defaultValue), function(v) {
+              var n = Number(v);
+              if (!isFinite(n)) n = Number(sc.defaultValue) || 0;
+              if (typeof sc.min === 'number') n = Math.max(sc.min, n);
+              if (typeof sc.max === 'number') n = Math.min(sc.max, n);
+              updateSetting(sc.key, n, false);
+            }, 'number');
           } else {
-            ctrl = makeTextControl(curVal, String(sc.defaultValue || ''), function(v) { updateSetting(sc.key, v, false); }, 'text');
+            ctrl = makeTextControl(curVal, sc.placeholder || String(sc.defaultValue || ''), function(v) { updateSetting(sc.key, v, false); }, 'text');
           }
           inner.appendChild(makeSettingCard(sc.title, sc.description, ctrl, function() { resetSetting(sc.key); }));
         });

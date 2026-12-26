@@ -141,14 +141,28 @@ function buildNativeContextSnapshot(
   const safeSettings: Record<string, unknown> = { ...settings };
   delete safeSettings['ai.apiKey'];
 
+  const resolvedExtPath = (rec.manifest.extensionDir ?? rec.manifest.installPath ?? '')
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '');
+  const hasRealExtDir = Boolean(
+    rec.manifest.extensionDir &&
+      rec.manifest.extensionDir.trim() &&
+      !rec.manifest.extensionDir.trim().startsWith('~') &&
+      !rec.manifest.extensionDir.trim().startsWith('<obox>'),
+  );
+  const resolvedGlobalStoragePath = hasRealExtDir
+    ? `${resolvedExtPath}/storage`
+    : ctx.globalStoragePath;
+  const resolvedLogPath = hasRealExtDir ? `${resolvedExtPath}/storage/logs` : ctx.logPath;
+
   return JSON.stringify({
     extensionId: rec.manifest.id,
     extensionName: rec.manifest.extensionName ?? rec.manifest.folderName ?? rec.manifest.id,
     author: rec.manifest.author,
     isSystem: Boolean(rec.manifest.system),
-    extensionPath: rec.manifest.extensionDir ?? rec.manifest.installPath ?? '',
-    globalStoragePath: ctx.globalStoragePath,
-    logPath: ctx.logPath,
+    extensionPath: resolvedExtPath,
+    globalStoragePath: resolvedGlobalStoragePath,
+    logPath: resolvedLogPath,
     locale,
     platform: oboxApi.env.platform,
     arch: '',

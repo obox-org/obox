@@ -2537,10 +2537,9 @@ export function RecordingFrameWindow() {
   const [masks, setMasks] = useState<RecordingMaskOverlayItem[]>([]);
   const [annotations, setAnnotations] = useState<RecordingAnnotationOverlayItem[]>([]);
 
-  // Smooth 60fps local cinema countdown state (`3 -> 2 -> 1 -> 0`)
-  const [countdownTotalSec, setCountdownTotalSec] = useState<number>(initial.countdown);
-  const [countdownStartMs, setCountdownStartMs] = useState<number>(() =>
-    initial.countdown > 0 ? performance.now() : 0,
+  // Smooth 60fps local cinema countdown state (`3 -> 2 -> 1 -> 0`) synced to wall-clock countdownEndMs
+  const [countdownEndMs, setCountdownEndMs] = useState<number>(() =>
+    initial.countdown > 0 ? Date.now() + initial.countdown * 1000 : 0,
   );
   const [countdownDigit, setCountdownDigit] = useState<number>(initial.countdown);
   const [countdownFrac, setCountdownFrac] = useState<number>(0);
@@ -2575,6 +2574,11 @@ export function RecordingFrameWindow() {
         if (payload.status === 'scroll-countdown' || payload.status === 'scrolling') {
           scrollFinishTriggeredRef.current = false;
         }
+        if (payload.status === 'scrolling' || payload.status === 'recording') {
+          setCountdownEndMs(0);
+          setCountdownDigit(0);
+          setCountdownFrac(0);
+        }
       }
       if (typeof payload.escHint === 'string') setEscHint(payload.escHint);
       if (typeof payload.borderColor === 'string') setBorderColor(payload.borderColor);
@@ -2582,29 +2586,48 @@ export function RecordingFrameWindow() {
       if (typeof payload.stripH === 'number' && payload.stripH >= 20) setStripH(payload.stripH);
       if (Array.isArray(payload.masks)) setMasks(payload.masks);
       if (Array.isArray(payload.annotations)) setAnnotations(payload.annotations);
-      if (payload.countdown === null || payload.countdown === 0) {
-        setCountdownTotalSec(0);
+
+      if (
+        payload.countdown === null ||
+        payload.countdown === 0 ||
+        payload.countdownEndMs === null ||
+        payload.countdownEndMs === 0
+      ) {
+        setCountdownEndMs(0);
         setCountdownDigit(0);
-        setCountdownStartMs(0);
-      } else if (typeof payload.countdown === 'number' && payload.countdown > 0) {
-        setCountdownTotalSec(payload.countdown);
-        setCountdownDigit(payload.countdown);
         setCountdownFrac(0);
-        setCountdownStartMs(performance.now());
+      } else if (typeof payload.countdownEndMs === 'number' && payload.countdownEndMs > 0) {
+        const remainingMs = payload.countdownEndMs - Date.now();
+        if (remainingMs <= 0) {
+          setCountdownEndMs(0);
+          setCountdownDigit(0);
+          setCountdownFrac(0);
+        } else {
+          setCountdownEndMs(payload.countdownEndMs);
+          setCountdownDigit(Math.max(1, Math.ceil(remainingMs / 1000)));
+        }
+      } else if (typeof payload.countdown === 'number' && payload.countdown > 0) {
+        // Only initialize from raw seconds if no authoritative wall-clock end timestamp exists yet
+        setCountdownEndMs((prev) => {
+          if (prev > Date.now()) return prev;
+          const nextEnd = Date.now() + payload.countdown! * 1000;
+          setCountdownDigit(payload.countdown!);
+          setCountdownFrac(0);
+          return nextEnd;
+        });
       }
     });
   }, [electronBridge]);
 
-  // Drive smooth 60fps cinema leader radar sweep during countdown
+  // Drive smooth 60fps cinema leader radar sweep during countdown strictly from wall-clock countdownEndMs
   useEffect(() => {
-    if (countdownTotalSec <= 0 || countdownStartMs <= 0) return undefined;
+    if (countdownEndMs <= 0) return undefined;
     let rafId = 0;
-    const totalMs = countdownTotalSec * 1000;
-    const tick = (now: number) => {
-      const elapsed = Math.max(0, now - countdownStartMs);
-      if (elapsed >= totalMs) {
+    const tick = () => {
+      const remainingMs = countdownEndMs - Date.now();
+      if (remainingMs <= 0) {
         setCountdownDigit(0);
-        setCountdownTotalSec(0);
+        setCountdownEndMs(0);
         setCountdownFrac(0);
         setStatus((prev) => {
           if (prev === 'countdown') return 'recording';
@@ -2613,14 +2636,15 @@ export function RecordingFrameWindow() {
         });
         return;
       }
-      const remaining = Math.max(1, Math.ceil((totalMs - elapsed) / 1000));
-      setCountdownDigit(remaining);
-      setCountdownFrac((elapsed % 1000) / 1000);
+      const remainingDigit = Math.max(1, Math.ceil(remainingMs / 1000));
+      const elapsedInSec = (1000 - (remainingMs % 1000)) % 1000;
+      setCountdownDigit(remainingDigit);
+      setCountdownFrac(elapsedInSec / 1000);
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [countdownTotalSec, countdownStartMs]);
+  }, [countdownEndMs]);
 
   // Poll scroll-capture status so pressing Esc or reaching page bottom automatically opens the scaled annotation window
   useEffect(() => {
