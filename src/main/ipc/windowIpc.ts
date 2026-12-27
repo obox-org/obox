@@ -128,14 +128,18 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
       typeof input.x === 'number' && Number.isFinite(input.x) ? Math.round(input.x) : cur.x;
     const y =
       typeof input.y === 'number' && Number.isFinite(input.y) ? Math.round(input.y) : cur.y;
-    const width =
-      typeof input.width === 'number' && Number.isFinite(input.width)
-        ? Math.max(48, Math.min(3840, Math.round(input.width)))
-        : cur.width;
-    const height =
-      typeof input.height === 'number' && Number.isFinite(input.height)
-        ? Math.max(48, Math.min(2160, Math.round(input.height)))
-        : cur.height;
+    const hasWidth = typeof input.width === 'number' && Number.isFinite(input.width);
+    const hasHeight = typeof input.height === 'number' && Number.isFinite(input.height);
+    if (!hasWidth && !hasHeight) {
+      win.setPosition(x, y, false);
+      return true;
+    }
+    const width = hasWidth
+      ? Math.max(48, Math.min(3840, Math.round(input.width as number)))
+      : cur.width;
+    const height = hasHeight
+      ? Math.max(48, Math.min(2160, Math.round(input.height as number)))
+      : cur.height;
     if (typeof win.setBounds === 'function') {
       win.setBounds({ x, y, width, height }, false);
     } else {

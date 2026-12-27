@@ -178,12 +178,10 @@ function applyLowMemorySwitches(
   cmd.appendSwitch('disable-default-apps');
   cmd.appendSwitch('disable-sync');
   cmd.appendSwitch('disable-domain-reliability');
-  cmd.appendSwitch('disable-speech-api');
   cmd.appendSwitch('disable-print-preview');
   cmd.appendSwitch('no-pings');
   cmd.appendSwitch('disable-breakpad');
   cmd.appendSwitch('disable-crash-reporter');
-  cmd.appendSwitch('mute-audio');
   cmd.appendSwitch(
     'disable-features',
     [
@@ -705,12 +703,16 @@ async function bootstrapFloatingWindowProcess(
 
   const isTransparentFloating = Boolean(floatingOpts.transparent);
   const useFloatingFrame = isTransparentFloating ? false : (floatingOpts.frame ?? false);
+  const floatWidth = floatingOpts.width ?? 860;
+  const floatHeight = floatingOpts.height ?? 600;
+  const isFixedTransparentFloating = isTransparentFloating && !(floatingOpts.resizable ?? false);
   floatingWin = new BrowserWindow({
     title: desiredFloatingTitle,
-    width: floatingOpts.width ?? 860,
-    height: floatingOpts.height ?? 600,
-    minWidth: floatingOpts.minWidth ?? (isTransparentFloating ? 48 : 400),
-    minHeight: floatingOpts.minHeight ?? (isTransparentFloating ? 48 : 280),
+    width: floatWidth,
+    height: floatHeight,
+    minWidth: floatingOpts.minWidth ?? (isTransparentFloating ? floatWidth : 400),
+    minHeight: floatingOpts.minHeight ?? (isTransparentFloating ? floatHeight : 280),
+    ...(isFixedTransparentFloating ? { maxWidth: floatWidth, maxHeight: floatHeight } : {}),
     ...(typeof floatingOpts.x === 'number' ? { x: floatingOpts.x } : {}),
     ...(typeof floatingOpts.y === 'number' ? { y: floatingOpts.y } : {}),
     resizable: isTransparentFloating
@@ -719,6 +721,7 @@ async function bootstrapFloatingWindowProcess(
     alwaysOnTop: Boolean(floatingOpts.alwaysOnTop),
     skipTaskbar: Boolean(floatingOpts.skipTaskbar),
     frame: useFloatingFrame,
+    autoHideMenuBar: true,
     ...(isTransparentFloating
       ? {
           transparent: true,
@@ -737,7 +740,7 @@ async function bootstrapFloatingWindowProcess(
         : {}),
     ...(process.platform === 'darwin' && !useFloatingFrame ? { titleBarStyle: 'hidden' } : {}),
     backgroundColor: isTransparentFloating ? '#00000000' : '#121417',
-    show: true,
+    show: !isTransparentFloating,
     ...(resolvedFloatingIcon ? { icon: resolvedFloatingIcon } : {}),
     webPreferences: {
       preload: preloadPath,
@@ -751,6 +754,21 @@ async function bootstrapFloatingWindowProcess(
   });
   if (isTransparentFloating) {
     floatingWin.setBackgroundColor?.('#00000000');
+    floatingWin.setMenuBarVisibility?.(false);
+    const transparentFloat = floatingWin;
+    let revealedFloat = false;
+    const revealFloat = () => {
+      if (revealedFloat || transparentFloat.isDestroyed()) return;
+      revealedFloat = true;
+      if (typeof transparentFloat.showInactive === 'function') {
+        transparentFloat.showInactive();
+      } else {
+        transparentFloat.show();
+      }
+    };
+    transparentFloat.once?.('ready-to-show', revealFloat);
+    const floatRevealTimer = setTimeout(revealFloat, 650);
+    transparentFloat.on('closed', () => clearTimeout(floatRevealTimer));
   }
 
   floatingWin.on('page-title-updated', (rawEvent: unknown, rawTitle: unknown) => {

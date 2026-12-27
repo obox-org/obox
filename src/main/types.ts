@@ -28,6 +28,7 @@ export interface ElectronBrowserWindow {
   setBounds?: (bounds: { x?: number; y?: number; width?: number; height?: number }, animate?: boolean) => void;
   setContentBounds?: (bounds: { x?: number; y?: number; width?: number; height?: number }, animate?: boolean) => void;
   setBackgroundColor?: (backgroundColor: string) => void;
+  setMenuBarVisibility?: (visible: boolean) => void;
   setPosition: (x: number, y: number, animate?: boolean) => void;
   getBounds: () => { x: number; y: number; width: number; height: number };
   on: (event: string, listener: (...args: unknown[]) => void) => void;

@@ -393,13 +393,17 @@ export function createChildWindowManager(deps: {
         const mainWindow = deps.getMainWindow();
         const isTransparent = Boolean(opts.transparent);
         const useFrame = isTransparent ? false : (opts.frame ?? false);
+        const initWidth = opts.width ?? 860;
+        const initHeight = opts.height ?? 600;
+        const isFixedTransparent = isTransparent && !(opts.resizable ?? false);
         child = new deps.BrowserWindow({
           title: desiredTitle,
           ...(resolvedIcon ? { icon: resolvedIcon } : {}),
-          width: opts.width ?? 860,
-          height: opts.height ?? 600,
-          minWidth: opts.minWidth ?? (isTransparent ? 48 : 360),
-          minHeight: opts.minHeight ?? (isTransparent ? 48 : 240),
+          width: initWidth,
+          height: initHeight,
+          minWidth: opts.minWidth ?? (isTransparent ? initWidth : 360),
+          minHeight: opts.minHeight ?? (isTransparent ? initHeight : 240),
+          ...(isFixedTransparent ? { maxWidth: initWidth, maxHeight: initHeight } : {}),
           ...(typeof opts.x === 'number' ? { x: opts.x } : {}),
           ...(typeof opts.y === 'number' ? { y: opts.y } : {}),
           resizable: isTransparent ? (opts.resizable ?? false) : (opts.resizable ?? true),
@@ -408,6 +412,8 @@ export function createChildWindowManager(deps: {
           modal: Boolean(opts.modal),
           parent: opts.modal && mainWindow ? mainWindow : undefined,
           frame: useFrame,
+          autoHideMenuBar: true,
+          show: !isTransparent,
           ...(isTransparent
             ? {
                 transparent: true,
@@ -438,6 +444,21 @@ export function createChildWindowManager(deps: {
         });
         if (isTransparent) {
           child.setBackgroundColor?.('#00000000');
+          child.setMenuBarVisibility?.(false);
+          const transparentWin = child;
+          let revealed = false;
+          const revealTransparent = () => {
+            if (revealed || transparentWin.isDestroyed()) return;
+            revealed = true;
+            if (typeof transparentWin.showInactive === 'function') {
+              transparentWin.showInactive();
+            } else {
+              transparentWin.show();
+            }
+          };
+          transparentWin.once?.('ready-to-show', revealTransparent);
+          const fallbackTimer = setTimeout(revealTransparent, 650);
+          transparentWin.on('closed', () => clearTimeout(fallbackTimer));
         }
 
         const binding: RecyclableChildBinding = {
