@@ -1013,13 +1013,14 @@ export interface WebServerExtensionSettingSchema {
   section: string;
   title: string;
   description: string;
-  type: 'boolean' | 'string' | 'number' | 'select' | 'color' | 'directory';
+  type: 'boolean' | 'string' | 'number' | 'select' | 'color' | 'directory' | 'timeList';
   defaultValue: boolean | string | number;
   options?: { value: string; label: string }[];
   min?: number;
   max?: number;
   step?: number;
   placeholder?: string;
+  readOnly?: boolean;
   extensionId?: string;
   extensionName?: string;
 }

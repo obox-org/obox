@@ -2,10 +2,12 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   Code2,
   Database,
   FolderOpen,
   Loader2,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -43,6 +45,112 @@ type SettingCategory =
   | 'python'
   | 'web'
   | 'extensions';
+
+function parseTimeListValue(raw: unknown): string[] {
+  const str = String(raw ?? '');
+  const out: string[] = [];
+  for (const part of str.split(/[,，;；\s]+/)) {
+    const t = part.trim();
+    if (!t) continue;
+    const normalized = /^\d:\d{2}$/.test(t) ? `0${t}` : t;
+    if (/^([01]\d|2[0-3]):[0-5]\d$/.test(normalized) && !out.includes(normalized)) {
+      out.push(normalized);
+    }
+  }
+  out.sort();
+  return out;
+}
+
+function TimeListSettingControl({
+  value,
+  onChange,
+}: {
+  value: unknown;
+  onChange: (nextCsv: string) => void;
+}) {
+  const times = useMemo(() => parseTimeListValue(value), [value]);
+  const [draftTime, setDraftTime] = useState<string>('20:00');
+
+  const commit = (list: string[]) => {
+    const unique = Array.from(
+      new Set(list.filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t))),
+    ).sort();
+    onChange(unique.join(', '));
+  };
+
+  const handleAdd = () => {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(draftTime)) return;
+    if (times.includes(draftTime)) return;
+    commit([...times, draftTime]);
+  };
+
+  const handleUpdateAt = (index: number, nextTime: string) => {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(nextTime)) return;
+    const next = [...times];
+    next[index] = nextTime;
+    commit(next);
+  };
+
+  const handleRemove = (target: string) => {
+    commit(times.filter((t) => t !== target));
+  };
+
+  return (
+    <div className="flex flex-col gap-2.5 max-w-xl">
+      {times.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {times.map((time, idx) => (
+            <div
+              key={`${time}-${idx}`}
+              className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] text-xs"
+            >
+              <Clock className="w-3.5 h-3.5 text-[var(--wb-text-muted)] shrink-0" />
+              <input
+                type="time"
+                value={time}
+                onChange={(e) => handleUpdateAt(idx, e.target.value)}
+                aria-label={`编辑提醒时间 ${time}`}
+                className="bg-transparent text-[var(--wb-text)] font-mono tabular-nums text-xs outline-none cursor-pointer"
+              />
+              <button
+                type="button"
+                title={`删除 ${time}`}
+                aria-label={`删除 ${time}`}
+                onClick={() => handleRemove(time)}
+                className="inline-flex items-center justify-center p-0.5 rounded text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="text-xs text-[var(--wb-text-muted)]">
+          当前未设置提醒时间（每日提醒已关闭）
+        </div>
+      )}
+
+      <div className="flex items-center gap-2">
+        <input
+          type="time"
+          value={draftTime}
+          onChange={(e) => setDraftTime(e.target.value)}
+          aria-label="选择要添加的提醒时间"
+          className="px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)] cursor-pointer"
+        />
+        <button
+          type="button"
+          onClick={handleAdd}
+          disabled={!draftTime || times.includes(draftTime)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          添加时间
+        </button>
+      </div>
+    </div>
+  );
+}
 
 interface SettingDescriptor {
   key: keyof WorkbenchSettings;
@@ -1228,6 +1336,13 @@ export default function SettingsView() {
           </div>
         );
       }
+      case 'timeList':
+        return (
+          <TimeListSettingControl
+            value={currentValue}
+            onChange={(nextCsv) => updateSetting(schema.key, nextCsv)}
+          />
+        );
       case 'select':
         return (
           <select

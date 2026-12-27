@@ -141,7 +141,7 @@ export interface SettingSchemaContribution {
   section: 'appearance' | 'localization' | 'windows' | 'web' | 'extensions';
   title: LocalizedText;
   description: LocalizedText;
-  type: 'boolean' | 'string' | 'number' | 'select' | 'color' | 'directory';
+  type: 'boolean' | 'string' | 'number' | 'select' | 'color' | 'directory' | 'timeList';
   defaultValue: boolean | string | number;
   options?: { value: string; label: LocalizedText }[];
   min?: number;

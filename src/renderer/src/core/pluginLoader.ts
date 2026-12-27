@@ -431,8 +431,16 @@ export function parseExtensionManifest(
             item.type === 'select' ||
             item.type === 'string' ||
             item.type === 'color' ||
-            item.type === 'directory'
-              ? (item.type as 'boolean' | 'number' | 'select' | 'string' | 'color' | 'directory')
+            item.type === 'directory' ||
+            item.type === 'timeList'
+              ? (item.type as
+                  | 'boolean'
+                  | 'number'
+                  | 'select'
+                  | 'string'
+                  | 'color'
+                  | 'directory'
+                  | 'timeList')
               : ('string' as const),
           defaultValue:
             typeof item.defaultValue === 'boolean' ||

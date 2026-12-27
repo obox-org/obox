@@ -1811,10 +1811,90 @@ html[data-theme-glass="true"] .card::before,html[data-theme-glass="true"] .setti
           if (!matchCat([catId], sc.title, sc.description)) return;
           var curVal = s[sc.key] !== undefined ? s[sc.key] : sc.defaultValue;
           var ctrl = null;
-          if (sc.type === 'boolean') {
+          if (sc.readOnly) {
+            var roBox = document.createElement('div');
+            roBox.style.cssText = 'padding:6px 10px;border-radius:6px;border:1px solid var(--wb-border);background:var(--wb-surface-elevated);font-size:12px;color:var(--wb-text-secondary);line-height:1.5;max-width:520px;word-break:break-word;';
+            roBox.textContent = String(curVal !== undefined && curVal !== '' ? curVal : (sc.defaultValue || '—'));
+            ctrl = roBox;
+          } else if (sc.type === 'boolean') {
             ctrl = makeToggleControl(Boolean(curVal), function(v) { updateSetting(sc.key, v, false); });
           } else if (sc.type === 'select' && Array.isArray(sc.options)) {
             ctrl = makeSelectControl(String(curVal), sc.options, function(v) { updateSetting(sc.key, v, false); });
+          } else if (sc.type === 'timeList') {
+            var parseTimes = function(raw) {
+              var out = [];
+              var seen = {};
+              String(raw || '').split(/[,，;\\n\\s]+/).forEach(function(tok) {
+                var m = /^(\\d{1,2}):(\\d{2})$/.exec(tok.trim());
+                if (!m) return;
+                var h = parseInt(m[1], 10), mi = parseInt(m[2], 10);
+                if (h < 0 || h > 23 || mi < 0 || mi > 59) return;
+                var fmt = (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
+                if (!seen[fmt]) { seen[fmt] = true; out.push(fmt); }
+              });
+              out.sort();
+              return out;
+            };
+            var tlWrap = document.createElement('div');
+            tlWrap.style.cssText = 'display:flex;flex-direction:column;gap:8px;max-width:440px;';
+            var chips = document.createElement('div');
+            chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+            var curTimes = parseTimes(curVal);
+            var commitTimes = function(arr) {
+              var next = parseTimes(arr.join(','));
+              updateSetting(sc.key, next.join(', '), false);
+            };
+            if (curTimes.length === 0) {
+              var emptySpan = document.createElement('span');
+              emptySpan.style.cssText = 'font-size:12px;color:var(--wb-text-muted);';
+              emptySpan.textContent = '未设置提醒时间';
+              chips.appendChild(emptySpan);
+            } else {
+              curTimes.forEach(function(tStr) {
+                var chip = document.createElement('div');
+                chip.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border-radius:6px;border:1px solid var(--wb-border-strong);background:var(--wb-input-bg);';
+                var tInp = document.createElement('input');
+                tInp.type = 'time';
+                tInp.value = tStr;
+                tInp.style.cssText = 'border:0;background:transparent;color:var(--wb-text);font-size:12px;outline:none;font-variant-numeric:tabular-nums;';
+                tInp.addEventListener('change', function() {
+                  if (!tInp.value) return;
+                  var nextArr = curTimes.map(function(x) { return x === tStr ? tInp.value : x; });
+                  commitTimes(nextArr);
+                });
+                var delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'btn btn-sm';
+                delBtn.style.cssText = 'height:20px;padding:0 5px;border:0;background:transparent;color:var(--wb-text-muted);';
+                delBtn.textContent = '×';
+                delBtn.addEventListener('click', function() {
+                  commitTimes(curTimes.filter(function(x) { return x !== tStr; }));
+                });
+                chip.appendChild(tInp);
+                chip.appendChild(delBtn);
+                chips.appendChild(chip);
+              });
+            }
+            var addRow = document.createElement('div');
+            addRow.style.cssText = 'display:inline-flex;align-items:center;gap:6px;';
+            var addPicker = document.createElement('input');
+            addPicker.type = 'time';
+            addPicker.className = 'setting-input';
+            addPicker.style.cssText = 'min-width:116px;width:116px;font-variant-numeric:tabular-nums;';
+            addPicker.value = '12:00';
+            var addBtn = document.createElement('button');
+            addBtn.type = 'button';
+            addBtn.className = 'btn';
+            addBtn.textContent = '+ 添加时间';
+            addBtn.addEventListener('click', function() {
+              if (!addPicker.value) return;
+              commitTimes(curTimes.concat([addPicker.value]));
+            });
+            addRow.appendChild(addPicker);
+            addRow.appendChild(addBtn);
+            tlWrap.appendChild(chips);
+            tlWrap.appendChild(addRow);
+            ctrl = tlWrap;
           } else if (sc.type === 'color') {
             var colorWrap = document.createElement('div');
             colorWrap.style.cssText = 'display:inline-flex;align-items:center;gap:8px;';
@@ -1861,7 +1941,7 @@ html[data-theme-glass="true"] .card::before,html[data-theme-glass="true"] .setti
           } else {
             ctrl = makeTextControl(curVal, sc.placeholder || String(sc.defaultValue || ''), function(v) { updateSetting(sc.key, v, false); }, 'text');
           }
-          inner.appendChild(makeSettingCard(sc.title, sc.description, ctrl, function() { resetSetting(sc.key); }));
+          inner.appendChild(makeSettingCard(sc.title, sc.description, ctrl, sc.readOnly ? null : function() { resetSetting(sc.key); }));
         });
       });
 
