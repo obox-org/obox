@@ -14,6 +14,11 @@ if (typeof window !== 'undefined') {
     document.documentElement.classList.add('launcher-window');
   } else if (window.location.hash === '#notification') {
     document.documentElement.classList.add('notification-window');
+  } else if (
+    window.location.hash.startsWith('#window?') &&
+    window.location.hash.includes('transparent=1')
+  ) {
+    document.documentElement.classList.add('transparent-child-window');
   }
 }
 

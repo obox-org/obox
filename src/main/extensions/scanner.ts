@@ -113,7 +113,12 @@ export function scanExtensionsDirectoryOnDisk(
       const resolvedExtDir = path.resolve(extensionDir);
       for (const appDef of parsed?.contributes?.apps ?? []) {
         if (typeof appDef.entry === 'string' && appDef.entry.trim()) {
-          const cleanedEntry = appDef.entry.trim().replace(/^\.\//, '').replace(/\/+$/, '');
+          const cleanedEntry = appDef.entry
+            .trim()
+            .split(/[?#]/)[0]
+            .replace(/^\.\//, '')
+            .replace(/\/+$/, '');
+          if (!cleanedEntry) continue;
           const resolvedEntry = path.resolve(resolvedExtDir, cleanedEntry);
           if (resolvedEntry.startsWith(`${resolvedExtDir}${path.sep}`) && fs.existsSync(resolvedEntry)) {
             const st = fs.statSync(resolvedEntry);

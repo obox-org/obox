@@ -301,12 +301,15 @@ export function applyThemeToDocument(
     root.classList.contains('notification-window') ||
     root.classList.contains('tray-menu-window') ||
     root.classList.contains('screen-overlay-window') ||
+    root.classList.contains('transparent-child-window') ||
     (typeof window !== 'undefined' &&
       (window.location.hash === '#launcher' ||
         window.location.hash === '#notification' ||
         window.location.hash === '#tray-menu' ||
         window.location.hash === '#screen-overlay' ||
-        window.location.hash.startsWith('#screen-overlay?')));
+        window.location.hash.startsWith('#screen-overlay?') ||
+        (window.location.hash.startsWith('#window?') &&
+          window.location.hash.includes('transparent=1'))));
   root.style.colorScheme = isTransparentOverlayWindow ? 'normal' : effectiveType;
 
   root.style.setProperty('--wb-bg', t.bg);

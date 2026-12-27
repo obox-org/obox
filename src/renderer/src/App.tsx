@@ -29,11 +29,13 @@ function ChildAppWindowShell({
   windowId,
   initialTitle,
   transparent = false,
+  frameless = false,
 }: {
   appId: string;
   windowId?: string;
   initialTitle?: string;
   transparent?: boolean;
+  frameless?: boolean;
 }) {
   const {
     registeredApps,
@@ -128,7 +130,7 @@ function ChildAppWindowShell({
         transparent ? 'bg-transparent' : 'bg-[var(--wb-bg)] text-[var(--wb-text)]'
       }`}
     >
-      {!transparent && (
+      {!transparent && !frameless && (
       <header
         onDoubleClick={() => void handleToggleMaximize()}
         className="h-9 shrink-0 px-3 flex items-center justify-between gap-2 bg-[var(--wb-titlebar)] border-b border-[var(--wb-border)] select-none electron-drag"
@@ -278,6 +280,7 @@ function OboxWorkbenchShell() {
           windowId: params.get('windowId') || undefined,
           initialTitle: params.get('title') || undefined,
           transparent: params.get('transparent') === '1',
+          frameless: params.get('frameless') === '1',
         };
       }
     }
@@ -319,6 +322,7 @@ function OboxWorkbenchShell() {
         windowId={routeMode.windowId}
         initialTitle={routeMode.initialTitle}
         transparent={routeMode.transparent}
+        frameless={routeMode.frameless}
       />
     );
   }

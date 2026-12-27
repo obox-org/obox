@@ -86,7 +86,12 @@ fn load_html_entries(extension_dir: &Path, parsed: &Value) -> HashMap<String, St
             let Some(entry_rel) = app_def.get("entry").and_then(|e| e.as_str()) else {
                 continue;
             };
-            let trimmed = entry_rel.trim().trim_start_matches("./").trim_end_matches('/');
+            let entry_base = entry_rel
+                .trim()
+                .split(['?', '#'])
+                .next()
+                .unwrap_or("");
+            let trimmed = entry_base.trim_start_matches("./").trim_end_matches('/');
             if trimmed.is_empty() {
                 continue;
             }

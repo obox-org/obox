@@ -414,6 +414,9 @@ export function createChildWindowManager(deps: {
                 thickFrame: false,
                 roundedCorners: false,
                 backgroundMaterial: 'none',
+                minimizable: false,
+                maximizable: false,
+                fullscreenable: false,
               }
             : {}),
           ...(typeof opts.hasShadow === 'boolean'
@@ -501,6 +504,7 @@ export function createChildWindowManager(deps: {
         if (opts.locale) qs.set('locale', opts.locale);
         if (typeof opts.fontSize === 'number') qs.set('fontSize', String(opts.fontSize));
         if (opts.transparent) qs.set('transparent', '1');
+        if (opts.transparent || opts.frame === false) qs.set('frameless', '1');
         const hash = `window?${qs.toString()}`;
         if (!deps.app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
           await child.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#${hash}`);

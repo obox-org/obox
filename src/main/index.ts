@@ -725,6 +725,9 @@ async function bootstrapFloatingWindowProcess(
           thickFrame: false,
           roundedCorners: false,
           backgroundMaterial: 'none',
+          minimizable: false,
+          maximizable: false,
+          fullscreenable: false,
         }
       : {}),
     ...(typeof floatingOpts.hasShadow === 'boolean'
@@ -805,6 +808,7 @@ async function bootstrapFloatingWindowProcess(
       qs.set('fontSize', String(floatingOpts.fontSize));
     }
     if (isTransparentFloating) qs.set('transparent', '1');
+    if (isTransparentFloating || floatingOpts.frame === false) qs.set('frameless', '1');
     const hash = `window?${qs.toString()}`;
     if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
       await floatingWin.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#${hash}`);
