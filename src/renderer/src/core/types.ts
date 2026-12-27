@@ -148,6 +148,8 @@ export interface SettingSchemaContribution {
   max?: number;
   step?: number;
   placeholder?: LocalizedText;
+  /** Render as read-only diagnostic/status field populated by the extension */
+  readOnly?: boolean;
   /** Automatically attached by the host from the owning extension */
   extensionId?: string;
   /** Automatically attached by the host from the owning extension */

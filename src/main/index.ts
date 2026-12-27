@@ -166,6 +166,7 @@ function applyLowMemorySwitches(
   cmd.appendSwitch('disk-cache-size', '1');
   cmd.appendSwitch('media-cache-size', '1');
   cmd.appendSwitch('disable-http-cache');
+  cmd.appendSwitch('autoplay-policy', 'no-user-gesture-required');
   if (!enableHardwareAcceleration) {
     cmd.appendSwitch('disable-gpu-shader-disk-cache');
     cmd.appendSwitch('disable-webgl');

@@ -106,6 +106,7 @@ export function SandboxMicroApp({
         title={title}
         src={app.localBundleUrl}
         sandbox="allow-scripts allow-same-origin allow-forms"
+        allow="autoplay"
         onLoad={syncHostContext}
         className={iframeClass}
         style={iframeStyle}
@@ -120,6 +121,7 @@ export function SandboxMicroApp({
         title={title}
         srcDoc={enhancedHtml}
         sandbox="allow-scripts allow-forms"
+        allow="autoplay"
         onLoad={syncHostContext}
         className={iframeClass}
         style={iframeStyle}
@@ -134,6 +136,7 @@ export function SandboxMicroApp({
         title={title}
         src={app.remoteUrl}
         sandbox="allow-scripts allow-same-origin allow-forms"
+        allow="autoplay"
         onLoad={syncHostContext}
         className={iframeClass}
         style={iframeStyle}

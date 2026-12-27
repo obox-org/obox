@@ -1243,6 +1243,13 @@ export default function SettingsView() {
           </select>
         );
       default:
+        if (schema.readOnly) {
+          return (
+            <div className="w-full max-w-xl px-3 py-2 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] text-[var(--wb-text)] leading-relaxed select-text">
+              {String(currentValue ?? '')}
+            </div>
+          );
+        }
         return (
           <input
             type="text"
@@ -1557,7 +1564,7 @@ export default function SettingsView() {
 
                   {visibleExtensionSettings.map((schema) => {
                     const currentValue = settings[schema.key] ?? schema.defaultValue;
-                    const isModified = currentValue !== schema.defaultValue;
+                    const isModified = !schema.readOnly && currentValue !== schema.defaultValue;
 
                     return (
                       <div

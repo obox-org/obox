@@ -452,6 +452,7 @@ export function parseExtensionManifest(
           max: typeof item.max === 'number' && Number.isFinite(item.max) ? item.max : undefined,
           step: typeof item.step === 'number' && Number.isFinite(item.step) ? item.step : undefined,
           placeholder: item.placeholder ? resolveNlsValue(item.placeholder, i18nBundles) : undefined,
+          readOnly: item.readOnly === true ? true : undefined,
         }))
     : [];
 

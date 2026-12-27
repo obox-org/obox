@@ -492,6 +492,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       max: schema.max,
       step: schema.step,
       placeholder: schema.placeholder ? settingsState.rt(schema.placeholder) : undefined,
+      readOnly: schema.readOnly,
       extensionId: schema.extensionId,
       extensionName: schema.extensionName ? settingsState.rt(schema.extensionName) : undefined,
     }));
