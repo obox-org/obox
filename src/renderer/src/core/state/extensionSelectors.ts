@@ -61,8 +61,8 @@ export function buildExtensionRecords(
     }
   };
 
-  for (const m of oixManifests) pushManifest(m);
   for (const m of scannedExtensions) pushManifest(m);
+  for (const m of oixManifests) pushManifest(m);
 
   return records.sort((a, b) => {
     if (a.manifest.locked !== b.manifest.locked) return a.manifest.locked ? -1 : 1;

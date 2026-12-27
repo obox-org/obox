@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_SETTINGS,
   GLASS_TINT_PRESETS,
@@ -61,6 +61,15 @@ function parseTimeListValue(raw: unknown): string[] {
   return out;
 }
 
+const TIME_PICKER_HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+const TIME_PICKER_MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+const TIME_PICKER_PRESETS = ['08:00', '09:00', '12:30', '18:00', '21:00', '22:00'];
+
+function splitHHMM(raw: string): [string, string] {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(raw.trim());
+  return m ? [m[1], m[2]] : ['09', '00'];
+}
+
 function TimeListSettingControl({
   value,
   onChange,
@@ -69,7 +78,31 @@ function TimeListSettingControl({
   onChange: (nextCsv: string) => void;
 }) {
   const times = useMemo(() => parseTimeListValue(value), [value]);
-  const [draftTime, setDraftTime] = useState<string>('20:00');
+  const [pickerMode, setPickerMode] = useState<'closed' | 'add' | number>('closed');
+  const [selectedHour, setSelectedHour] = useState<string>('20');
+  const [selectedMinute, setSelectedMinute] = useState<string>('00');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const isOpen = pickerMode !== 'closed';
+  const pickedTime = `${selectedHour}:${selectedMinute}`;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+        setPickerMode('closed');
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setPickerMode('closed');
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen]);
 
   const commit = (list: string[]) => {
     const unique = Array.from(
@@ -78,51 +111,88 @@ function TimeListSettingControl({
     onChange(unique.join(', '));
   };
 
-  const handleAdd = () => {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(draftTime)) return;
-    if (times.includes(draftTime)) return;
-    commit([...times, draftTime]);
+  const openForAdd = () => {
+    const suggested =
+      TIME_PICKER_PRESETS.find((p) => !times.includes(p)) ?? '20:00';
+    const [h, m] = splitHHMM(suggested);
+    setSelectedHour(h);
+    setSelectedMinute(m);
+    setPickerMode('add');
   };
 
-  const handleUpdateAt = (index: number, nextTime: string) => {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(nextTime)) return;
-    const next = [...times];
-    next[index] = nextTime;
-    commit(next);
+  const openForEdit = (index: number, existing: string) => {
+    const [h, m] = splitHHMM(existing);
+    setSelectedHour(h);
+    setSelectedMinute(m);
+    setPickerMode(index);
+  };
+
+  const handleConfirm = () => {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(pickedTime)) return;
+    if (pickerMode === 'add') {
+      if (!times.includes(pickedTime)) {
+        commit([...times, pickedTime]);
+      }
+    } else if (typeof pickerMode === 'number') {
+      const next = [...times];
+      next[pickerMode] = pickedTime;
+      commit(next);
+    }
+    setPickerMode('closed');
+  };
+
+  const handleQuickPreset = (preset: string) => {
+    const [h, m] = splitHHMM(preset);
+    setSelectedHour(h);
+    setSelectedMinute(m);
   };
 
   const handleRemove = (target: string) => {
     commit(times.filter((t) => t !== target));
+    if (typeof pickerMode === 'number') {
+      setPickerMode('closed');
+    }
   };
 
+  const alreadyExistsForAdd = pickerMode === 'add' && times.includes(pickedTime);
+
   return (
-    <div className="flex flex-col gap-2.5 max-w-xl">
+    <div ref={containerRef} className="relative flex flex-col gap-2.5 max-w-xl">
       {times.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
-          {times.map((time, idx) => (
-            <div
-              key={`${time}-${idx}`}
-              className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] text-xs"
-            >
-              <Clock className="w-3.5 h-3.5 text-[var(--wb-text-muted)] shrink-0" />
-              <input
-                type="time"
-                value={time}
-                onChange={(e) => handleUpdateAt(idx, e.target.value)}
-                aria-label={`编辑提醒时间 ${time}`}
-                className="bg-transparent text-[var(--wb-text)] font-mono tabular-nums text-xs outline-none cursor-pointer"
-              />
-              <button
-                type="button"
-                title={`删除 ${time}`}
-                aria-label={`删除 ${time}`}
-                onClick={() => handleRemove(time)}
-                className="inline-flex items-center justify-center p-0.5 rounded text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
+          {times.map((time, idx) => {
+            const isEditing = pickerMode === idx;
+            return (
+              <div
+                key={`${time}-${idx}`}
+                className={`inline-flex items-center gap-1 rounded-md border text-xs transition-colors ${
+                  isEditing
+                    ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)]'
+                    : 'border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:border-[var(--wb-accent)]'
+                }`}
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
+                <button
+                  type="button"
+                  onClick={() => (isEditing ? setPickerMode('closed') : openForEdit(idx, time))}
+                  title={`点击通过时间选择器修改 ${time}`}
+                  aria-label={`编辑提醒时间 ${time}`}
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 font-mono tabular-nums text-xs text-[var(--wb-text)] cursor-pointer"
+                >
+                  <Clock className="w-3.5 h-3.5 text-[var(--wb-accent)] shrink-0" />
+                  <span>{time}</span>
+                </button>
+                <button
+                  type="button"
+                  title={`删除 ${time}`}
+                  aria-label={`删除 ${time}`}
+                  onClick={() => handleRemove(time)}
+                  className="inline-flex items-center justify-center p-1 mr-1 rounded text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div className="text-xs text-[var(--wb-text-muted)]">
@@ -130,24 +200,139 @@ function TimeListSettingControl({
         </div>
       )}
 
-      <div className="flex items-center gap-2">
-        <input
-          type="time"
-          value={draftTime}
-          onChange={(e) => setDraftTime(e.target.value)}
-          aria-label="选择要添加的提醒时间"
-          className="px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)] cursor-pointer"
-        />
+      <div className="flex items-center gap-2 flex-wrap">
         <button
           type="button"
-          onClick={handleAdd}
-          disabled={!draftTime || times.includes(draftTime)}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          onClick={() => (pickerMode === 'add' ? setPickerMode('closed') : openForAdd())}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            pickerMode === 'add'
+              ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)] text-[var(--wb-accent)]'
+              : 'border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)]'
+          }`}
         >
-          <Plus className="w-3.5 h-3.5" />
-          添加时间
+          <Clock className="w-3.5 h-3.5 text-[var(--wb-accent)]" />
+          <Plus className="w-3.5 h-3.5 -ml-0.5" />
+          打开时间选择器添加
         </button>
+        {times.length > 0 && (
+          <span className="text-[11px] text-[var(--wb-text-muted)]">
+            点击已有时间可重新选择
+          </span>
+        )}
       </div>
+
+      {isOpen && (
+        <div className="mt-0.5 w-full max-w-sm rounded-lg border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] shadow-xl p-3 flex flex-col gap-3 z-20">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--wb-border)]">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[var(--wb-accent)]" />
+              <span className="text-xs font-semibold text-[var(--wb-text)]">
+                {pickerMode === 'add' ? '选择提醒时间' : '修改提醒时间'}
+              </span>
+            </div>
+            <span className="px-2 py-0.5 rounded border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] font-mono tabular-nums text-sm font-semibold text-[var(--wb-accent)]">
+              {pickedTime}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-[var(--wb-text-muted)] mr-0.5">快捷：</span>
+            {TIME_PICKER_PRESETS.map((preset) => {
+              const active = pickedTime === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => handleQuickPreset(preset)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-mono tabular-nums border transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[var(--wb-accent)] bg-[var(--wb-accent)] text-[var(--wb-accent-fg)]'
+                      : 'border-[var(--wb-border)] bg-[var(--wb-surface)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
+                  }`}
+                >
+                  {preset}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="flex flex-col gap-1.5">
+              <div className="text-[11px] font-medium text-[var(--wb-text-muted)] px-1">
+                小时 (00–23)
+              </div>
+              <div className="h-44 overflow-y-auto rounded-md border border-[var(--wb-border)] bg-[var(--wb-input-bg)] p-1 grid grid-cols-3 gap-1">
+                {TIME_PICKER_HOURS.map((h) => {
+                  const active = selectedHour === h;
+                  return (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => setSelectedHour(h)}
+                      className={`py-1 rounded text-xs font-mono tabular-nums transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] font-semibold'
+                          : 'text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
+                      }`}
+                    >
+                      {h}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="text-[11px] font-medium text-[var(--wb-text-muted)] px-1">
+                分钟 (00–59)
+              </div>
+              <div className="h-44 overflow-y-auto rounded-md border border-[var(--wb-border)] bg-[var(--wb-input-bg)] p-1 grid grid-cols-3 gap-1">
+                {TIME_PICKER_MINUTES.map((m) => {
+                  const active = selectedMinute === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setSelectedMinute(m)}
+                      className={`py-1 rounded text-xs font-mono tabular-nums transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] font-semibold'
+                          : 'text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--wb-border)]">
+            <span className="text-[11px] text-[var(--wb-text-muted)]">
+              {alreadyExistsForAdd ? `${pickedTime} 已在提醒列表中` : '24 小时制'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPickerMode('closed')}
+                className="px-2.5 py-1 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirm}
+                disabled={alreadyExistsForAdd}
+                className="inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-md bg-[var(--wb-accent)] hover:bg-[var(--wb-accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-[var(--wb-accent-fg)] cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                {pickerMode === 'add' ? '确认添加' : '保存时间'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1358,6 +1543,14 @@ export default function SettingsView() {
           </select>
         );
       default:
+        if (schema.key === 'wordMemory.reminderTimes') {
+          return (
+            <TimeListSettingControl
+              value={currentValue}
+              onChange={(nextCsv) => updateSetting(schema.key, nextCsv)}
+            />
+          );
+        }
         if (schema.readOnly) {
           return (
             <div className="w-full max-w-xl px-3 py-2 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] text-[var(--wb-text)] leading-relaxed select-text">

@@ -164,7 +164,6 @@ function applyLowMemorySwitches(
   cmd.appendSwitch('process-per-site');
   cmd.appendSwitch('renderer-process-limit', isFloatingProcess ? '1' : '2');
   cmd.appendSwitch('disk-cache-size', '1');
-  cmd.appendSwitch('media-cache-size', '1');
   cmd.appendSwitch('disable-http-cache');
   cmd.appendSwitch('autoplay-policy', 'no-user-gesture-required');
   if (!enableHardwareAcceleration) {

@@ -89,7 +89,9 @@ export function useExtensionsState(deps: {
 }) {
   const { electronBridge, locale, t, rt, notify } = deps;
   const [extFlags, setExtFlags] = useState<PersistedExtFlags>(loadStoredExtFlags);
-  const [oixManifests, setOixManifests] = useState<ExtensionManifest[]>(loadStoredOixManifests);
+  const [oixManifests, setOixManifests] = useState<ExtensionManifest[]>(() =>
+    electronBridge.isElectron ? [] : loadStoredOixManifests(),
+  );
   const [scannedExtensions, setScannedExtensions] = useState<ExtensionManifest[]>([]);
   const [extensionsDirectory, setExtensionsDirectory] = useState('./extensions');
   const [userExtensionsDirectory, setUserExtensionsDirectory] = useState('~/obox/extensions');
@@ -115,7 +117,14 @@ export function useExtensionsState(deps: {
   }, [extFlags]);
 
   useEffect(() => {
-    if (electronBridge.isElectron) return;
+    if (electronBridge.isElectron) {
+      try {
+        localStorage.removeItem(STORAGE_OIX_EXTS_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      return;
+    }
     try {
       localStorage.setItem(STORAGE_OIX_EXTS_KEY, JSON.stringify(oixManifests));
     } catch {
