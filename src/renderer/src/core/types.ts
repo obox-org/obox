@@ -73,6 +73,8 @@ export interface AppContribution {
   i18nBundles?: Partial<Record<LocaleCode, Record<string, string>>>;
   /** Automatically attached by the host from the owning extension */
   extensionId?: string;
+  /** When true, app is launchable by ID (e.g. desktop pet window) but hidden from App Center & launcher */
+  hidden?: boolean;
 }
 
 export interface ThemeTokens {

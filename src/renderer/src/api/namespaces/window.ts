@@ -155,8 +155,15 @@ export function createWindowNamespace(host: OboxHostBridge) {
     createWindow: openWindow,
     getOpenWindows: () => Array.from(openWindowHandles.values()).map((v) => v.handle),
     closeWindow: async (windowId: string) => {
-      await openWindowHandles.get(windowId)?.handle.close();
+      const tracked = openWindowHandles.get(windowId);
+      if (tracked) {
+        await tracked.handle.close();
+      } else if (host.electronBridge.isElectron && windowId) {
+        await host.electronBridge.closeChildWindow(windowId);
+      }
     },
+    getBounds: () => host.electronBridge.getWindowBounds(),
+    setBounds: (bounds) => host.electronBridge.setWindowBounds(bounds),
     onDidOpenWindow: winOpenEmitter.event,
     onDidCloseWindow: winCloseEmitter.event,
     get activeColorTheme() { return toColorTheme(host.getActiveTheme()); },

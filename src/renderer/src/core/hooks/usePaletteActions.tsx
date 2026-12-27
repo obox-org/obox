@@ -61,17 +61,19 @@ function buildCommandActions(input: PaletteBuildInput): PaletteAction[] {
 }
 
 function buildAppAndViewActions(input: PaletteBuildInput): PaletteAction[] {
-  const appActions: PaletteAction[] = input.registeredApps.map((item) => ({
-    id: `app:${item.app.id}`,
-    kind: 'app',
-    targetId: item.app.id,
-    restoreMain: true,
-    group: input.t('palette.group.apps'),
-    label: input.rt(item.app.name),
-    detail: input.rt(item.app.shortDescription),
-    icon: <WorkbenchIcon name={item.app.icon} className="w-4 h-4 text-[var(--wb-accent)]" />,
-    run: () => input.openApp(item.app.id),
-  }));
+  const appActions: PaletteAction[] = input.registeredApps
+    .filter((item) => !item.app.hidden)
+    .map((item) => ({
+      id: `app:${item.app.id}`,
+      kind: 'app',
+      targetId: item.app.id,
+      restoreMain: true,
+      group: input.t('palette.group.apps'),
+      label: input.rt(item.app.name),
+      detail: input.rt(item.app.shortDescription),
+      icon: <WorkbenchIcon name={item.app.icon} className="w-4 h-4 text-[var(--wb-accent)]" />,
+      run: () => input.openApp(item.app.id),
+    }));
 
   const viewActions: PaletteAction[] = input.registeredViews.map((view) => {
     const navIcon =

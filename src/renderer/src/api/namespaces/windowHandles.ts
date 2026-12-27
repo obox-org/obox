@@ -40,6 +40,8 @@ export async function openNativeChildWindowHandle(params: {
     frame: options.frame,
     transparent: options.transparent,
     hasShadow: options.hasShadow,
+    skipTaskbar: options.skipTaskbar,
+    extensionId: options.extensionId,
     appId: options.appId,
     url: options.url,
     html: options.html,

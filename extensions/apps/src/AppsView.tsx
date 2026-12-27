@@ -143,9 +143,14 @@ export default function AppsView() {
     [embeddedAppId, registeredApps],
   );
 
+  const visibleApps = useMemo(
+    () => registeredApps.filter((item) => !item.app.hidden),
+    [registeredApps],
+  );
+
   const filteredApps = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return registeredApps.filter((item) => {
+    return visibleApps.filter((item) => {
       if (category !== 'all' && item.app.category !== category) return false;
       if (!q) return true;
       return (
@@ -154,7 +159,7 @@ export default function AppsView() {
         rt(item.extensionName).toLowerCase().includes(q)
       );
     });
-  }, [category, query, registeredApps, rt]);
+  }, [category, query, rt, visibleApps]);
 
   const pinnedItems = useMemo(
     () => filteredApps.filter((item) => pinnedAppIds.includes(item.app.id)),
@@ -337,7 +342,7 @@ export default function AppsView() {
             ))}
           </div>
           <span className="text-xs text-[var(--wb-text-muted)] font-mono tabular-nums">
-            {filteredApps.length} / {registeredApps.length}
+            {filteredApps.length} / {visibleApps.length}
           </span>
         </div>
 

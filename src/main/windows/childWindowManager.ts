@@ -404,6 +404,7 @@ export function createChildWindowManager(deps: {
           ...(typeof opts.y === 'number' ? { y: opts.y } : {}),
           resizable: isTransparent ? (opts.resizable ?? false) : (opts.resizable ?? true),
           alwaysOnTop: Boolean(opts.alwaysOnTop),
+          skipTaskbar: Boolean(opts.skipTaskbar),
           modal: Boolean(opts.modal),
           parent: opts.modal && mainWindow ? mainWindow : undefined,
           frame: useFrame,
@@ -499,6 +500,7 @@ export function createChildWindowManager(deps: {
         if (opts.glassTint) qs.set('glassTint', opts.glassTint);
         if (opts.locale) qs.set('locale', opts.locale);
         if (typeof opts.fontSize === 'number') qs.set('fontSize', String(opts.fontSize));
+        if (opts.transparent) qs.set('transparent', '1');
         const hash = `window?${qs.toString()}`;
         if (!deps.app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
           await child.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#${hash}`);

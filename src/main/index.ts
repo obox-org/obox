@@ -717,6 +717,7 @@ async function bootstrapFloatingWindowProcess(
       ? (floatingOpts.resizable ?? false)
       : (floatingOpts.resizable ?? true),
     alwaysOnTop: Boolean(floatingOpts.alwaysOnTop),
+    skipTaskbar: Boolean(floatingOpts.skipTaskbar),
     frame: useFloatingFrame,
     ...(isTransparentFloating
       ? {
@@ -803,6 +804,7 @@ async function bootstrapFloatingWindowProcess(
     if (typeof floatingOpts.fontSize === 'number') {
       qs.set('fontSize', String(floatingOpts.fontSize));
     }
+    if (isTransparentFloating) qs.set('transparent', '1');
     const hash = `window?${qs.toString()}`;
     if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
       await floatingWin.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#${hash}`);

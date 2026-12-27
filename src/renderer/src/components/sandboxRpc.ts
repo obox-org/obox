@@ -35,6 +35,7 @@ export function postSandboxHostContext(
   app: AppContribution,
   theme: ThemeContribution,
   locale: LocaleCode,
+  transparent = false,
 ): void {
   if (!targetWindow) return;
 
@@ -44,6 +45,7 @@ export function postSandboxHostContext(
       themeId: theme.id,
       themeType: theme.type,
       glass: Boolean(theme.glass),
+      transparent: Boolean(transparent),
       tokens: theme.tokens,
       locale,
     },
@@ -74,6 +76,22 @@ async function handleWindowRpc(
       const handle = await obox.window.openWindow(args[0] as OpenNewWindowOptions);
       return { id: handle.id, title: handle.title, target: handle.target };
     }
+    case 'window.closeWindow':
+      await obox.window.closeWindow(String(args[0] ?? ''));
+      return true;
+    case 'window.getBounds':
+      return obox.window.getBounds ? obox.window.getBounds() : null;
+    case 'window.setBounds':
+      return obox.window.setBounds
+        ? obox.window.setBounds(
+            (args[0] && typeof args[0] === 'object' ? args[0] : {}) as {
+              x?: number;
+              y?: number;
+              width?: number;
+              height?: number;
+            },
+          )
+        : false;
     case 'window.showInformationMessage':
       return obox.window.showInformationMessage(String(args[0] ?? ''), ...args.slice(1).map(String));
     case 'window.showWarningMessage':

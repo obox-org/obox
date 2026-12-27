@@ -292,7 +292,16 @@ export function parseExtensionManifest(
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
         .map((item, idx): AppContribution => {
           const entry = typeof item.entry === 'string' ? item.entry : undefined;
-          const entryClean = entry?.replace(/^\.\//, '').replace(/\/+$/, '');
+          let entryPathRaw = entry;
+          let entrySuffix = '';
+          if (entry) {
+            const cutIdx = entry.search(/[?#]/);
+            if (cutIdx >= 0) {
+              entryPathRaw = entry.slice(0, cutIdx);
+              entrySuffix = entry.slice(cutIdx);
+            }
+          }
+          const entryClean = entryPathRaw?.replace(/^\.\//, '').replace(/\/+$/, '');
           const isReactModule = Boolean(entryClean && entryClean.endsWith('.tsx'));
           const component = isReactModule
             ? resolveExtensionAppComponent(resolvedFolder, entryClean) ??
@@ -336,7 +345,7 @@ export function parseExtensionManifest(
                 .split('/')
                 .map((seg) => encodeURIComponent(seg))
                 .join('/');
-              localBundleUrl = `${entryBaseUrl.replace(/\/+$/, '')}/${encodedRel}`;
+              localBundleUrl = `${entryBaseUrl.replace(/\/+$/, '')}/${encodedRel}${entrySuffix}`;
             }
           }
 
@@ -366,6 +375,7 @@ export function parseExtensionManifest(
             inlineHtml: resolvedHtml,
             i18nBundles: Object.keys(i18nBundles).length > 0 ? i18nBundles : undefined,
             extensionId: id,
+            hidden: Boolean(item.hidden),
           };
         })
     : [];

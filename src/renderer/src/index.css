@@ -74,7 +74,10 @@ html.tray-menu-window #root {
 
 html.screen-overlay-window,
 html.screen-overlay-window body,
-html.screen-overlay-window #root {
+html.screen-overlay-window #root,
+html.transparent-child-window,
+html.transparent-child-window body,
+html.transparent-child-window #root {
   width: 100vw !important;
   height: 100vh !important;
   overflow: hidden !important;

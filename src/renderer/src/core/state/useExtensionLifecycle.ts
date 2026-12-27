@@ -28,6 +28,7 @@ interface NativeReplayHandles {
   statusBarItems: Map<string, ReturnType<OboxAPI['window']['createStatusBarItem']>>;
   outputChannels: Map<string, ReturnType<OboxAPI['window']['createOutputChannel']>>;
   webviewPanels: Map<string, ReturnType<OboxAPI['window']['createWebviewPanel']>>;
+  openedWindowIds: Set<string>;
   searchDisposables: Map<string, { dispose: () => void }>;
   keybindingDisposables: Map<string, { dispose: () => void }>;
   trayDisposables: Map<string, { dispose: () => void }>;
@@ -38,13 +39,22 @@ function createNativeReplayHandles(): NativeReplayHandles {
     statusBarItems: new Map(),
     outputChannels: new Map(),
     webviewPanels: new Map(),
+    openedWindowIds: new Set(),
     searchDisposables: new Map(),
     keybindingDisposables: new Map(),
     trayDisposables: new Map(),
   };
 }
 
-function disposeNativeReplayHandles(handles: NativeReplayHandles): void {
+function disposeNativeReplayHandles(handles: NativeReplayHandles, oboxApi: OboxAPI): void {
+  for (const winId of handles.openedWindowIds) {
+    try {
+      void oboxApi.window.closeWindow(winId);
+    } catch {
+      // ignore
+    }
+  }
+  handles.openedWindowIds.clear();
   for (const item of handles.statusBarItems.values()) {
     try {
       item.dispose();
@@ -207,7 +217,14 @@ function replayNativeHostCalls(
   ctx: ExtensionContext,
   oboxApi: OboxAPI,
   handles: NativeReplayHandles,
+  isActivationReplay = false,
 ): void {
+  const isMainWorkbenchWindow =
+    typeof window === 'undefined' ||
+    (!window.location.hash.startsWith('#window?') &&
+      window.location.hash !== '#launcher' &&
+      window.location.hash !== '#notification' &&
+      window.location.hash !== '#tray-menu');
   for (const call of calls) {
     let params: Record<string, unknown> = {};
     try {
@@ -393,39 +410,54 @@ function replayNativeHostCalls(
         break;
       }
       case 'window.openWindow': {
-        void oboxApi.window.openWindow({
-          id: typeof params.id === 'string' ? params.id : undefined,
-          title: String(params.title ?? 'obox'),
-          icon: typeof params.icon === 'string' ? params.icon : undefined,
-          target:
-            params.target === 'native' ||
-            params.target === 'floating' ||
-            params.target === 'modal' ||
-            params.target === 'embedded'
-              ? params.target
-              : 'floating',
-          width: typeof params.width === 'number' ? params.width : undefined,
-          height: typeof params.height === 'number' ? params.height : undefined,
-          minWidth: typeof params.minWidth === 'number' ? params.minWidth : undefined,
-          minHeight: typeof params.minHeight === 'number' ? params.minHeight : undefined,
-          x: typeof params.x === 'number' ? params.x : undefined,
-          y: typeof params.y === 'number' ? params.y : undefined,
-          resizable: typeof params.resizable === 'boolean' ? params.resizable : undefined,
-          alwaysOnTop: typeof params.alwaysOnTop === 'boolean' ? params.alwaysOnTop : undefined,
-          modal: typeof params.modal === 'boolean' ? params.modal : undefined,
-          frame: typeof params.frame === 'boolean' ? params.frame : undefined,
-          transparent: typeof params.transparent === 'boolean' ? params.transparent : undefined,
-          hasShadow: typeof params.hasShadow === 'boolean' ? params.hasShadow : undefined,
-          appId: typeof params.appId === 'string' ? params.appId : undefined,
-          url: typeof params.url === 'string' ? params.url : undefined,
-          html: typeof params.html === 'string' ? params.html : undefined,
-        });
+        if (isActivationReplay && !isMainWorkbenchWindow) {
+          break;
+        }
+        const explicitId = typeof params.id === 'string' ? params.id : undefined;
+        if (explicitId) {
+          handles.openedWindowIds.add(explicitId);
+        }
+        void oboxApi.window
+          .openWindow({
+            id: explicitId,
+            title: String(params.title ?? 'obox'),
+            icon: typeof params.icon === 'string' ? params.icon : undefined,
+            target:
+              params.target === 'native' ||
+              params.target === 'floating' ||
+              params.target === 'modal' ||
+              params.target === 'embedded'
+                ? params.target
+                : 'floating',
+            width: typeof params.width === 'number' ? params.width : undefined,
+            height: typeof params.height === 'number' ? params.height : undefined,
+            minWidth: typeof params.minWidth === 'number' ? params.minWidth : undefined,
+            minHeight: typeof params.minHeight === 'number' ? params.minHeight : undefined,
+            x: typeof params.x === 'number' ? params.x : undefined,
+            y: typeof params.y === 'number' ? params.y : undefined,
+            resizable: typeof params.resizable === 'boolean' ? params.resizable : undefined,
+            alwaysOnTop: typeof params.alwaysOnTop === 'boolean' ? params.alwaysOnTop : undefined,
+            modal: typeof params.modal === 'boolean' ? params.modal : undefined,
+            frame: typeof params.frame === 'boolean' ? params.frame : undefined,
+            transparent: typeof params.transparent === 'boolean' ? params.transparent : undefined,
+            hasShadow: typeof params.hasShadow === 'boolean' ? params.hasShadow : undefined,
+            skipTaskbar: typeof params.skipTaskbar === 'boolean' ? params.skipTaskbar : undefined,
+            extensionId: extId,
+            appId: typeof params.appId === 'string' ? params.appId : undefined,
+            url: typeof params.url === 'string' ? params.url : undefined,
+            html: typeof params.html === 'string' ? params.html : undefined,
+          })
+          .then((opened) => {
+            if (opened?.id) handles.openedWindowIds.add(opened.id);
+          })
+          .catch(() => {});
         break;
       }
       case 'window.closeWindow': {
         const winId = String(params.windowId ?? params.id ?? '');
         if (winId) {
           void oboxApi.window.closeWindow(winId);
+          handles.openedWindowIds.delete(winId);
           handles.webviewPanels.delete(winId);
         }
         break;
@@ -887,7 +919,7 @@ export function useExtensionLifecycle(deps: {
           }
 
           const replayHandles = createNativeReplayHandles();
-          replayNativeHostCalls(extId, outcome.hostCalls ?? [], ctx, oboxApi, replayHandles);
+          replayNativeHostCalls(extId, outcome.hostCalls ?? [], ctx, oboxApi, replayHandles, true);
 
           let lastSentContextJson = contextJson;
           let lastSettingsRef = settingsRef.current;
@@ -947,7 +979,7 @@ export function useExtensionLifecycle(deps: {
             if (res.hostCalls && res.hostCalls.length > 0) {
               replayNativeHostCalls(extId, res.hostCalls, ctx, oboxApi, replayHandles);
             }
-            disposeNativeReplayHandles(replayHandles);
+            disposeNativeReplayHandles(replayHandles, oboxApi);
           };
 
           record.activated = true;

@@ -28,10 +28,12 @@ function ChildAppWindowShell({
   appId,
   windowId,
   initialTitle,
+  transparent = false,
 }: {
   appId: string;
   windowId?: string;
   initialTitle?: string;
+  transparent?: boolean;
 }) {
   const {
     registeredApps,
@@ -107,8 +109,26 @@ function ChildAppWindowShell({
     setIsMaximized(next);
   };
 
+  useEffect(() => {
+    if (!transparent || typeof document === 'undefined') return;
+    document.documentElement.classList.add('transparent-child-window');
+    document.documentElement.style.background = 'transparent';
+    document.documentElement.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+    document.documentElement.style.colorScheme = 'normal';
+    document.body.style.background = 'transparent';
+    document.body.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+    return () => {
+      document.documentElement.classList.remove('transparent-child-window');
+    };
+  }, [transparent]);
+
   return (
-    <div className="h-screen w-screen flex flex-col bg-[var(--wb-bg)] text-[var(--wb-text)] overflow-hidden">
+    <div
+      className={`h-screen w-screen flex flex-col overflow-hidden ${
+        transparent ? 'bg-transparent' : 'bg-[var(--wb-bg)] text-[var(--wb-text)]'
+      }`}
+    >
+      {!transparent && (
       <header
         onDoubleClick={() => void handleToggleMaximize()}
         className="h-9 shrink-0 px-3 flex items-center justify-between gap-2 bg-[var(--wb-titlebar)] border-b border-[var(--wb-border)] select-none electron-drag"
@@ -170,15 +190,18 @@ function ChildAppWindowShell({
           </button>
         </div>
       </header>
-      <main className="flex-1 min-h-0 overflow-hidden">
+      )}
+      <main className={`flex-1 min-h-0 overflow-hidden ${transparent ? 'bg-transparent' : ''}`}>
         {app ? (
           app.component ? (
             <ExtensionContextProvider value={extContext}>
               <Suspense
                 fallback={
-                  <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
-                    Loading {windowTitle}...
-                  </div>
+                  transparent ? null : (
+                    <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
+                      Loading {windowTitle}...
+                    </div>
+                  )
                 }
               >
                 <app.component
@@ -194,15 +217,15 @@ function ChildAppWindowShell({
               </Suspense>
             </ExtensionContextProvider>
           ) : (
-            <SandboxMicroApp app={app} theme={activeTheme} locale={locale} />
+            <SandboxMicroApp app={app} theme={activeTheme} locale={locale} transparent={transparent} />
           )
-        ) : (
+        ) : transparent ? null : (
           <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
             Loading {windowTitle}...
           </div>
         )}
       </main>
-      <OboxApiOverlays />
+      {!transparent && <OboxApiOverlays />}
     </div>
   );
 }
@@ -254,6 +277,7 @@ function OboxWorkbenchShell() {
           appId,
           windowId: params.get('windowId') || undefined,
           initialTitle: params.get('title') || undefined,
+          transparent: params.get('transparent') === '1',
         };
       }
     }
@@ -294,6 +318,7 @@ function OboxWorkbenchShell() {
         appId={routeMode.appId}
         windowId={routeMode.windowId}
         initialTitle={routeMode.initialTitle}
+        transparent={routeMode.transparent}
       />
     );
   }

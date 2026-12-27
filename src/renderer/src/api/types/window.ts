@@ -131,6 +131,8 @@ export interface OpenNewWindowOptions {
   frame?: boolean;
   transparent?: boolean;
   hasShadow?: boolean;
+  skipTaskbar?: boolean;
+  extensionId?: string;
   appId?: string;
   url?: string;
   html?: string;
@@ -218,6 +220,19 @@ export interface OboxWindowAPI {
   createWindow(options: OpenNewWindowOptions): Promise<OboxWindowHandle>;
   getOpenWindows(): readonly OboxWindowHandle[];
   closeWindow(windowId: string): Promise<void>;
+  getBounds?: () => Promise<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    workArea: { x: number; y: number; width: number; height: number };
+  } | null>;
+  setBounds?: (bounds: {
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  }) => Promise<boolean>;
   readonly onDidOpenWindow: Event<OboxWindowHandle>;
   readonly onDidCloseWindow: Event<string>;
 

@@ -79,7 +79,11 @@ export const SANDBOX_OBOX_SHIM = `<script>
     });
     if (msg.themeType === 'light' || msg.themeType === 'dark') {
       root.setAttribute('data-theme', msg.themeType);
-      root.style.colorScheme = msg.themeType;
+      if (msg.transparent || root.classList.contains('obox-transparent')) {
+        root.style.colorScheme = 'normal';
+      } else {
+        root.style.colorScheme = msg.themeType;
+      }
     }
     if (msg.themeId) root.setAttribute('data-theme-id', String(msg.themeId));
     if (msg.glass) root.setAttribute('data-glass', 'true');
@@ -444,6 +448,9 @@ export const SANDBOX_OBOX_SHIM = `<script>
     },
     window: {
       openWindow: function(opts) { return call('window.openWindow', [opts]); },
+      closeWindow: function(id) { return call('window.closeWindow', [id]); },
+      getBounds: function() { return call('window.getBounds', []); },
+      setBounds: function(bounds) { return call('window.setBounds', [bounds]); },
       showInformationMessage: function(msg) { return call('window.showInformationMessage', Array.prototype.slice.call(arguments)); },
       showWarningMessage: function(msg) { return call('window.showWarningMessage', Array.prototype.slice.call(arguments)); },
       showErrorMessage: function(msg) { return call('window.showErrorMessage', Array.prototype.slice.call(arguments)); },

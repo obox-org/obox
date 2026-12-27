@@ -17,6 +17,14 @@
         document.documentElement.style.background = 'transparent';
         document.documentElement.style.backgroundColor = 'rgba(0, 0, 0, 0)';
         document.documentElement.style.colorScheme = 'normal';
+      } else if (
+        window.location.hash.startsWith('#window?') &&
+        window.location.hash.includes('transparent=1')
+      ) {
+        document.documentElement.classList.add('transparent-child-window');
+        document.documentElement.style.background = 'transparent';
+        document.documentElement.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+        document.documentElement.style.colorScheme = 'normal';
       }
     </script>
   </head>

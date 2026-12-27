@@ -250,6 +250,7 @@ export interface ChildWindowOpenOptions {
   frame?: boolean;
   transparent?: boolean;
   hasShadow?: boolean;
+  skipTaskbar?: boolean;
   url?: string;
   html?: string;
   appId?: string;

@@ -7,10 +7,12 @@ export function SandboxMicroApp({
   app,
   theme,
   locale,
+  transparent = false,
 }: {
   app: AppContribution;
   theme: ThemeContribution;
   locale: LocaleCode;
+  transparent?: boolean;
 }) {
   const obox = useObox();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -21,8 +23,8 @@ export function SandboxMicroApp({
   );
 
   const syncHostContext = useCallback(() => {
-    postSandboxHostContext(iframeRef.current?.contentWindow, app, theme, locale);
-  }, [app, locale, theme]);
+    postSandboxHostContext(iframeRef.current?.contentWindow, app, theme, locale, transparent);
+  }, [app, locale, theme, transparent]);
 
   useEffect(() => {
     syncHostContext();
@@ -90,6 +92,12 @@ export function SandboxMicroApp({
   }, [app.id, app.localBundleUrl, enhancedHtml, app.remoteUrl]);
 
   const title = typeof app.name === 'string' ? app.name : app.id;
+  const iframeClass = transparent
+    ? 'w-full h-full border-0 bg-transparent'
+    : 'w-full h-full border-0 bg-[var(--wb-bg)]';
+  const iframeStyle = transparent
+    ? ({ background: 'transparent', colorScheme: 'normal' } as const)
+    : undefined;
 
   if (app.localBundleUrl) {
     return (
@@ -99,7 +107,8 @@ export function SandboxMicroApp({
         src={app.localBundleUrl}
         sandbox="allow-scripts allow-same-origin allow-forms"
         onLoad={syncHostContext}
-        className="w-full h-full border-0 bg-[var(--wb-bg)]"
+        className={iframeClass}
+        style={iframeStyle}
       />
     );
   }
@@ -112,7 +121,8 @@ export function SandboxMicroApp({
         srcDoc={enhancedHtml}
         sandbox="allow-scripts allow-forms"
         onLoad={syncHostContext}
-        className="w-full h-full border-0 bg-[var(--wb-bg)]"
+        className={iframeClass}
+        style={iframeStyle}
       />
     );
   }
@@ -125,7 +135,8 @@ export function SandboxMicroApp({
         src={app.remoteUrl}
         sandbox="allow-scripts allow-same-origin allow-forms"
         onLoad={syncHostContext}
-        className="w-full h-full border-0 bg-[var(--wb-bg)]"
+        className={iframeClass}
+        style={iframeStyle}
       />
     );
   }
