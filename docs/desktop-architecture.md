@@ -63,3 +63,13 @@ obox 严格遵循 [electron-vite](https://electron-vite.org/guide/) 的官方三
    - 输入关键词、按 `↓` 或 `Ctrl+K` 时动态展开命令候选列表并自动调整窗体高度，底层与 `CommandPalette` 共享 `usePaletteActions()` 引擎，支持打开微前端应用、切换系统视图、切换主题、切换语言及所有已注册扩展命令，与主界面 `Ctrl+K` 功能完全一致；
    - 执行命令后通过 `launcher:dispatch-action` IPC 通知主窗口执行并在需要时自动恢复主窗口。
 
+## 6. `obox://` 操作系统协议与主进程文件系统守卫
+
+1. **`obox://` 自定义协议 (`src/main/index.ts` & `src/shared/protocolUrl.ts`)**：
+   - 启动时通过 `app.setAsDefaultProtocolClient('obox')` 注册系统级协议，并通过 `electron-builder.yml` 声明 `protocols` 打包配置；
+   - 同时处理冷启动命令行参数（Windows / Linux）、运行态 `second-instance` 事件以及 macOS `open-url` 事件；主进程解析并暂存合法链接，通过 `protocol:url` / `protocol:consume-pending` IPC 交付渲染层按扩展归属安全路由至目标命令。
+2. **主进程文件系统守卫 (`src/main/system/fsGuard.ts` & `internalBridge.ts`)**：
+   - 所有 `fs:*` IPC 处理器及环回桥 `POST /fs/authorize`（要求 `X-Obox-Bridge-Token` 鉴权）均由 `createExtensionFsGuard` 统一把关；
+   - 通过深度祖先 `fs.realpathSync` 解析规范路径并比对扩展自身目录与 `~/obox/storage/{extensionId}` 边界，越界操作通过串行化的 `dialog.showMessageBox` 逐次请求用户授权（绝不缓存）。
+
+

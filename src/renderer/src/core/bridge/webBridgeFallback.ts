@@ -236,37 +236,70 @@ function createWebSystemAndFsFallback() {
         error: '调用 Windows 原生远程桌面 (mstsc.exe) 需要在 Windows 桌面版 obox 中运行。',
       };
     },
-    fsReadFile: async (filePath: string) => {
-      const val = virtualFs.get(filePath);
-      if (val === undefined) throw new Error(`File not found in preview storage: ${filePath}`);
+    fsReadFile: async (filePath: string, extensionId?: string) => {
+      const normalized = assertWebPreviewFsScope(filePath, extensionId, 'readFile');
+      const val = virtualFs.get(normalized);
+      if (val === undefined) throw new Error(`File not found in preview storage: ${normalized}`);
       return val;
     },
-    fsWriteFile: async (filePath: string, content: string) => {
-      virtualFs.set(filePath, content);
+    fsWriteFile: async (filePath: string, content: string, extensionId?: string) => {
+      const normalized = assertWebPreviewFsScope(filePath, extensionId, 'writeFile');
+      virtualFs.set(normalized, content);
       return true;
     },
-    fsWriteBase64File: async (filePath: string, base64: string) => {
-      virtualFs.set(filePath, base64);
+    fsWriteBase64File: async (filePath: string, base64: string, extensionId?: string) => {
+      const normalized = assertWebPreviewFsScope(filePath, extensionId, 'writeBase64File');
+      virtualFs.set(normalized, base64);
       return true;
     },
-    fsStat: async (filePath: string) => {
-      const val = virtualFs.get(filePath);
-      if (val === undefined) throw new Error(`File not found: ${filePath}`);
+    fsStat: async (filePath: string, extensionId?: string) => {
+      const normalized = assertWebPreviewFsScope(filePath, extensionId, 'stat');
+      const val = virtualFs.get(normalized);
+      if (val === undefined) throw new Error(`File not found: ${normalized}`);
       const now = Date.now();
       return { isFile: true, isDirectory: false, size: val.length, ctime: now, mtime: now };
     },
-    fsReadDirectory: async (dirPath: string) => {
-      const prefix = dirPath.endsWith('/') ? dirPath : `${dirPath}/`;
+    fsReadDirectory: async (dirPath: string, extensionId?: string) => {
+      const normalized = assertWebPreviewFsScope(dirPath, extensionId, 'readDirectory');
+      const prefix = normalized.endsWith('/') ? normalized : `${normalized}/`;
       return Array.from(virtualFs.keys())
         .filter((k) => k.startsWith(prefix))
         .map((k) => ({ name: k.slice(prefix.length), type: 'file' as const }));
     },
-    fsCreateDirectory: async () => true,
-    fsDelete: async (targetPath: string) => {
-      virtualFs.delete(targetPath);
+    fsCreateDirectory: async (dirPath: string, extensionId?: string) => {
+      assertWebPreviewFsScope(dirPath, extensionId, 'createDirectory');
+      return true;
+    },
+    fsDelete: async (targetPath: string, _recursive?: boolean, extensionId?: string) => {
+      const normalized = assertWebPreviewFsScope(targetPath, extensionId, 'delete');
+      virtualFs.delete(normalized);
       return true;
     },
   };
+}
+
+function assertWebPreviewFsScope(rawPath: string, extensionId: string | undefined, op: string): string {
+  const cleaned = String(rawPath ?? '').trim().replace(/\\/g, '/');
+  if (!cleaned || cleaned.includes('\0')) {
+    throw new Error(`Invalid filesystem path for workspace.fs.${op}`);
+  }
+  const safeId = (extensionId || '').trim();
+  const hasTraversal = cleaned.split('/').includes('..');
+  if (safeId && !hasTraversal) {
+    const allowedPrefixes = [
+      `~/obox/extensions/${safeId}`,
+      `./extensions/${safeId}`,
+      `~/obox/storage/${safeId}`,
+    ];
+    const inAllowed = allowedPrefixes.some(
+      (root) =>
+        (op !== 'delete' && cleaned === root) || cleaned.startsWith(`${root}/`),
+    );
+    if (inAllowed) return cleaned;
+  }
+  throw new Error(
+    `Access denied in web preview: workspace.fs.${op} outside extension directory requires desktop interactive authorization (${cleaned})`,
+  );
 }
 
 function createWebExtensionsFallback() {

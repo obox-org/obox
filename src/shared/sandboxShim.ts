@@ -634,6 +634,14 @@ export const SANDBOX_OBOX_SHIM = `<script>
           get: function(key) { return call('workspace.getConfig', [section, key]); },
           update: function(key, value) { return call('workspace.updateConfig', [section, key, value]); }
         };
+      },
+      fs: {
+        readFile: function(filePath) { return call('workspace.fs.readFile', [filePath], 300000); },
+        writeFile: function(filePath, content) { return call('workspace.fs.writeFile', [filePath, content], 300000); },
+        stat: function(filePath) { return call('workspace.fs.stat', [filePath], 300000); },
+        readDirectory: function(dirPath) { return call('workspace.fs.readDirectory', [dirPath], 300000); },
+        createDirectory: function(dirPath) { return call('workspace.fs.createDirectory', [dirPath], 300000); },
+        delete: function(targetPath, options) { return call('workspace.fs.delete', [targetPath, options], 300000); }
       }
     }
   };

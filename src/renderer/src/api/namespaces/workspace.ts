@@ -11,6 +11,26 @@ function resolvePathInput(input: PathInput): string {
   return typeof input === 'string' ? input : input.fsPath;
 }
 
+export function createScopedWorkspaceFs(
+  electronBridge: OboxHostBridge['electronBridge'],
+  extensionId?: string,
+): OboxWorkspaceAPI['fs'] {
+  return {
+    readFile: (filePath) => electronBridge.fsReadFile(resolvePathInput(filePath), extensionId),
+    writeFile: async (filePath, content) => {
+      await electronBridge.fsWriteFile(resolvePathInput(filePath), content, extensionId);
+    },
+    stat: (filePath) => electronBridge.fsStat(resolvePathInput(filePath), extensionId),
+    readDirectory: (dirPath) => electronBridge.fsReadDirectory(resolvePathInput(dirPath), extensionId),
+    createDirectory: async (dirPath) => {
+      await electronBridge.fsCreateDirectory(resolvePathInput(dirPath), extensionId);
+    },
+    delete: async (targetPath, options) => {
+      await electronBridge.fsDelete(resolvePathInput(targetPath), options?.recursive, extensionId);
+    },
+  };
+}
+
 export function createWorkspaceNamespace(host: OboxHostBridge) {
   const configEmitter = new EventEmitter<ConfigurationChangeEvent>();
 
@@ -52,20 +72,7 @@ export function createWorkspaceNamespace(host: OboxHostBridge) {
       };
     },
     onDidChangeConfiguration: configEmitter.event,
-    fs: {
-      readFile: (filePath) => host.electronBridge.fsReadFile(resolvePathInput(filePath)),
-      writeFile: async (filePath, content) => {
-        await host.electronBridge.fsWriteFile(resolvePathInput(filePath), content);
-      },
-      stat: (filePath) => host.electronBridge.fsStat(resolvePathInput(filePath)),
-      readDirectory: (dirPath) => host.electronBridge.fsReadDirectory(resolvePathInput(dirPath)),
-      createDirectory: async (dirPath) => {
-        await host.electronBridge.fsCreateDirectory(resolvePathInput(dirPath));
-      },
-      delete: async (targetPath, options) => {
-        await host.electronBridge.fsDelete(resolvePathInput(targetPath), options?.recursive);
-      },
-    },
+    fs: createScopedWorkspaceFs(host.electronBridge),
     get extensionsPath() {
       return host.getExtensionsDirectory();
     },

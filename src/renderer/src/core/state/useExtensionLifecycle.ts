@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createScopedWorkspaceFs } from '../../api/namespaces/workspace';
 import type { OboxRuntimeController } from '../../api/runtime/hostBridge';
 import type { ExtensionActivationModule, ExtensionContext, OboxAPI } from '../../api/types';
 import type { NativeHostCall, OboxElectronAPI } from '../electronBridge';
@@ -1013,7 +1014,7 @@ export function useExtensionLifecycle(deps: {
         }
       }
 
-      // Scoped facade to record command IDs registered by this JS/TS extension
+      // Scoped facade: records extension-owned commands and confines workspace.fs / saveBase64File to extId
       const scopedOboxApi: OboxAPI = {
         ...oboxApi,
         commands: {
@@ -1028,6 +1029,16 @@ export function useExtensionLifecycle(deps: {
               },
             };
           },
+        },
+        workspace: {
+          ...oboxApi.workspace,
+          fs: createScopedWorkspaceFs(electronBridge, extId),
+        },
+        env: {
+          ...oboxApi.env,
+          saveBase64File: async (filePath: string, base64Data: string) => ({
+            ok: await electronBridge.fsWriteBase64File(filePath, base64Data, extId),
+          }),
         },
       };
 

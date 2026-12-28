@@ -1072,14 +1072,91 @@ class WorkspaceConfiguration:
             self._on_change_emitter.fire(ConfigurationChangeEvent([full]))
 
 
+def _canonicalize_with_tail(raw_path: str, base_dir: str = "") -> str:
+    cleaned = str(raw_path or "").strip()
+    if not cleaned:
+        raise ValueError("Target filesystem path cannot be empty")
+    if "\x00" in cleaned:
+        raise ValueError("Target filesystem path contains illegal null byte")
+    if base_dir and not os.path.isabs(cleaned):
+        absolute = os.path.abspath(os.path.join(base_dir, cleaned))
+    else:
+        absolute = os.path.abspath(cleaned)
+    trailing: list[str] = []
+    cursor = absolute
+    while True:
+        if os.path.exists(cursor):
+            real = os.path.realpath(cursor)
+            return os.path.join(real, *reversed(trailing)) if trailing else real
+        parent = os.path.dirname(cursor)
+        if parent == cursor:
+            return absolute
+        trailing.append(os.path.basename(cursor))
+        cursor = parent
+
+
+def _is_within_root(candidate: str, root: str, allow_equal_root: bool = True) -> bool:
+    c_norm = os.path.normcase(os.path.abspath(candidate))
+    r_norm = os.path.normcase(os.path.abspath(root))
+    if c_norm == r_norm:
+        return allow_equal_root
+    prefix = r_norm if r_norm.endswith(os.sep) else f"{r_norm}{os.sep}"
+    return c_norm.startswith(prefix)
+
+
 class WorkspaceFileSystem:
+    def __init__(
+        self,
+        extension_id: str = "",
+        extension_path: str = "",
+        storage_path: str = "",
+    ):
+        self._extension_id = str(extension_id or "").strip()
+        self._extension_path = str(extension_path or "").strip()
+        self._storage_path = str(storage_path or "").strip()
+
+    def _authorize(self, operation: str, raw_target: str | Uri, recursive: bool = False) -> str:
+        target = _coerce_path(raw_target)
+        res = _call_internal_host_bridge(
+            "POST",
+            "/fs/authorize",
+            {
+                "extensionId": self._extension_id,
+                "operation": operation,
+                "path": target,
+                "recursive": bool(recursive),
+            },
+            timeout=300.0,
+        )
+        if res is not None:
+            if res.get("allowed"):
+                resolved = str(res.get("resolvedPath") or "").strip()
+                return resolved or target
+            raise PermissionError(
+                str(res.get("error") or f"Access denied for workspace.fs.{operation}: {target}")
+            )
+
+        # Headless fallback (no desktop host bridge): strictly confine to extension & storage dirs
+        canonical_target = _canonicalize_with_tail(target, self._extension_path)
+        allow_equal_root = operation != "delete"
+        allowed_roots: list[str] = []
+        if self._extension_path:
+            allowed_roots.append(_canonicalize_with_tail(self._extension_path))
+        if self._storage_path:
+            allowed_roots.append(_canonicalize_with_tail(self._storage_path))
+        if any(_is_within_root(canonical_target, root, allow_equal_root) for root in allowed_roots):
+            return canonical_target
+        raise PermissionError(
+            f"Access denied: workspace.fs.{operation} outside extension directory requires user authorization ({canonical_target})"
+        )
+
     def read_file(self, file_path: str | Uri) -> str:
-        target = _coerce_path(file_path)
+        target = self._authorize("readFile", file_path)
         with open(target, "r", encoding="utf-8") as fh:
             return fh.read()
 
     def write_file(self, file_path: str | Uri, content: str | bytes | bytearray) -> None:
-        target = _coerce_path(file_path)
+        target = self._authorize("writeFile", file_path)
         parent = os.path.dirname(target)
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -1091,7 +1168,7 @@ class WorkspaceFileSystem:
                 fh.write(str(content))
 
     def stat(self, file_path: str | Uri) -> dict[str, Any]:
-        target = _coerce_path(file_path)
+        target = self._authorize("stat", file_path)
         st = os.stat(target)
         return {
             "isFile": os.path.isfile(target),
@@ -1102,7 +1179,7 @@ class WorkspaceFileSystem:
         }
 
     def read_directory(self, dir_path: str | Uri) -> list[dict[str, str]]:
-        target = _coerce_path(dir_path)
+        target = self._authorize("readDirectory", dir_path)
         entries: list[dict[str, str]] = []
         for entry in sorted(os.scandir(target), key=lambda e: e.name):
             if entry.is_symlink():
@@ -1115,11 +1192,12 @@ class WorkspaceFileSystem:
         return entries
 
     def create_directory(self, dir_path: str | Uri) -> None:
-        os.makedirs(_coerce_path(dir_path), exist_ok=True)
+        target = self._authorize("createDirectory", dir_path)
+        os.makedirs(target, exist_ok=True)
 
     def delete(self, target_path: str | Uri, options: dict[str, Any] | None = None) -> None:
-        target = _coerce_path(target_path)
         recursive = bool((options or {}).get("recursive", False))
+        target = self._authorize("delete", target_path, recursive=recursive)
         if os.path.isdir(target) and not os.path.islink(target):
             if recursive:
                 shutil.rmtree(target)
@@ -1137,7 +1215,11 @@ class WorkspaceFileSystem:
 class WorkspaceAPI:
     def __init__(self, snapshot: dict[str, Any], bridge: _HostBridge):
         self._bridge = bridge
-        self.fs = WorkspaceFileSystem()
+        self.fs = WorkspaceFileSystem(
+            extension_id=str(snapshot.get("extensionId") or ""),
+            extension_path=str(snapshot.get("extensionPath") or ""),
+            storage_path=str(snapshot.get("globalStoragePath") or ""),
+        )
         self.extensions_path = self.extensionsPath = str(snapshot.get("extensionsPath") or "")
         self.user_extensions_path = self.userExtensionsPath = str(
             snapshot.get("userExtensionsPath") or ""

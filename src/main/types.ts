@@ -154,6 +154,10 @@ export interface ElectronModule {
     showSaveDialog: (
       options: Record<string, unknown>,
     ) => Promise<{ canceled: boolean; filePath?: string }>;
+    showMessageBox?: (
+      windowOrOptions: ElectronBrowserWindow | Record<string, unknown>,
+      options?: Record<string, unknown>,
+    ) => Promise<{ response: number; checkboxChecked?: boolean }>;
   };
   shell: {
     openExternal: (url: string) => Promise<void>;

@@ -46,10 +46,12 @@ def deactivate() -> None:
     pass
 ```
 
-### Proxy-Aware Network & Single-Turn AI in Python SDK
+### Host APIs & `obox://` Deep Links in Python SDK
 - `obox.net.fetch(url, options)` — Performs an HTTP/HTTPS request routed automatically through obox's configured proxy (`http://`, `https://`, `socks5://`, `strictSSL`, `bypassList`).
 - `obox.ai.chat({"prompt": "...", "images": [...]})` — Invokes single-turn AI chat through the configured OpenAI/Anthropic provider & proxy.
 - `obox.python.list_packages()` / `obox.python.install_package("requests")` — Queries or installs third-party libraries into the embedded Python environment.
+- `obox.workspace.fs` (`read_file`, `write_file`, `stat`, `read_directory`, `create_directory`, `delete`) — Enforces extension directory confinement via authenticated loopback `POST /fs/authorize` (and strict canonical path checking in headless mode). Direct no-prompt access is limited to `context.extension_path` (including `storage/` & `data/`) and `context.global_storage_path`; accessing any path outside triggers a modal user authorization dialog on **every single operation** (never cached).
+- `obox://{extensionName}.{author}/{command}` — Any command registered via `obox.commands.register_command(...)` can be deep-linked from OS URLs, receiving query parameters and `__oboxProtocol` in its argument payload.
 
 ## 3. Compiling to `.pyd` / `.so` with Nuitka
 
@@ -87,5 +89,6 @@ Rename the output to `index.pyd` (Windows) or `index.so` (macOS/Linux) and decla
 ## 4. Packaging & Security Rules
 
 - Always release platform-specific `.oix` archives (`win32-x64`, `win32-arm64`, `darwin-x64`, `darwin-arm64`, `linux-x64`, `linux-arm64`) with `macos-15` runners.
+- Store persistent extension data inside `<extensionDir>/storage/`, `<extensionDir>/data/`, or `context.global_storage_path` so `obox.workspace.fs` runs cleanly without triggering external-path authorization popups and data survives `.oix` upgrades.
 - Never shell out with `os.system` or `subprocess(..., shell=True)` on untrusted user strings.
 - Close Paramiko SSH/SFTP clients and SQLite connections inside `try/finally` and `deactivate()` to prevent socket or memory leaks.

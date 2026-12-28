@@ -44,6 +44,7 @@ export function SandboxMicroApp({
       try {
         const result = await dispatchSandboxRpc(obox, data.method, args, {
           extensionId: app.extensionId || app.id,
+          electronBridge,
         });
         contentWindow.postMessage(
           { type: 'obox:rpc:result', requestId: data.requestId, result },
@@ -63,7 +64,7 @@ export function SandboxMicroApp({
 
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [app.extensionId, app.id, obox]);
+  }, [app.extensionId, app.id, electronBridge, obox]);
 
   // Forward bottom-right notification action events to the extension micro-frontend
   useEffect(() => {

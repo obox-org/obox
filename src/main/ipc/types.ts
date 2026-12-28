@@ -4,6 +4,7 @@ import type {
   GlobalShortcutRegistration,
   GlobalShortcutSyncResult,
 } from '../system/shortcutManager';
+import type { ExtensionFsGuard } from '../system/fsGuard';
 import type { WebServerManager } from '../system/webServer';
 import type { TrayMenuItemPayload, TrayMenuStatePayload } from '../tray/trayMenuWindow';
 import type { ElectronBrowserWindow, ElectronModule, WindowPreferences } from '../types';
@@ -69,6 +70,7 @@ export interface RegisterIpcDeps {
   collectAllExtensions: () => Promise<ExtensionScanBundle>;
   nativeExtManager: ReturnType<typeof createNativeExtensionManager>;
   sqliteManager: ExtensionSqliteManager;
+  fsGuard: ExtensionFsGuard;
   webServerManager?: WebServerManager;
   onConsumePendingProtocolUrls?: () => string[];
   onOpenProtocolUrl?: (rawUrl: string) => void;

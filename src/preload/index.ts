@@ -185,17 +185,21 @@ const api = {
   launchMstsc: (options: Record<string, unknown>) =>
     ipcRenderer.invoke('system:launch-mstsc', options),
 
-  // Workspace FileSystem
-  fsReadFile: (filePath: string) => ipcRenderer.invoke('fs:read-file', filePath),
-  fsWriteFile: (filePath: string, content: string) =>
-    ipcRenderer.invoke('fs:write-file', filePath, content),
-  fsWriteBase64File: (filePath: string, base64: string) =>
-    ipcRenderer.invoke('fs:write-base64-file', filePath, base64),
-  fsStat: (filePath: string) => ipcRenderer.invoke('fs:stat', filePath),
-  fsReadDirectory: (dirPath: string) => ipcRenderer.invoke('fs:read-directory', dirPath),
-  fsCreateDirectory: (dirPath: string) => ipcRenderer.invoke('fs:create-directory', dirPath),
-  fsDelete: (targetPath: string, recursive?: boolean) =>
-    ipcRenderer.invoke('fs:delete', targetPath, recursive),
+  // Workspace FileSystem (confined per extension with interactive approval for external paths)
+  fsReadFile: (filePath: string, extensionId?: string) =>
+    ipcRenderer.invoke('fs:read-file', filePath, extensionId),
+  fsWriteFile: (filePath: string, content: string, extensionId?: string) =>
+    ipcRenderer.invoke('fs:write-file', filePath, content, extensionId),
+  fsWriteBase64File: (filePath: string, base64: string, extensionId?: string) =>
+    ipcRenderer.invoke('fs:write-base64-file', filePath, base64, extensionId),
+  fsStat: (filePath: string, extensionId?: string) =>
+    ipcRenderer.invoke('fs:stat', filePath, extensionId),
+  fsReadDirectory: (dirPath: string, extensionId?: string) =>
+    ipcRenderer.invoke('fs:read-directory', dirPath, extensionId),
+  fsCreateDirectory: (dirPath: string, extensionId?: string) =>
+    ipcRenderer.invoke('fs:create-directory', dirPath, extensionId),
+  fsDelete: (targetPath: string, recursive?: boolean, extensionId?: string) =>
+    ipcRenderer.invoke('fs:delete', targetPath, recursive, extensionId),
 
   // Extensions management & ~/obox directory migration
   getExtensionsDirectory: () => ipcRenderer.invoke('extensions:get-directory'),

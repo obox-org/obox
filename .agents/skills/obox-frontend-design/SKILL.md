@@ -240,6 +240,10 @@ export function useOboxHost(): OboxHostState {
 }
 ```
 
+### Handling `obox://` Deep-Link Re-Focus & `window.obox.workspace.fs`
+- **`obox:app-activated` Message**: When an already-open micro-app is re-focused via `obox://{extensionName}.{author}/{command}` or `obox.apps.open(appId)`, obox sends `{ type: 'obox:app-activated', appId }` via `postMessage`. Listen for this event alongside `obox:theme` / `obox:i18n` to consume any pending deep-link route/tab queued by your extension backend without reloading the iframe.
+- **Filesystem Scope (`window.obox.workspace.fs`)**: Sandboxed micro-apps can call `window.obox.workspace.fs.{readFile,writeFile,stat,readDirectory,createDirectory,delete}`. Calls inside your own extension directory (`<extensionDir>`, `storage/`, `data/`) or `~/obox/storage/{extensionId}` succeed silently; any external path triggers a blocking user authorization dialog on **every single call** (never cached). Always handle user denial gracefully with an inline error state.
+
 ---
 
 ## 4. Base Stylesheet (`frontend/src/styles/tokens.css`)

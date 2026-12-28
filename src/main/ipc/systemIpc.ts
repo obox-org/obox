@@ -192,12 +192,23 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
 }
 
 function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
-  const { ipcMain } = deps;
+  const { ipcMain, fsGuard } = deps;
 
-  ipcMain.handle('fs:read-file', (_event, rawPath) => fs.readFileSync(String(rawPath), 'utf-8'));
+  ipcMain.handle('fs:read-file', async (_event, rawPath, rawExtensionId) => {
+    const filePath = await fsGuard.assertAuthorized({
+      extensionId: typeof rawExtensionId === 'string' ? rawExtensionId : undefined,
+      operation: 'readFile',
+      targetPath: String(rawPath ?? ''),
+    });
+    return fs.readFileSync(filePath, 'utf-8');
+  });
 
-  ipcMain.handle('fs:write-file', (_event, rawPath, rawContent) => {
-    const filePath = String(rawPath);
+  ipcMain.handle('fs:write-file', async (_event, rawPath, rawContent, rawExtensionId) => {
+    const filePath = await fsGuard.assertAuthorized({
+      extensionId: typeof rawExtensionId === 'string' ? rawExtensionId : undefined,
+      operation: 'writeFile',
+      targetPath: String(rawPath ?? ''),
+    });
     const content = String(rawContent ?? '');
     const native = getOboxNativeAddon();
     if (native) return native.writeFileAtomic(filePath, content);
@@ -207,9 +218,14 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
     return true;
   });
 
-  ipcMain.handle('fs:write-base64-file', (_event, rawPath, rawBase64) => {
-    const filePath = String(rawPath || '').trim();
-    if (!filePath) return false;
+  ipcMain.handle('fs:write-base64-file', async (_event, rawPath, rawBase64, rawExtensionId) => {
+    const trimmed = String(rawPath || '').trim();
+    if (!trimmed) return false;
+    const filePath = await fsGuard.assertAuthorized({
+      extensionId: typeof rawExtensionId === 'string' ? rawExtensionId : undefined,
+      operation: 'writeBase64File',
+      targetPath: trimmed,
+    });
     const raw = String(rawBase64 ?? '');
     const cleaned = raw.includes(',') && raw.startsWith('data:') ? raw.slice(raw.indexOf(',') + 1) : raw;
     const buf = Buffer.from(cleaned, 'base64');
@@ -218,8 +234,12 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
     return true;
   });
 
-  ipcMain.handle('fs:stat', (_event, rawPath) => {
-    const filePath = String(rawPath);
+  ipcMain.handle('fs:stat', async (_event, rawPath, rawExtensionId) => {
+    const filePath = await fsGuard.assertAuthorized({
+      extensionId: typeof rawExtensionId === 'string' ? rawExtensionId : undefined,
+      operation: 'stat',
+      targetPath: String(rawPath ?? ''),
+    });
     const native = getOboxNativeAddon();
     if (native) return native.statPath(filePath);
 
@@ -233,8 +253,12 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
     };
   });
 
-  ipcMain.handle('fs:read-directory', (_event, rawPath) => {
-    const dirPath = String(rawPath);
+  ipcMain.handle('fs:read-directory', async (_event, rawPath, rawExtensionId) => {
+    const dirPath = await fsGuard.assertAuthorized({
+      extensionId: typeof rawExtensionId === 'string' ? rawExtensionId : undefined,
+      operation: 'readDirectory',
+      targetPath: String(rawPath ?? ''),
+    });
     const native = getOboxNativeAddon();
     if (native) return native.readDirEntries(dirPath);
 
@@ -244,13 +268,24 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
     }));
   });
 
-  ipcMain.handle('fs:create-directory', (_event, rawPath) => {
-    fs.mkdirSync(String(rawPath), { recursive: true });
+  ipcMain.handle('fs:create-directory', async (_event, rawPath, rawExtensionId) => {
+    const dirPath = await fsGuard.assertAuthorized({
+      extensionId: typeof rawExtensionId === 'string' ? rawExtensionId : undefined,
+      operation: 'createDirectory',
+      targetPath: String(rawPath ?? ''),
+    });
+    fs.mkdirSync(dirPath, { recursive: true });
     return true;
   });
 
-  ipcMain.handle('fs:delete', (_event, rawPath, recursive) => {
-    fs.rmSync(String(rawPath), { recursive: Boolean(recursive), force: true });
+  ipcMain.handle('fs:delete', async (_event, rawPath, recursive, rawExtensionId) => {
+    const targetPath = await fsGuard.assertAuthorized({
+      extensionId: typeof rawExtensionId === 'string' ? rawExtensionId : undefined,
+      operation: 'delete',
+      targetPath: String(rawPath ?? ''),
+      recursive: Boolean(recursive),
+    });
+    fs.rmSync(targetPath, { recursive: Boolean(recursive), force: true });
     return true;
   });
 }

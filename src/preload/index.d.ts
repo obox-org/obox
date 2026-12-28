@@ -200,13 +200,13 @@ export interface OboxElectronAPI {
   launchMstsc: (options: MstscLaunchOptions) => Promise<MstscLaunchResult>;
 
   // Workspace FileSystem
-  fsReadFile: (filePath: string) => Promise<string>;
-  fsWriteFile: (filePath: string, content: string) => Promise<boolean>;
-  fsWriteBase64File: (filePath: string, base64: string) => Promise<boolean>;
-  fsStat: (filePath: string) => Promise<NativeFsStat>;
-  fsReadDirectory: (dirPath: string) => Promise<NativeFsDirectoryEntry[]>;
-  fsCreateDirectory: (dirPath: string) => Promise<boolean>;
-  fsDelete: (targetPath: string, recursive?: boolean) => Promise<boolean>;
+  fsReadFile: (filePath: string, extensionId?: string) => Promise<string>;
+  fsWriteFile: (filePath: string, content: string, extensionId?: string) => Promise<boolean>;
+  fsWriteBase64File: (filePath: string, base64: string, extensionId?: string) => Promise<boolean>;
+  fsStat: (filePath: string, extensionId?: string) => Promise<NativeFsStat>;
+  fsReadDirectory: (dirPath: string, extensionId?: string) => Promise<NativeFsDirectoryEntry[]>;
+  fsCreateDirectory: (dirPath: string, extensionId?: string) => Promise<boolean>;
+  fsDelete: (targetPath: string, recursive?: boolean, extensionId?: string) => Promise<boolean>;
 
   // Extensions & ~/obox directory migration
   getExtensionsDirectory: () => Promise<string>;

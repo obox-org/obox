@@ -79,3 +79,14 @@ extensions/
 [UI 实时更新与多窗体调度]
       5. 导航栏、应用中心、命令面板、状态栏、设置中心（含扩展配置与主题）及独立新窗体实时同步
 ```
+
+## 4. 扩展文件系统隔离与 `obox://` 深度链接规范
+
+1. **`workspace.fs` 目录隔离与按次弹窗授权（全运行时统一执行）**：
+   - 每个扩展通过 `obox.workspace.fs`（含 `readFile`、`writeFile`、`writeBase64File`、`stat`、`readDirectory`、`createDirectory`、`delete`）发起文件系统操作时，均会携带宿主绑定的 `extensionId` 并经过主进程守卫 `src/main/system/fsGuard.ts` 校验（Rust 原生扩展 `libs/ext-host` 与 Python 扩展 `python/obox_ext_sdk.py` 通过带令牌鉴权的本机环回接口 `POST /fs/authorize` 接入同一套守卫逻辑）。
+   - **免弹窗白名单范围**：仅限该扩展自身的安装目录（`<extensionDir>`，包含 `<extensionDir>/storage/` 与 `<extensionDir>/data/`）以及其专属存储目录（`~/obox/storage/{extensionId}`）；内部基于真实路径（`realpath`）与目录分隔符边界严格校验，抵御 `..` 路径穿越、兄弟前缀目录仿冒与符号链接逃逸。
+   - **外部目录按次授权**：任何访问或修改白名单外路径的请求（以及删除扩展根目录本身或未归属扩展 ID 的请求），都会弹出原生交互式授权对话框（默认聚焦“拒绝”），**每次操作均须用户重新确认，绝不缓存或记忆授权结果**。
+2. **`obox://` 自定义协议与命令归属校验**：
+   - 支持 `obox://{extensionName}.{author}/{command}[?key=value&...]` 深度链接，冷启动与运行态（`second-instance` / `open-url`）均由主进程接管并转发至渲染层 `useProtocolDeepLink`。
+   - 宿主严格校验 `{command}` 必须属于目标扩展自身已注册或声明的命令（支持精确匹配或 `.{command}`/`:{command}` 后缀匹配），避免跨扩展命令越权触发。
+

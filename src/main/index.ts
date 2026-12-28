@@ -27,6 +27,7 @@ import {
   startInternalHostBridge,
   updateInternalHostBridgeOptions,
 } from './system/internalBridge';
+import { createExtensionFsGuard } from './system/fsGuard';
 import { resolveOboxHomeDir } from './system/oboxHome';
 import { createGlobalShortcutManager } from './system/shortcutManager';
 import { createWebServerManager } from './system/webServer';
@@ -590,6 +591,14 @@ async function bootstrapFloatingWindowProcess(
     return true;
   };
 
+  const floatingFsGuard = createExtensionFsGuard({
+    dialog,
+    getMainWindow: () => floatingWin,
+    systemExtensionsDir,
+    getUserExtensionsDir: () => activeUserExtensionsDir,
+    getOboxHomeDir: () => activeOboxHomeDir,
+  });
+
   updateInternalHostBridgeOptions({
     app,
     systemExtensionsDir,
@@ -605,6 +614,7 @@ async function bootstrapFloatingWindowProcess(
       screenOverlayManager.setRecordingIndicator(opts as unknown as RecordingIndicatorOptions),
     onWriteClipboardImage: writeClipboardImageFromDataUrl,
     onShowSaveDialog: (opts) => dialog.showSaveDialog(opts ?? {}),
+    onAuthorizeFsAccess: (req) => floatingFsGuard.authorize(req),
   });
 
   const cleanupAndQuit = () => {
@@ -679,6 +689,7 @@ async function bootstrapFloatingWindowProcess(
     collectAllExtensions,
     nativeExtManager,
     sqliteManager,
+    fsGuard: floatingFsGuard,
   });
 
   let desiredFloatingTitle = (floatingOpts.title || floatingOpts.appId || 'obox').trim();
@@ -1121,6 +1132,14 @@ export async function bootstrapOboxMain(): Promise<void> {
     return true;
   };
 
+  const fsGuard = createExtensionFsGuard({
+    dialog,
+    getMainWindow: () => mainWindow,
+    systemExtensionsDir,
+    getUserExtensionsDir: () => activeUserExtensionsDir,
+    getOboxHomeDir: () => activeOboxHomeDir,
+  });
+
   updateInternalHostBridgeOptions({
     app,
     systemExtensionsDir,
@@ -1136,6 +1155,7 @@ export async function bootstrapOboxMain(): Promise<void> {
       screenOverlayManager.setRecordingIndicator(opts as unknown as RecordingIndicatorOptions),
     onWriteClipboardImage: writeClipboardImageFromDataUrl,
     onShowSaveDialog: (opts) => dialog.showSaveDialog(opts ?? {}),
+    onAuthorizeFsAccess: (req) => fsGuard.authorize(req),
   });
 
   const webServerManager = createWebServerManager({
@@ -1439,6 +1459,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     collectAllExtensions,
     nativeExtManager,
     sqliteManager,
+    fsGuard,
     webServerManager,
     onConsumePendingProtocolUrls: consumePendingProtocolUrls,
     onOpenProtocolUrl: handleIncomingProtocolUrl,

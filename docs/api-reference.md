@@ -166,7 +166,7 @@ export default function MyToolApp({ close }: MicroAppProps) {
 | :--- | :--- |
 | `getConfiguration(section?)` | 返回 `WorkspaceConfiguration`（`get`、`has`、`inspect`、`update`），读写全局或扩展自定义配置项。 |
 | `onDidChangeConfiguration` | 监听配置变更事件（提供 `e.affectsConfiguration(section)`）。 |
-| `fs` | 异步文件系统接口（兼容 `string` 与 `Uri`）：`readFile`、`writeFile`、`stat`、`readDirectory`、`createDirectory`、`delete`。 |
+| `fs` | 异步文件系统接口（兼容 `string` 与 `Uri`）：`readFile`、`writeFile`、`stat`、`readDirectory`、`createDirectory`、`delete`。**受主进程目录隔离与按次授权保护**：扩展默认仅可直接操作自身扩展目录（含 `storage/`、`data/`）与专属存储目录（`~/obox/storage/{extensionId}`）；访问或修改范围外的任何路径（或删除扩展根目录本身）**每次都会弹出交互式授权对话框**，绝不缓存授权状态。JS/TS、HTML/Vite 沙箱、Rust 与 Python 四个运行时均统一执行。 |
 | `extensionsPath` / `userExtensionsPath` | 获取当前系统扩展目录与用户扩展目录 (`~/obox/extensions`) 路径。 |
 
 ### 2.4 `obox.extensions`
@@ -203,14 +203,28 @@ export default function MyToolApp({ close }: MicroAppProps) {
 
 均直接由 `@obox/api` 导出，与 VS Code 同名原语语义一致。
 
+### 2.9 `obox://` 自定义协议深度链接
+
+obox 已向操作系统注册 `obox://` 协议，支持从外部应用、系统快捷方式、桌面通知或浏览器直接触发指定扩展已注册的命令：
+
+```text
+obox://{extensionName}.{author}/{command}[?key=value&...]
+```
+
+例如：`obox://word-memory.chenzhi/study` 或 `obox://word-memory.chenzhi/lexicon?q=abandon`。
+
+- **严格归属校验**：宿主仅在目标扩展自身注册或声明的命令集合中解析 `{command}`（支持精确匹配、忽略大小写匹配以及 `.{command}` / `:{command}` 后缀匹配，例如 `/study` 匹配 `wordMemory.study`），防止跨扩展误调或越权调用。
+- **冷启动与参数透传**：若调用链接时 obox 尚未启动，主进程会先暂存协议 URL，待扩展扫描与激活完成后自动执行；查询参数会合并为首参对象 `{ ...params, __oboxProtocol: { url, extensionId, command, params } }` 传递给命令处理器。
+- **已打开微前端实时跳转**：当命令调用 `obox.apps.open(appId)` 聚焦一个已打开的微前端窗口时，宿主会向其 iframe 派发 `{ type: 'obox:app-activated', appId }` 消息，微前端可据此无刷新切换到对应子页面。
+
 ---
 
-## 3. 沙箱 HTML 微前端的 `window.obox` RPC 桥
+## 3. 沙箱 HTML / Vite 微前端的 `window.obox` RPC 桥
 
-对于纯 HTML/JS 扩展（如 [base64-inspector](https://github.com/obox-org/base64-inspector)），`SandboxMicroApp` 会在加载 `srcDoc` 时自动注入轻量级 `window.obox` 对象，通过 `postMessage` 与宿主通信，无需任何构建工具即可调用：
+对于 HTML/JS 或 Vite 编译的微前端扩展，`SandboxMicroApp` 会自动注入 `window.obox` 对象，通过 `postMessage` 与宿主安全通信，支持 `commands`、`window`、`env`、`db`、`python`、`net`、`ai` 以及 `workspace`（含受宿主目录隔离与按次弹窗授权约束的 `window.obox.workspace.fs.*`）：
 
 ```js
-// 在纯 HTML 扩展中直接调用：
+// 在沙箱微前端中直接调用：
 await window.obox.window.openWindow({
   title: 'Output Preview',
   width: 640,
@@ -222,6 +236,16 @@ await window.obox.window.showInformationMessage('Copied!');
 const name = await window.obox.window.showInputBox({ prompt: 'Enter title' });
 await window.obox.env.clipboard.writeText('hello');
 await window.obox.commands.executeCommand('obox.openSettings', 'appearance');
+
+// 读写扩展自身 storage/ 目录无需弹窗；读写外部目录每次都会弹窗请求用户授权
+const content = await window.obox.workspace.fs.readFile('storage/notes.json');
+
+// 监听 obox:// 深度链接或 obox.apps.open 触发的窗口重新激活事件
+window.addEventListener('message', (event) => {
+  if (event.data?.type === 'obox:app-activated') {
+    // 拉取待处理的路由/视图跳转状态
+  }
+});
 ```
 
 ---

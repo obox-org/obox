@@ -248,6 +248,152 @@ fn call_internal_host_bridge_with_timeout(
     })
 }
 
+fn canonicalize_path_with_tail(raw_path: &str, base_dir: Option<&Path>) -> Result<PathBuf, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("Target filesystem path cannot be empty".to_string());
+    }
+    if trimmed.contains('\0') {
+        return Err("Target filesystem path contains illegal null byte".to_string());
+    }
+    let input_path = Path::new(trimmed);
+    let joined = if input_path.is_absolute() {
+        input_path.to_path_buf()
+    } else if let Some(base) = base_dir {
+        base.join(input_path)
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(input_path)
+    };
+
+    // Normalize lexical `.` / `..` segments before walking up existing ancestors
+    let mut normalized = PathBuf::new();
+    for comp in joined.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+
+    let mut trailing = Vec::new();
+    let mut cursor = normalized.as_path();
+    loop {
+        if let Ok(real) = fs::canonicalize(cursor) {
+            let mut out = real;
+            for seg in trailing.into_iter().rev() {
+                out.push(seg);
+            }
+            return Ok(out);
+        }
+        if let Some(name) = cursor.file_name() {
+            trailing.push(name.to_os_string());
+        }
+        match cursor.parent() {
+            Some(parent) if parent != cursor => cursor = parent,
+            _ => return Ok(normalized),
+        }
+    }
+}
+
+fn is_path_within_root(candidate: &Path, root: &Path, allow_equal_root: bool) -> bool {
+    let c_str = candidate.to_string_lossy();
+    let r_str = root.to_string_lossy();
+    #[cfg(windows)]
+    let (c_norm, r_norm) = (c_str.to_lowercase(), r_str.to_lowercase());
+    #[cfg(not(windows))]
+    let (c_norm, r_norm) = (c_str.into_owned(), r_str.into_owned());
+
+    if c_norm == r_norm {
+        return allow_equal_root;
+    }
+    let sep = std::path::MAIN_SEPARATOR;
+    let prefix = if r_norm.ends_with(sep) {
+        r_norm
+    } else {
+        format!("{r_norm}{sep}")
+    };
+    c_norm.starts_with(&prefix)
+}
+
+/// Authorizes `workspace.fs.*` access for a native Rust extension.
+/// - In desktop Electron runtime (`OBOX_HOST_BRIDGE_URL`), delegates to Electron main-process
+///   `fsGuard` (`POST /fs/authorize`), which allows the extension's own directory & storage
+///   automatically and prompts the user interactively on EVERY external path access.
+/// - In headless mode without a host bridge, strictly confines access to the extension's own
+///   directory & storage directory and rejects external paths.
+fn authorize_workspace_fs(
+    state: &ActiveCallState,
+    operation: &str,
+    target: &str,
+    recursive: bool,
+) -> Result<PathBuf, String> {
+    let ext_id = state.snapshot.extension_id.trim();
+    if std::env::var("OBOX_HOST_BRIDGE_URL").is_ok() {
+        let resp = call_internal_host_bridge_with_timeout(
+            "POST",
+            "/fs/authorize",
+            Some(&json!({
+                "extensionId": ext_id,
+                "operation": operation,
+                "path": target,
+                "recursive": recursive
+            })),
+            300,
+        );
+        let allowed = resp.get("allowed").and_then(Value::as_bool).unwrap_or(false);
+        if allowed {
+            let resolved = resp
+                .get("resolvedPath")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(target);
+            return Ok(PathBuf::from(resolved));
+        }
+        let err_msg = resp
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("Filesystem access outside extension directory was denied");
+        return Err(err_msg.to_string());
+    }
+
+    // Headless fallback: strictly confine to extension_path & global_storage_path
+    let base_dir = if !state.snapshot.extension_path.trim().is_empty() {
+        Some(Path::new(state.snapshot.extension_path.trim()))
+    } else {
+        None
+    };
+    let canonical_target = canonicalize_path_with_tail(target, base_dir)?;
+    let allow_equal_root = operation != "delete";
+
+    let mut allowed_roots = Vec::new();
+    if !state.snapshot.extension_path.trim().is_empty() {
+        if let Ok(p) = canonicalize_path_with_tail(&state.snapshot.extension_path, None) {
+            allowed_roots.push(p);
+        }
+    }
+    if !state.snapshot.global_storage_path.trim().is_empty() {
+        if let Ok(p) = canonicalize_path_with_tail(&state.snapshot.global_storage_path, None) {
+            allowed_roots.push(p);
+        }
+    }
+
+    if allowed_roots
+        .iter()
+        .any(|root| is_path_within_root(&canonical_target, root, allow_equal_root))
+    {
+        return Ok(canonical_target);
+    }
+
+    Err(format!(
+        "Access denied: workspace.fs.{operation} outside extension directory requires user authorization ({})",
+        canonical_target.display()
+    ))
+}
+
 fn sanitize_db_filename(raw: &str) -> String {
     let trimmed = raw.trim();
     let cleaned: String = trimmed
@@ -548,53 +694,68 @@ unsafe extern "C" fn host_call_trampoline(
             }
             "workspace.fs.readFile" => {
                 let target = params.get("path").and_then(Value::as_str).unwrap_or("");
-                match fs::read_to_string(target) {
-                    Ok(content) => json!({ "ok": true, "content": content }),
-                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                match authorize_workspace_fs(state, "readFile", target, false) {
+                    Ok(safe_path) => match fs::read_to_string(&safe_path) {
+                        Ok(content) => json!({ "ok": true, "content": content }),
+                        Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                    },
+                    Err(e) => json!({ "ok": false, "error": e }),
                 }
             }
             "workspace.fs.writeFile" => {
                 let target = params.get("path").and_then(Value::as_str).unwrap_or("");
                 let content = params.get("content").and_then(Value::as_str).unwrap_or("");
-                match obox_fs::write_file_atomic(Path::new(target), content.as_bytes()) {
-                    Ok(()) => json!({ "ok": true }),
+                match authorize_workspace_fs(state, "writeFile", target, false) {
+                    Ok(safe_path) => match obox_fs::write_file_atomic(&safe_path, content.as_bytes()) {
+                        Ok(()) => json!({ "ok": true }),
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    },
                     Err(e) => json!({ "ok": false, "error": e }),
                 }
             }
             "workspace.fs.stat" => {
                 let target = params.get("path").and_then(Value::as_str).unwrap_or("");
-                match obox_fs::stat_path(Path::new(target)) {
-                    Ok(info) => json!({
-                        "ok": true,
-                        "stat": {
-                            "isFile": info.is_file,
-                            "isDirectory": info.is_directory,
-                            "size": info.size,
-                            "ctime": info.ctime_ms,
-                            "mtime": info.mtime_ms
-                        }
-                    }),
+                match authorize_workspace_fs(state, "stat", target, false) {
+                    Ok(safe_path) => match obox_fs::stat_path(&safe_path) {
+                        Ok(info) => json!({
+                            "ok": true,
+                            "stat": {
+                                "isFile": info.is_file,
+                                "isDirectory": info.is_directory,
+                                "size": info.size,
+                                "ctime": info.ctime_ms,
+                                "mtime": info.mtime_ms
+                            }
+                        }),
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    },
                     Err(e) => json!({ "ok": false, "error": e }),
                 }
             }
             "workspace.fs.readDirectory" => {
                 let target = params.get("path").and_then(Value::as_str).unwrap_or("");
-                match obox_fs::read_dir_entries(Path::new(target)) {
-                    Ok(entries) => {
-                        let mapped: Vec<Value> = entries
-                            .into_iter()
-                            .map(|e| json!({ "name": e.name, "type": e.entry_type }))
-                            .collect();
-                        json!({ "ok": true, "entries": mapped })
-                    }
+                match authorize_workspace_fs(state, "readDirectory", target, false) {
+                    Ok(safe_path) => match obox_fs::read_dir_entries(&safe_path) {
+                        Ok(entries) => {
+                            let mapped: Vec<Value> = entries
+                                .into_iter()
+                                .map(|e| json!({ "name": e.name, "type": e.entry_type }))
+                                .collect();
+                            json!({ "ok": true, "entries": mapped })
+                        }
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    },
                     Err(e) => json!({ "ok": false, "error": e }),
                 }
             }
             "workspace.fs.createDirectory" => {
                 let target = params.get("path").and_then(Value::as_str).unwrap_or("");
-                match fs::create_dir_all(target) {
-                    Ok(()) => json!({ "ok": true }),
-                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                match authorize_workspace_fs(state, "createDirectory", target, false) {
+                    Ok(safe_path) => match fs::create_dir_all(&safe_path) {
+                        Ok(()) => json!({ "ok": true }),
+                        Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                    },
+                    Err(e) => json!({ "ok": false, "error": e }),
                 }
             }
             "workspace.fs.delete" => {
@@ -603,19 +764,23 @@ unsafe extern "C" fn host_call_trampoline(
                     .get("recursive")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let p = Path::new(target);
-                let res = if p.is_dir() {
-                    if recursive {
-                        fs::remove_dir_all(p)
-                    } else {
-                        fs::remove_dir(p)
+                match authorize_workspace_fs(state, "delete", target, recursive) {
+                    Ok(safe_path) => {
+                        let res = if safe_path.is_dir() {
+                            if recursive {
+                                fs::remove_dir_all(&safe_path)
+                            } else {
+                                fs::remove_dir(&safe_path)
+                            }
+                        } else {
+                            fs::remove_file(&safe_path)
+                        };
+                        match res {
+                            Ok(()) => json!({ "ok": true }),
+                            Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                        }
                     }
-                } else {
-                    fs::remove_file(p)
-                };
-                match res {
-                    Ok(()) => json!({ "ok": true }),
-                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                    Err(e) => json!({ "ok": false, "error": e }),
                 }
             }
 

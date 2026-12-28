@@ -58,7 +58,8 @@ obox/
 │   │   ├── index.ts                  # Electron 主进程引导入口
 │   │   ├── system/netProxy.ts        # 全局 HTTP/HTTPS/SOCKS5 代理、strictSSL 与 bypass 引擎
 │   │   ├── system/aiService.ts       # 单轮 OpenAI/Anthropic AI 服务（支持图片上传与模型自动获取）
-│   │   ├── system/internalBridge.ts  # 仅监听 127.0.0.1 的鉴权环回桥（供 Rust/Python SDK 调用）
+│   │   ├── system/fsGuard.ts         # 扩展 workspace.fs 目录隔离与越界按次弹窗授权守卫
+│   │   ├── system/internalBridge.ts  # 仅监听 127.0.0.1 的鉴权环回桥（含 /fs/authorize 供 Rust/Python SDK 调用）
 │   │   ├── python/pyRuntime.ts       # Python 3.14t + pip 包管理 + obox_py.pyd 主进程桥接
 │   │   ├── extensions/               # 磁盘扫描与 .oix 安全安装器
 │   │   ├── windows/                  # 独立子窗体与透明快捷搜索窗体 (`#launcher`)

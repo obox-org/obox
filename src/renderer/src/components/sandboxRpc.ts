@@ -21,6 +21,7 @@ import type {
   SaveDialogOptions,
   ScreenRegionSelectionOptions,
 } from '../api/types';
+import type { OboxElectronAPI } from '../core/electronBridge';
 import type {
   AppContribution,
   KeybindingContribution,
@@ -176,6 +177,7 @@ async function handlePythonRpc(obox: OboxAPI, method: string, args: unknown[]): 
 
 export interface SandboxRpcContext {
   extensionId: string;
+  electronBridge?: OboxElectronAPI;
 }
 
 async function handleDbRpc(
@@ -249,6 +251,61 @@ export async function dispatchSandboxRpc(
     }
     return handleDbRpc(obox, method, args, extId);
   }
+  if (method.startsWith('workspace.fs.')) {
+    const extId = context?.extensionId?.trim();
+    if (!extId) {
+      throw new Error('Extension identity is required to access workspace.fs.');
+    }
+    const bridge = context?.electronBridge;
+    const coercePath = (raw: unknown): string => {
+      if (typeof raw === 'string') return raw;
+      if (raw && typeof raw === 'object' && 'fsPath' in raw) {
+        return String((raw as { fsPath?: unknown }).fsPath ?? '');
+      }
+      return String(raw ?? '');
+    };
+    switch (method) {
+      case 'workspace.fs.readFile':
+        return bridge
+          ? bridge.fsReadFile(coercePath(args[0]), extId)
+          : obox.workspace.fs.readFile(coercePath(args[0]));
+      case 'workspace.fs.writeFile':
+        if (bridge) {
+          await bridge.fsWriteFile(coercePath(args[0]), String(args[1] ?? ''), extId);
+        } else {
+          await obox.workspace.fs.writeFile(coercePath(args[0]), String(args[1] ?? ''));
+        }
+        return true;
+      case 'workspace.fs.stat':
+        return bridge
+          ? bridge.fsStat(coercePath(args[0]), extId)
+          : obox.workspace.fs.stat(coercePath(args[0]));
+      case 'workspace.fs.readDirectory':
+        return bridge
+          ? bridge.fsReadDirectory(coercePath(args[0]), extId)
+          : obox.workspace.fs.readDirectory(coercePath(args[0]));
+      case 'workspace.fs.createDirectory':
+        if (bridge) {
+          await bridge.fsCreateDirectory(coercePath(args[0]), extId);
+        } else {
+          await obox.workspace.fs.createDirectory(coercePath(args[0]));
+        }
+        return true;
+      case 'workspace.fs.delete': {
+        const opts = (args[1] && typeof args[1] === 'object' ? args[1] : undefined) as
+          | { recursive?: boolean }
+          | undefined;
+        if (bridge) {
+          await bridge.fsDelete(coercePath(args[0]), Boolean(opts?.recursive), extId);
+        } else {
+          await obox.workspace.fs.delete(coercePath(args[0]), opts);
+        }
+        return true;
+      }
+      default:
+        throw new Error(`Unknown obox workspace.fs RPC method: ${method}`);
+    }
+  }
   switch (method) {
     case 'commands.executeCommand':
       return obox.commands.executeCommand(String(args[0] ?? ''), ...args.slice(1));
@@ -271,8 +328,19 @@ export async function dispatchSandboxRpc(
       return obox.env.selectScreenRegion(args[0] as ScreenRegionSelectionOptions | undefined);
     case 'env.setRecordingIndicator':
       return obox.env.setRecordingIndicator((args[0] ?? { active: false }) as RecordingIndicatorOptions);
-    case 'env.saveBase64File':
+    case 'env.saveBase64File': {
+      const extId = context?.extensionId?.trim();
+      if (context?.electronBridge) {
+        return {
+          ok: await context.electronBridge.fsWriteBase64File(
+            String(args[0] ?? ''),
+            String(args[1] ?? ''),
+            extId,
+          ),
+        };
+      }
       return obox.env.saveBase64File(String(args[0] ?? ''), String(args[1] ?? ''));
+    }
     case 'env.openExternal':
       return obox.env.openExternal(String(args[0] ?? ''));
     case 'env.openPath':

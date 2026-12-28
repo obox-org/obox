@@ -57,10 +57,12 @@ fn deactivate() {
 obox_export_extension!(activate, deactivate);
 ```
 
-### Calling `obox.net` and `obox.ai` from Rust
+### Calling Host APIs & `obox://` Deep Links from Rust
 - `obox.net.fetch(...)`: Calls host proxy-aware HTTP/HTTPS/SOCKS5 network bridge (`net.fetch` host RPC).
 - `obox.ai.chat(...)`: Calls host single-turn AI chat (`ai.chat` host RPC) with optional base64 images.
 - `obox.python.matplotlib.render_png(...)`: Invokes embedded Python 3.14t `obox_py.pyd` directly in-process via `obox-ext-host`.
+- `obox.workspace.fs.*`: All filesystem operations (`read_file`, `write_file`, `stat`, `read_directory`, `create_directory`, `delete`) are guarded by `obox-ext-host` via authenticated loopback `POST /fs/authorize` (and strict canonical path confinement in headless mode). Paths inside `ctx.extension_path` (including `storage/` & `data/`) and `ctx.global_storage_path` run without prompting; any path outside prompts the user with a modal dialog on **every single call** (never cached).
+- `obox://{extensionName}.{author}/{command}`: Commands registered via `obox.commands.register_command(...)` can be invoked directly via OS `obox://` deep links (including suffix matching, e.g. `myExt.study` for `/study`), receiving query params + `__oboxProtocol` in `args`.
 
 ## 3. Manifest Requirements (`manifest.json`)
 
@@ -90,7 +92,7 @@ Platform binary mapping during `.oix` packaging:
 
 ## 4. Storage, Latency & Memory Guidelines
 
-- **Persistent Storage (`<extensionDir>/storage/` & `<extensionDir>/data/`)**: Persist user data inside `PathBuf::from(&ctx.extension_path).join("storage")` (atomic temp-file + rename JSON/binary store) or `obox.db` (`<extensionDir>/data/`). Both `storage/` and `data/` are preserved across `.oix` upgrades and blocked from static HTTP asset serving.
+- **Persistent Storage (`<extensionDir>/storage/` & `<extensionDir>/data/`)**: Persist user data inside `PathBuf::from(&ctx.extension_path).join("storage")` (atomic temp-file + rename JSON/binary store), `ctx.global_storage_path`, or `obox.db` (`<extensionDir>/data/`). Both `storage/` and `data/` are preserved across `.oix` upgrades, blocked from static HTTP asset serving, and exempt from `workspace.fs` external-path authorization prompts.
 - **Keep steady-state RSS tiny**: Use compact flat arrays, interned directory strings, or SQLite (`PRAGMA cache_size = -1024; PRAGMA mmap_size = 0;`) rather than retaining huge HashMaps in RAM.
 - **Cancel stale searches**: For search providers, maintain an `AtomicU64` sequence counter (`SEARCH_SEQ.fetch_add(1)`) and abort older scans immediately when a newer query arrives.
 - **Clean shutdown**: Signal background worker threads via `AtomicBool` in `deactivate()` and join them cleanly.

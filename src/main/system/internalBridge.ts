@@ -35,6 +35,7 @@ import {
   type AiChatRequest,
 } from './aiService';
 import { getProxyConfig, proxiedFetch, type NetFetchOptions } from './netProxy';
+import type { FsAuthorizeRequest, FsAuthorizeResult, WorkspaceFsOperation } from './fsGuard';
 
 export interface InternalHostBridgeOptions {
   app?: ElectronModule['app'];
@@ -48,6 +49,7 @@ export interface InternalHostBridgeOptions {
   onShowSaveDialog?: (
     options?: Record<string, unknown>,
   ) => Promise<{ canceled: boolean; filePath?: string }>;
+  onAuthorizeFsAccess?: (req: FsAuthorizeRequest) => Promise<FsAuthorizeResult>;
 }
 
 const MIME_TYPES: Record<string, string> = {
@@ -482,6 +484,38 @@ export async function startInternalHostBridge(
             sendJson(res, 200, { ok: true, ...result });
           } else {
             sendJson(res, 200, { ok: false, canceled: true });
+          }
+          return;
+        }
+        if (method === 'POST' && pathname === '/fs/authorize') {
+          const body = await readJsonBody(req);
+          const rawOp = String(body.operation ?? '').trim();
+          const validOps = new Set<WorkspaceFsOperation>([
+            'readFile',
+            'writeFile',
+            'writeBase64File',
+            'stat',
+            'readDirectory',
+            'createDirectory',
+            'delete',
+          ]);
+          const operation: WorkspaceFsOperation = validOps.has(rawOp as WorkspaceFsOperation)
+            ? (rawOp as WorkspaceFsOperation)
+            : 'writeFile';
+          if (bridgeOptions.onAuthorizeFsAccess) {
+            const result = await bridgeOptions.onAuthorizeFsAccess({
+              extensionId: typeof body.extensionId === 'string' ? body.extensionId : undefined,
+              operation,
+              targetPath: String(body.path ?? body.targetPath ?? ''),
+              recursive: Boolean(body.recursive),
+            });
+            sendJson(res, 200, { ok: result.allowed, ...result });
+          } else {
+            sendJson(res, 200, {
+              ok: false,
+              allowed: false,
+              error: 'Filesystem authorization guard unavailable',
+            });
           }
           return;
         }
