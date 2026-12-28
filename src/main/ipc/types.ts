@@ -70,6 +70,8 @@ export interface RegisterIpcDeps {
   nativeExtManager: ReturnType<typeof createNativeExtensionManager>;
   sqliteManager: ExtensionSqliteManager;
   webServerManager?: WebServerManager;
+  onConsumePendingProtocolUrls?: () => string[];
+  onOpenProtocolUrl?: (rawUrl: string) => void;
 }
 
 export function asRecord<T extends object>(value: unknown): Partial<T> {

@@ -36,6 +36,7 @@ import {
 } from './state/useExtensionsState';
 import { useKeybindingsState } from './state/useKeybindingsState';
 import { useOverlaysState } from './state/useOverlaysState';
+import { useProtocolDeepLink } from './state/useProtocolDeepLink';
 import { DEFAULT_SETTINGS, useSettingsState } from './state/useSettingsState';
 import { useTrayMenuState } from './state/useTrayMenuState';
 import { useWindowState } from './state/useWindowState';
@@ -402,6 +403,16 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       windowHash !== '#tray-menu' &&
       !windowHash.startsWith('#window?') &&
       !windowHash.startsWith('#screen-overlay'));
+
+  useProtocolDeepLink({
+    enabled: isMainWorkbenchWindow,
+    electronBridge,
+    oboxApi,
+    extensions: extState.extensions,
+    activatedIds: lifecycle.activatedIds,
+    getExtensionRegisteredCommands: lifecycle.getExtensionRegisteredCommands,
+    notify: overlays.notify,
+  });
 
   const [hwAccelActive, setHwAccelActive] = useState<boolean>(false);
   useEffect(() => {

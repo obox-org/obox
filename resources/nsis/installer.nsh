@@ -1,5 +1,17 @@
-; obox Windows NSIS custom uninstaller hook
-; Displays a confirmation dialog asking the user whether to continue uninstalling obox.
+; obox Windows NSIS custom installer / uninstaller hooks
+; 1. Registers/removes per-user `obox://` custom URL protocol handler in HKCU\Software\Classes\obox
+; 2. Displays a confirmation dialog asking the user whether to continue uninstalling obox.
+
+!macro customInstall
+  WriteRegStr HKCU "Software\Classes\obox" "" "URL:obox Protocol"
+  WriteRegStr HKCU "Software\Classes\obox" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\obox\DefaultIcon" "" "$INSTDIR\obox.exe,0"
+  WriteRegStr HKCU "Software\Classes\obox\shell\open\command" "" '"$INSTDIR\obox.exe" "%1"'
+!macroend
+
+!macro customUnInstall
+  DeleteRegKey HKCU "Software\Classes\obox"
+!macroend
 
 !macro customUnInit
   ${IfNot} ${Silent}

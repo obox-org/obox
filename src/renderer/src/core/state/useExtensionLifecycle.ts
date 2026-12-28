@@ -22,6 +22,7 @@ interface ActivatedExtensionRecord {
   exports?: unknown;
   activationMs?: number;
   lastError?: string;
+  registeredCommands?: Set<string>;
 }
 
 interface NativeReplayHandles {
@@ -881,7 +882,13 @@ export function useExtensionLifecycle(deps: {
       const startedAt = performance.now();
       const existing = activatedRef.current.get(extId);
       const ctx = existing?.context ?? oboxRuntime.createExtensionContext(rec.manifest, rec.manifest.i18nBundles);
-      const record: ActivatedExtensionRecord = { context: ctx, attempted: true, activated: false };
+      const ownedCommands = new Set<string>();
+      const record: ActivatedExtensionRecord = {
+        context: ctx,
+        attempted: true,
+        activated: false,
+        registeredCommands: ownedCommands,
+      };
       activatedRef.current.set(extId, record);
 
       const failActivation = (msg: string, shouldNotify = true): false => {
@@ -925,6 +932,7 @@ export function useExtensionLifecycle(deps: {
           let lastSettingsRef = settingsRef.current;
           let lastContextSyncAt = performance.now();
           for (const cmdId of outcome.registeredCommands ?? []) {
+            ownedCommands.add(cmdId);
             const disp = oboxApi.commands.registerCommand(cmdId, async (...args: unknown[]) => {
               let changedCtx: string | undefined;
               const now = performance.now();
@@ -1005,6 +1013,24 @@ export function useExtensionLifecycle(deps: {
         }
       }
 
+      // Scoped facade to record command IDs registered by this JS/TS extension
+      const scopedOboxApi: OboxAPI = {
+        ...oboxApi,
+        commands: {
+          ...oboxApi.commands,
+          registerCommand: (commandId, callback) => {
+            ownedCommands.add(commandId);
+            const disp = oboxApi.commands.registerCommand(commandId, callback);
+            return {
+              dispose: () => {
+                ownedCommands.delete(commandId);
+                disp.dispose();
+              },
+            };
+          },
+        },
+      };
+
       // JS/TS extension: strictly load lifecycle module from extensions.js (or manifest.main)
       let lifecycleModule: ExtensionActivationModule | undefined;
       let entryLabel = rec.manifest.lifecycleScriptPath ?? rec.manifest.main ?? 'extensions.js';
@@ -1014,7 +1040,7 @@ export function useExtensionLifecycle(deps: {
             extId,
             entryLabel,
             rec.manifest.lifecycleScript,
-            oboxApi,
+            scopedOboxApi,
             ctx,
           );
         } else if (rec.manifest.main) {
@@ -1044,7 +1070,7 @@ export function useExtensionLifecycle(deps: {
 
       record.deactivate = lifecycleModule.deactivate;
       try {
-        const result = lifecycleModule.activate!(ctx, oboxApi);
+        const result = lifecycleModule.activate!(ctx, scopedOboxApi);
         if (result && typeof (result as Promise<unknown>).then === 'function') {
           record.exports = await (result as Promise<unknown>);
         } else {
@@ -1147,11 +1173,16 @@ export function useExtensionLifecycle(deps: {
     oboxRuntime.fireExtensionsChanged();
   }, [deactivateOne, oboxRuntime]);
 
+  const getExtensionRegisteredCommands = useCallback((extensionId: string): ReadonlySet<string> => {
+    return activatedRef.current.get(extensionId)?.registeredCommands ?? new Set<string>();
+  }, []);
+
   return {
     activatedIds,
     getExtensionContext,
     getExtensionExports,
     getExtensionLifecycleMetrics,
+    getExtensionRegisteredCommands,
     reloadExtension,
     deactivateAllExtensions,
   };

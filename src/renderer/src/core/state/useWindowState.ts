@@ -161,6 +161,9 @@ export function useWindowState(deps: {
       if (mode === 'embedded' && !useGpuChildWindow) {
         setActiveView('apps');
         setEmbeddedAppId(appId);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('obox:app-activated', { detail: { appId } }));
+        }
         return;
       }
       // Keep a separate top-level window while sharing the desktop native extension host,
@@ -168,28 +171,40 @@ export function useWindowState(deps: {
       if (useGpuChildWindow) {
         const iconSpec = entry.app.icon || 'AppWindow';
         void renderIconToPngDataUrl(iconSpec).then((iconDataUrl) =>
-          electronBridge.openChildWindow({
-            id: `float-${entry.app.id}`,
-            title: rt(entry.app.name),
-            width: entry.app.defaultSize?.width ?? 860,
-            height: entry.app.defaultSize?.height ?? 600,
-            minWidth: 420,
-            minHeight: 300,
-            resizable: true,
-            appId: entry.app.id,
-            extensionId: entry.extensionId,
-            standaloneProcess: false,
-            hardwareAcceleration: extHwAccel,
-            themeId: settings['workbench.colorTheme'],
-            glassTint: settings['workbench.glassTint'],
-            locale: settings['workbench.locale'],
-            fontSize: settings['workbench.fontSize'],
-            iconDataUrl,
-          }),
+          electronBridge
+            .openChildWindow({
+              id: `float-${entry.app.id}`,
+              title: rt(entry.app.name),
+              width: entry.app.defaultSize?.width ?? 860,
+              height: entry.app.defaultSize?.height ?? 600,
+              minWidth: 420,
+              minHeight: 300,
+              resizable: true,
+              appId: entry.app.id,
+              extensionId: entry.extensionId,
+              standaloneProcess: false,
+              hardwareAcceleration: extHwAccel,
+              themeId: settings['workbench.colorTheme'],
+              glassTint: settings['workbench.glassTint'],
+              locale: settings['workbench.locale'],
+              fontSize: settings['workbench.fontSize'],
+              iconDataUrl,
+            })
+            .then((res) => {
+              if (res?.ok && res.reused) {
+                void electronBridge.postMessageToChildWindow(res.id, {
+                  type: 'obox:app-activated',
+                  appId: entry.app.id,
+                });
+              }
+            }),
         );
         return;
       }
       setOpenWindows((prev) => upsertAppWindow(prev, entry, mode === 'modal' ? 'modal' : 'window', nextZ()));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('obox:app-activated', { detail: { appId } }));
+      }
     },
     [electronBridge, registeredApps, rt, setActiveView, setEmbeddedAppId, settings],
   );

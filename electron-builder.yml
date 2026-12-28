@@ -72,6 +72,10 @@ fileAssociations:
     name: obox Extension Package
     description: obox User Extension Archive (.oix)
     role: Viewer
+protocols:
+  - name: obox Protocol
+    schemes:
+      - obox
 win:
   executableName: obox
   icon: build/icon.ico

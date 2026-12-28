@@ -104,6 +104,23 @@ const api = {
     ipcRenderer.on('window:child-closed', handler);
     return () => ipcRenderer.removeListener('window:child-closed', handler);
   },
+  onChildWindowMessage: (callback: (message: unknown) => void) => {
+    const handler = (_event: unknown, message: unknown) => callback(message);
+    ipcRenderer.on('window:child-message', handler);
+    return () => ipcRenderer.removeListener('window:child-message', handler);
+  },
+
+  // Custom `obox://` OS Protocol Deep-Link API
+  consumePendingProtocolUrls: () => ipcRenderer.invoke('protocol:consume-pending'),
+  onProtocolUrl: (callback: (url: string) => void) => {
+    const handler = (_event: unknown, url: unknown) => {
+      if (typeof url === 'string' && url.trim()) {
+        callback(url);
+      }
+    };
+    ipcRenderer.on('protocol:open-url', handler);
+    return () => ipcRenderer.removeListener('protocol:open-url', handler);
+  },
 
   // Bottom-right Desktop Reminder / Notification Window API (`obox.window.showNotification`)
   showNotification: (options: Record<string, unknown>) =>

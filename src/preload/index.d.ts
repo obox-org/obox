@@ -152,6 +152,11 @@ export interface OboxElectronAPI {
     error?: string;
   }) => Promise<boolean>;
   onChildWindowClosed: (callback: (windowId: string) => void) => () => void;
+  onChildWindowMessage?: (callback: (message: unknown) => void) => () => void;
+
+  // Custom `obox://` OS Protocol Deep-Link API
+  consumePendingProtocolUrls: () => Promise<string[]>;
+  onProtocolUrl: (callback: (url: string) => void) => () => void;
 
   // Bottom-right Desktop Reminder / Notification Window API (`obox.window.showNotification`)
   showNotification: (options: DesktopNotificationOptions) => Promise<{ ok: boolean; id: string }>;

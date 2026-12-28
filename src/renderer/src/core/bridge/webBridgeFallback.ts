@@ -114,6 +114,9 @@ function createWebWindowFallback() {
       childClosedListeners.add(cb);
       return () => childClosedListeners.delete(cb);
     },
+    onChildWindowMessage: () => () => {},
+    consumePendingProtocolUrls: async () => [],
+    onProtocolUrl: () => () => {},
     showNotification: async (options: DesktopNotificationOptions) => {
       const id =
         options.id && options.id.trim()

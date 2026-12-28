@@ -64,6 +64,7 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
   });
   ipcMain.handle('app:quit', () => deps.onQuitApp());
   ipcMain.handle('app:restart', () => deps.onRestartApp());
+  ipcMain.handle('protocol:consume-pending', () => deps.onConsumePendingProtocolUrls?.() ?? []);
 
   ipcMain.handle('window:resize-launcher', (_event, rawHeight) => {
     const height = Number(rawHeight);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { useObox } from '../core/ExtensionHost';
+import { useWorkbench } from '../core/ExtensionHost';
 import type { AppContribution, LocaleCode, ThemeContribution } from '../core/types';
 import { dispatchSandboxRpc, injectOboxShim, postSandboxHostContext } from './sandboxRpc';
 
@@ -14,7 +14,7 @@ export function SandboxMicroApp({
   locale: LocaleCode;
   transparent?: boolean;
 }) {
-  const obox = useObox();
+  const { oboxApi: obox, electronBridge } = useWorkbench();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const enhancedHtml = useMemo(
@@ -76,6 +76,36 @@ export function SandboxMicroApp({
     });
     return () => disp.dispose();
   }, [app.extensionId, app.id, obox]);
+
+  // Forward `obox:app-activated` notifications (e.g., from `obox://` deep links or `obox.apps.open`)
+  // so an already-open micro-frontend can switch views immediately without polling.
+  useEffect(() => {
+    const forwardActivation = (targetAppId: string) => {
+      if (targetAppId !== app.id) return;
+      const contentWindow = iframeRef.current?.contentWindow;
+      if (!contentWindow) return;
+      contentWindow.postMessage({ type: 'obox:app-activated', appId: app.id }, '*');
+    };
+
+    const onCustomEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ appId?: string }>).detail;
+      if (detail?.appId) forwardActivation(detail.appId);
+    };
+    window.addEventListener('obox:app-activated', onCustomEvent);
+
+    const unsubChildMsg = electronBridge.onChildWindowMessage?.((message) => {
+      if (!message || typeof message !== 'object') return;
+      const payload = message as { type?: string; appId?: string };
+      if (payload.type === 'obox:app-activated' && payload.appId) {
+        forwardActivation(payload.appId);
+      }
+    });
+
+    return () => {
+      window.removeEventListener('obox:app-activated', onCustomEvent);
+      unsubChildMsg?.();
+    };
+  }, [app.id, electronBridge]);
 
   // Release sandboxed iframe DOM, canvases, decoded images, and JS heap promptly on unmount/switch
   useEffect(() => {

@@ -99,6 +99,8 @@ export interface ElectronModule {
     exit?: (exitCode?: number) => void;
     requestSingleInstanceLock?: () => boolean;
     setAppUserModelId?: (id: string) => void;
+    setAsDefaultProtocolClient?: (protocol: string, path?: string, args?: string[]) => boolean;
+    isDefaultProtocolClient?: (protocol: string, path?: string, args?: string[]) => boolean;
     dock?: {
       setIcon: (image: ElectronNativeImage | string) => void;
     };

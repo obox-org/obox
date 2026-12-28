@@ -19,6 +19,7 @@ import {
   type ProxyConfig,
 } from '../system/netProxy';
 import { isSafeExternalUrl } from '../windows/childWindowManager';
+import { parseOboxProtocolUrl } from '../../shared/protocolUrl';
 import { asRecord, type RegisterIpcDeps } from './types';
 
 function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
@@ -32,6 +33,11 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
   );
   ipcMain.handle('shell:open-external', async (_event, rawUrl) => {
     const url = String(rawUrl || '');
+    const parsedProtocol = parseOboxProtocolUrl(url);
+    if (parsedProtocol) {
+      deps.onOpenProtocolUrl?.(parsedProtocol.rawUrl);
+      return true;
+    }
     if (!isSafeExternalUrl(url)) return false;
     await shell.openExternal(url);
     return true;

@@ -52,6 +52,7 @@ import {
   type ScreenRegionSelectionOptions,
   type ScreenRegionSelectionResult,
 } from './windows/screenOverlayWindow';
+import { extractOboxProtocolUrlFromArgv, parseOboxProtocolUrl } from '../shared/protocolUrl';
 
 export { scanExtensionsDirectoryOnDisk } from './extensions/scanner';
 export type { RawScannedExtensionEntry } from './types';
@@ -976,9 +977,51 @@ export async function bootstrapOboxMain(): Promise<void> {
     app.setAppUserModelId('com.obox.desktop');
   }
 
+  // Register `obox://` OS deep-link protocol handler (packaged + dev mode)
+  if (typeof app.setAsDefaultProtocolClient === 'function') {
+    try {
+      const isDefaultApp = Boolean((process as NodeJS.Process & { defaultApp?: boolean }).defaultApp);
+      if (isDefaultApp && process.argv.length >= 2) {
+        app.setAsDefaultProtocolClient('obox', process.execPath, [path.resolve(process.argv[1])]);
+      } else {
+        app.setAsDefaultProtocolClient('obox');
+      }
+    } catch (err) {
+      console.warn('[obox:protocol] Failed to register obox:// protocol client:', err);
+    }
+  }
+
   let mainWindow: ElectronBrowserWindow | null = null;
   let isQuitting = false;
   let activeWatcher: DirectoryWatcherHandle | null = null;
+  let protocolRendererReady = false;
+  const pendingProtocolUrls: string[] = [];
+  const MAX_PENDING_PROTOCOL_URLS = 16;
+
+  const enqueuePendingProtocolUrl = (rawUrl: string) => {
+    const parsed = parseOboxProtocolUrl(rawUrl);
+    if (!parsed) return;
+    if (pendingProtocolUrls.length >= MAX_PENDING_PROTOCOL_URLS) {
+      pendingProtocolUrls.shift();
+    }
+    pendingProtocolUrls.push(parsed.rawUrl);
+  };
+
+  // Capture initial `obox://...` URL on cold start (Windows / Linux)
+  const initialProtocolUrl = extractOboxProtocolUrlFromArgv(process.argv);
+  if (initialProtocolUrl) {
+    enqueuePendingProtocolUrl(initialProtocolUrl);
+  }
+
+  // Capture macOS `open-url` events before `whenReady()` resolves as well as at runtime
+  let dispatchProtocolUrl: (rawUrl: string) => void = enqueuePendingProtocolUrl;
+  app.on('open-url', (rawEvent, rawUrl) => {
+    const evt = rawEvent as { preventDefault?: () => void } | undefined;
+    evt?.preventDefault?.();
+    if (typeof rawUrl === 'string') {
+      dispatchProtocolUrl(rawUrl);
+    }
+  });
 
   await app.whenReady();
   await startInternalHostBridge(app);
@@ -1205,6 +1248,7 @@ export async function bootstrapOboxMain(): Promise<void> {
   };
 
   const openMainWindow = () => {
+    protocolRendererReady = false;
     mainWindow = createMainBrowserWindow({
       app,
       BrowserWindow,
@@ -1229,6 +1273,7 @@ export async function bootstrapOboxMain(): Promise<void> {
       mainWindow.restore?.();
     }
     if (mainWindow.webContents.isCrashed?.()) {
+      protocolRendererReady = false;
       if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
         void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);
       } else {
@@ -1237,6 +1282,28 @@ export async function bootstrapOboxMain(): Promise<void> {
     }
     if (!mainWindow.isVisible()) mainWindow.show();
     mainWindow.focus();
+  };
+
+  const handleIncomingProtocolUrl = (rawUrl: string) => {
+    const parsed = parseOboxProtocolUrl(rawUrl);
+    if (!parsed || isQuitting) return;
+    showMainWindow();
+    if (protocolRendererReady && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.webContents.send('protocol:open-url', parsed.rawUrl);
+        return;
+      } catch {
+        // Fall through to queue if mainWindow is mid-reload
+      }
+    }
+    enqueuePendingProtocolUrl(parsed.rawUrl);
+  };
+  dispatchProtocolUrl = handleIncomingProtocolUrl;
+
+  const consumePendingProtocolUrls = (): string[] => {
+    protocolRendererReady = true;
+    if (pendingProtocolUrls.length === 0) return [];
+    return pendingProtocolUrls.splice(0, pendingProtocolUrls.length);
   };
 
   const shortcutManager = createGlobalShortcutManager({
@@ -1373,6 +1440,8 @@ export async function bootstrapOboxMain(): Promise<void> {
     nativeExtManager,
     sqliteManager,
     webServerManager,
+    onConsumePendingProtocolUrls: consumePendingProtocolUrls,
+    onOpenProtocolUrl: handleIncomingProtocolUrl,
   });
 
   if (process.platform === 'darwin' && icons.appIconImage && app.dock) {
@@ -1387,10 +1456,16 @@ export async function bootstrapOboxMain(): Promise<void> {
   memoryReclaim.schedule(8000);
   memoryReclaim.startPeriodicSweep();
 
-  app.on('second-instance', () => {
-    if (!isQuitting) {
-      showMainWindow();
+  app.on('second-instance', (_event, rawCommandLine) => {
+    if (isQuitting) return;
+    const protocolUrl = extractOboxProtocolUrlFromArgv(
+      Array.isArray(rawCommandLine) ? rawCommandLine : [],
+    );
+    if (protocolUrl) {
+      handleIncomingProtocolUrl(protocolUrl);
+      return;
     }
+    showMainWindow();
   });
   app.on('activate', () => {
     if (!isQuitting) {
