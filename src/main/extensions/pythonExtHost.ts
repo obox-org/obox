@@ -25,14 +25,97 @@ import obox_ext_sdk
 sys.modules["obox"] = obox_ext_sdk
 
 LOADED = {}
+_ACTIVE_POLICY = {
+    "ext_id": None,
+    "allowed_dirs": [],
+    "permissions": set(),
+    "enabled": False,
+}
+_SYSTEM_READ_PREFIXES = []
+for _env_key in ("PYTHONHOME", "OBOX_EMBED_PYTHON_DIR", "OBOX_PY_SDK_DIR", "OBOX_PYD_DIR"):
+    _val = os.environ.get(_env_key, "").strip()
+    if _val:
+        try:
+            _SYSTEM_READ_PREFIXES.append(os.path.realpath(_val))
+        except Exception:
+            pass
+
+def _is_within_any(target_path, roots):
+    try:
+        real_target = os.path.realpath(str(target_path))
+    except Exception:
+        return False
+    for root in roots:
+        if not root:
+            continue
+        try:
+            real_root = os.path.realpath(str(root))
+            if os.path.commonpath([real_root, real_target]) == real_root:
+                return True
+        except Exception:
+            continue
+    return False
+
+def _obox_audit_hook(event, args):
+    if not _ACTIVE_POLICY["enabled"]:
+        return
+    perms = _ACTIVE_POLICY["permissions"]
+    ext_id = _ACTIVE_POLICY["ext_id"] or "unknown"
+    allowed_dirs = _ACTIVE_POLICY["allowed_dirs"]
+
+    if event in ("os.system", "subprocess.Popen", "os.posix_spawn", "os.exec", "os.spawn"):
+        if "obox.permission.SHELL_OPEN" not in perms:
+            raise PermissionError(
+                f'obox Python sandbox blocked "{event}" for extension "{ext_id}" (requires obox.permission.SHELL_OPEN)'
+            )
+    elif event == "socket.connect":
+        addr = args[1] if len(args) > 1 else None
+        host = addr[0] if isinstance(addr, tuple) and len(addr) >= 1 else ""
+        # Always allow loopback internal host bridge RPC initiated by obox_ext_sdk
+        bridge_url = os.environ.get("OBOX_HOST_BRIDGE_URL", "")
+        is_bridge = isinstance(host, str) and host in ("127.0.0.1", "localhost", "::1") and bridge_url
+        if not is_bridge:
+            if isinstance(host, str) and host in ("127.0.0.1", "localhost", "::1"):
+                if "obox.permission.NET_LOCAL" not in perms:
+                    raise PermissionError(
+                        f'obox Python sandbox blocked local socket.connect("{host}") for "{ext_id}" (requires obox.permission.NET_LOCAL)'
+                    )
+            elif "obox.permission.NET_ACCESS" not in perms and "obox.permission.SSH_SFTP" not in perms:
+                raise PermissionError(
+                    f'obox Python sandbox blocked socket.connect("{host}") for "{ext_id}" (requires obox.permission.NET_ACCESS)'
+                )
+    elif event == "open":
+        target = args[0] if len(args) >= 1 else None
+        mode = str(args[1]) if len(args) >= 2 and args[1] is not None else "r"
+        if isinstance(target, (str, bytes, os.PathLike)):
+            target_str = os.fsdecode(target)
+            is_write = any(ch in mode for ch in ("w", "a", "x", "+"))
+            if _is_within_any(target_str, allowed_dirs):
+                return
+            if not is_write and _is_within_any(target_str, _SYSTEM_READ_PREFIXES):
+                return
+            req_perm = "obox.permission.FS_WRITE" if is_write else "obox.permission.FS_READ"
+            if req_perm not in perms:
+                raise PermissionError(
+                    f'obox Python sandbox blocked open("{target_str}", "{mode}") for "{ext_id}" (requires {req_perm})'
+                )
+
+try:
+    sys.addaudithook(_obox_audit_hook)
+except Exception:
+    pass
 
 def resolve_entry_file(ext_dir, entry_rel):
     candidates = []
-    if entry_rel:
+    real_ext_dir = os.path.realpath(ext_dir) if ext_dir else ""
+    if entry_rel and real_ext_dir:
         norm = entry_rel.replace("\\\\", "/").lstrip("./")
-        candidate = os.path.abspath(os.path.join(ext_dir, norm))
-        if candidate.startswith(os.path.abspath(ext_dir)) and os.path.isfile(candidate):
-            candidates.append(candidate)
+        candidate = os.path.realpath(os.path.join(real_ext_dir, norm))
+        try:
+            if os.path.commonpath([real_ext_dir, candidate]) == real_ext_dir and os.path.isfile(candidate):
+                candidates.append(candidate)
+        except ValueError:
+            pass
 
     if os.name == "nt":
         defaults = ["index.pyd", "index.so"]
@@ -136,13 +219,26 @@ def handle_request(req):
                 "error": f"Python extension module ({os.path.basename(entry_path)}) must export both activate(context, obox) and deactivate() functions (missing: {', '.join(missing_hooks)}).",
             }
 
+        ext_allowed_dirs = [ext_dir]
+        storage_path = snapshot.get("globalStoragePath") or ""
+        if storage_path:
+            ext_allowed_dirs.append(str(storage_path))
+        granted_perms = set(req.get("grantedPermissions") or snapshot.get("grantedPermissions") or [])
+
+        _ACTIVE_POLICY["ext_id"] = ext_id
+        _ACTIVE_POLICY["allowed_dirs"] = ext_allowed_dirs
+        _ACTIVE_POLICY["permissions"] = granted_perms
+        _ACTIVE_POLICY["enabled"] = not (ext_id.startswith("obox.") or ext_id.endswith(".obox"))
         try:
-            exports_val = activate_fn(ctx, api)
-        except TypeError as exc:
-            if exc.__traceback__ is not None and exc.__traceback__.tb_next is None:
-                exports_val = activate_fn(ctx)
-            else:
-                raise
+            try:
+                exports_val = activate_fn(ctx, api)
+            except TypeError as exc:
+                if exc.__traceback__ is not None and exc.__traceback__.tb_next is None:
+                    exports_val = activate_fn(ctx)
+                else:
+                    raise
+        finally:
+            _ACTIVE_POLICY["enabled"] = False
 
         LOADED[ext_id] = {
             "module": module,
@@ -150,6 +246,7 @@ def handle_request(req):
             "api": api,
             "bridge": bridge,
             "entryPath": entry_path,
+            "allowedDirs": ext_allowed_dirs,
         }
         try:
             result_json = json.dumps(exports_val, ensure_ascii=False) if exports_val is not None else None
@@ -191,7 +288,18 @@ def handle_request(req):
                 "resultJson": None,
                 "error": f'Command "{cmd_id}" is not registered by Python extension "{ext_id}"',
             }
-        res = handler(*args) if isinstance(args, list) else handler(args)
+        _ACTIVE_POLICY["ext_id"] = ext_id
+        _ACTIVE_POLICY["allowed_dirs"] = rec.get("allowedDirs") or []
+        _ACTIVE_POLICY["permissions"] = set(
+            req.get("grantedPermissions")
+            or (fresh_ctx.get("grantedPermissions") if isinstance(fresh_ctx, dict) else [])
+            or []
+        )
+        _ACTIVE_POLICY["enabled"] = not (ext_id.startswith("obox.") or ext_id.endswith(".obox"))
+        try:
+            res = handler(*args) if isinstance(args, list) else handler(args)
+        finally:
+            _ACTIVE_POLICY["enabled"] = False
         try:
             result_json = json.dumps(res, ensure_ascii=False) if res is not None else None
         except Exception:
@@ -469,6 +577,7 @@ export class PythonExtensionHost {
     extensionDir: string,
     entryRel: string | undefined,
     contextJson: string,
+    grantedPermissions?: string[],
   ): Promise<NativeExtActionOutcome> {
     const outcome = await this.sendRequest({
       action: 'activate',
@@ -476,6 +585,7 @@ export class PythonExtensionHost {
       extensionDir,
       entryRel,
       contextJson,
+      grantedPermissions: Array.isArray(grantedPermissions) ? grantedPermissions : [],
     });
     if (outcome.ok) {
       this.loadedExtensionIds.add(extensionId);
@@ -488,6 +598,7 @@ export class PythonExtensionHost {
     commandId: string,
     argsJson: string,
     contextJson?: string,
+    grantedPermissions?: string[],
   ): Promise<NativeExtActionOutcome> {
     return this.sendRequest({
       action: 'invoke',
@@ -495,6 +606,7 @@ export class PythonExtensionHost {
       commandId,
       argsJson,
       contextJson,
+      grantedPermissions: Array.isArray(grantedPermissions) ? grantedPermissions : [],
     });
   }
 

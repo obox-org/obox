@@ -57,11 +57,11 @@ fn deactivate() {
 obox_export_extension!(activate, deactivate);
 ```
 
-### Calling Host APIs & `obox://` Deep Links from Rust
-- `obox.net.fetch(...)`: Calls host proxy-aware HTTP/HTTPS/SOCKS5 network bridge (`net.fetch` host RPC).
-- `obox.ai.chat(...)`: Calls host single-turn AI chat (`ai.chat` host RPC) with optional base64 images.
-- `obox.python.matplotlib.render_png(...)`: Invokes embedded Python 3.14t `obox_py.pyd` directly in-process via `obox-ext-host`.
-- `obox.workspace.fs.*`: All filesystem operations (`read_file`, `write_file`, `stat`, `read_directory`, `create_directory`, `delete`) are guarded by `obox-ext-host` via authenticated loopback `POST /fs/authorize` (and strict canonical path confinement in headless mode). Paths inside `ctx.extension_path` (including `storage/` & `data/`) and `ctx.global_storage_path` run without prompting; any path outside prompts the user with a modal dialog on **every single call** (never cached).
+### Calling Host APIs, Permissions & `obox://` Deep Links from Rust
+- `obox.net.fetch(...)`: Calls host proxy-aware HTTP/HTTPS/SOCKS5 network bridge (`net.fetch` host RPC), gated by `PermissionManager` (`NET_ACCESS` / `NET_LOCAL`, blocking internal bridge port & `169.254.x.x` metadata).
+- `obox.ai.chat(...)`: Calls host single-turn AI chat (`ai.chat` host RPC, gated by `AI_CHAT`) with optional base64 images.
+- `obox.python.matplotlib.render_png(...)`: Invokes embedded Python 3.14t `obox_py.pyd` via `obox-ext-host` (gated by `PYTHON_EXEC`).
+- `obox.workspace.fs.*`: All filesystem operations (`read_file`, `write_file`, `stat`, `read_directory`, `create_directory`, `delete`) are guarded by `obox-ext-host` via authenticated loopback `POST /fs/authorize` (and strict canonical path confinement). Paths inside `ctx.extension_path` (including `storage/` & `data/`) and `ctx.global_storage_path` run without prompting; external paths require `FS_READ`/`FS_WRITE` permission. Declare required permissions in `manifest.json` `"permissions"`.
 - `obox://{extensionName}.{author}/{command}`: Commands registered via `obox.commands.register_command(...)` can be invoked directly via OS `obox://` deep links (including suffix matching, e.g. `myExt.study` for `/study`), receiving query params + `__oboxProtocol` in `args`.
 
 ## 3. Manifest Requirements (`manifest.json`)

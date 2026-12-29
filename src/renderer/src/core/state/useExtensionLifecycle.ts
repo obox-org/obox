@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createScopedPermissionsApi } from '../../api/namespaces/permissions';
 import { createScopedWorkspaceFs } from '../../api/namespaces/workspace';
 import type { OboxRuntimeController } from '../../api/runtime/hostBridge';
 import type { ExtensionActivationModule, ExtensionContext, OboxAPI } from '../../api/types';
@@ -904,6 +905,33 @@ export function useExtensionLifecycle(deps: {
         return false;
       };
 
+      // Sync declared manifest permissions & custom permissions into PermissionManager
+      const manifestRuntime: 'js' | 'rust' | 'python' | 'theme' =
+        rec.manifest.runtime === 'rust'
+          ? 'rust'
+          : rec.manifest.runtime === 'python'
+            ? 'python'
+            : rec.manifest.category === 'themes'
+              ? 'theme'
+              : 'js';
+      const displayExtName =
+        typeof rec.manifest.name === 'string'
+          ? rec.manifest.name
+          : (rec.manifest.name?.['zh-CN'] ?? rec.manifest.name?.['en-US'] ?? extId);
+      try {
+        await electronBridge.permissionsSyncManifest({
+          extensionId: extId,
+          extensionName: displayExtName,
+          runtime: manifestRuntime,
+          permissions: Array.isArray(rec.manifest.permissions) ? rec.manifest.permissions : [],
+          customPermissions: Array.isArray(rec.manifest.customPermissions)
+            ? rec.manifest.customPermissions
+            : [],
+        });
+      } catch {
+        // Non-fatal in preview mode
+      }
+
       const runtime = rec.manifest.runtime;
       if (runtime === 'rust' || runtime === 'python') {
         const contextJson = buildNativeContextSnapshot(rec, ctx, oboxApi, settingsRef.current);
@@ -1014,7 +1042,69 @@ export function useExtensionLifecycle(deps: {
         }
       }
 
-      // Scoped facade: records extension-owned commands and confines workspace.fs / saveBase64File to extId
+      // Route third-party JS/TS extensions through Electron Main's isolated Node.js vm sandbox
+      if (
+        electronBridge.isElectron &&
+        rec.manifest.lifecycleScript &&
+        !rec.manifest.system &&
+        !extId.endsWith('.obox')
+      ) {
+        try {
+          const outcome = await electronBridge.sandboxActivateExtension({
+            extensionId: extId,
+            extensionName: displayExtName,
+            extensionDir: rec.manifest.extensionDir,
+            sourceCode: rec.manifest.lifecycleScript,
+            locale: oboxApi.env.language,
+            version: rec.manifest.version,
+            isSystem: false,
+          });
+          if (!outcome.ok) {
+            return failActivation(
+              outcome.error || `Node.js sandbox activation failed for "${extId}"`,
+            );
+          }
+
+          for (const cmdId of outcome.registeredCommands ?? []) {
+            ownedCommands.add(cmdId);
+            const disp = oboxApi.commands.registerCommand(cmdId, async (...args: unknown[]) => {
+              const cmdRes = await electronBridge.sandboxInvokeExtensionCommand({
+                extensionId: extId,
+                commandId: cmdId,
+                args,
+              });
+              if (!cmdRes.ok) {
+                throw new Error(cmdRes.error || `Sandboxed command "${cmdId}" failed`);
+              }
+              return cmdRes.result;
+            });
+            ctx.subscriptions.push(disp);
+          }
+
+          record.deactivate = async () => {
+            await electronBridge.sandboxDeactivateExtension(extId);
+          };
+          record.activated = true;
+          record.activationMs = Number((performance.now() - startedAt).toFixed(2));
+          record.lastError = undefined;
+          markActivated(extId);
+          oboxApi.debug.log(
+            extId,
+            'info',
+            `Activated in Node.js sandbox (${record.activationMs} ms)`,
+            { commands: outcome.registeredCommands?.length ?? 0 },
+            record.activationMs,
+          );
+          oboxRuntime.fireExtensionsChanged();
+          return true;
+        } catch (err) {
+          return failActivation(
+            `Node.js sandbox activation failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
+      // Scoped facade: records extension-owned commands and confines workspace.fs / permissions / window to extId
       const scopedOboxApi: OboxAPI = {
         ...oboxApi,
         commands: {
@@ -1030,10 +1120,20 @@ export function useExtensionLifecycle(deps: {
             };
           },
         },
+        window: {
+          ...oboxApi.window,
+          showRemoteOpenDialog: (opts) =>
+            oboxApi.window.showRemoteOpenDialog({ ...opts, extensionId: extId }),
+          showRemoteDirectoryDialog: (opts) =>
+            oboxApi.window.showRemoteDirectoryDialog({ ...opts, extensionId: extId }),
+          customizeCurrentWindow: (patch) =>
+            oboxApi.window.customizeCurrentWindow(patch, extId),
+        },
         workspace: {
           ...oboxApi.workspace,
           fs: createScopedWorkspaceFs(electronBridge, extId),
         },
+        permissions: createScopedPermissionsApi(electronBridge, extId),
         env: {
           ...oboxApi.env,
           saveBase64File: async (filePath: string, base64Data: string) => ({

@@ -32,14 +32,34 @@ export async function openNativeChildWindowHandle(params: {
     height: options.height,
     minWidth: options.minWidth,
     minHeight: options.minHeight,
+    maxWidth: options.maxWidth,
+    maxHeight: options.maxHeight,
     x: options.x,
     y: options.y,
     resizable: options.resizable,
+    movable: options.movable,
+    minimizable: options.minimizable,
+    maximizable: options.maximizable,
+    closable: options.closable,
     alwaysOnTop: options.alwaysOnTop,
+    alwaysOnTopLevel: options.alwaysOnTopLevel,
     modal: options.modal,
     frame: options.frame,
     transparent: options.transparent,
     hasShadow: options.hasShadow,
+    roundedCorners: options.roundedCorners,
+    opacity: options.opacity,
+    backgroundColor: options.backgroundColor,
+    backgroundMaterial: options.backgroundMaterial,
+    vibrancy: options.vibrancy,
+    titleBarStyle: options.titleBarStyle,
+    titleBarOverlay: options.titleBarOverlay,
+    accentColor: options.accentColor,
+    borderColor: options.borderColor,
+    cornerRadius: options.cornerRadius,
+    contentProtection: options.contentProtection,
+    ignoreMouseEvents: options.ignoreMouseEvents,
+    ignoreMouseForward: options.ignoreMouseForward,
     skipTaskbar: options.skipTaskbar,
     extensionId: options.extensionId,
     appId: options.appId,
@@ -83,6 +103,25 @@ export async function openNativeChildWindowHandle(params: {
     setAlwaysOnTop: async (flag: boolean) => {
       await host.electronBridge.updateChildWindow({ id: winId, alwaysOnTop: flag });
     },
+    customize: async (patch) => {
+      if (typeof patch.title === 'string') currentTitle = patch.title;
+      return host.electronBridge.updateChildWindow({ id: winId, ...patch });
+    },
+    setOpacity: async (opacity: number) =>
+      host.electronBridge.updateChildWindow({ id: winId, opacity }),
+    setBackgroundColor: async (color: string) =>
+      host.electronBridge.updateChildWindow({ id: winId, backgroundColor: color }),
+    setContentProtection: async (enable: boolean) =>
+      host.electronBridge.updateChildWindow({ id: winId, contentProtection: enable }),
+    setIgnoreMouseEvents: async (ignore: boolean, forward = true) =>
+      host.electronBridge.updateChildWindow({
+        id: winId,
+        ignoreMouseEvents: ignore,
+        ignoreMouseForward: forward,
+      }),
+    center: async () => host.electronBridge.updateChildWindow({ id: winId, center: true }),
+    flashFrame: async (flag: boolean) =>
+      host.electronBridge.updateChildWindow({ id: winId, flashFrame: flag }),
     postMessage: async (message: unknown) =>
       host.electronBridge.postMessageToChildWindow(winId, message),
     onDidClose: closeEmitter.event,
@@ -121,6 +160,22 @@ export function openWorkbenchWindowHandle(params: {
       wbWin.setTitle(title);
     },
     setAlwaysOnTop: async (flag: boolean) => wbWin.setAlwaysOnTop(flag),
+    customize: async (patch) => {
+      if (typeof patch.title === 'string') {
+        currentTitle = patch.title;
+        wbWin.setTitle(patch.title);
+      }
+      if (typeof patch.alwaysOnTop === 'boolean') {
+        wbWin.setAlwaysOnTop(patch.alwaysOnTop);
+      }
+      return true;
+    },
+    setOpacity: async () => true,
+    setBackgroundColor: async () => true,
+    setContentProtection: async () => false,
+    setIgnoreMouseEvents: async () => false,
+    center: async () => true,
+    flashFrame: async () => false,
     postMessage: async () => true,
     onDidClose: closeEmitter.event,
   };

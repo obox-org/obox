@@ -20,6 +20,14 @@ import {
 } from '../system/netProxy';
 import { isSafeExternalUrl } from '../windows/childWindowManager';
 import { parseOboxProtocolUrl } from '../../shared/protocolUrl';
+import { OBOX_PERMISSIONS } from '../system/permissionManager';
+import {
+  sftpConnectTest,
+  sftpListDirectory,
+  sftpMakeDirectory,
+  sftpStatPath,
+  type SftpConnectionConfig,
+} from '../system/sftpService';
 import { asRecord, type RegisterIpcDeps } from './types';
 
 function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
@@ -31,7 +39,18 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
   ipcMain.handle('dialog:show-save', async (_event, rawOpts) =>
     dialog.showSaveDialog(asRecord<Record<string, unknown>>(rawOpts)),
   );
-  ipcMain.handle('shell:open-external', async (_event, rawUrl) => {
+  const enforceOptionalExtPerm = async (
+    rawExtId: unknown,
+    permission: string,
+    target?: string,
+  ) => {
+    const extId = typeof rawExtId === 'string' && rawExtId.trim() ? rawExtId.trim() : undefined;
+    if (extId && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(extId, permission, { target });
+    }
+  };
+
+  ipcMain.handle('shell:open-external', async (_event, rawUrl, rawExtId) => {
     const url = String(rawUrl || '');
     const parsedProtocol = parseOboxProtocolUrl(url);
     if (parsedProtocol) {
@@ -39,14 +58,16 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
       return true;
     }
     if (!isSafeExternalUrl(url)) return false;
+    await enforceOptionalExtPerm(rawExtId, OBOX_PERMISSIONS.SHELL_OPEN, url);
     await shell.openExternal(url);
     return true;
   });
-  ipcMain.handle('shell:open-path', async (_event, rawPath) => {
+  ipcMain.handle('shell:open-path', async (_event, rawPath, rawExtId) => {
     const targetPath = String(rawPath || '').trim();
     if (!targetPath || !fs.existsSync(targetPath)) {
       return { ok: false, error: 'Path does not exist' };
     }
+    await enforceOptionalExtPerm(rawExtId, OBOX_PERMISSIONS.SHELL_OPEN, targetPath);
     const errMsg = await shell.openPath(targetPath);
     return errMsg ? { ok: false, error: errMsg } : { ok: true };
   });
@@ -56,11 +77,16 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
     shell.showItemInFolder(targetPath);
     return true;
   });
-  ipcMain.handle('clipboard:read-text', () => clipboard.readText());
-  ipcMain.handle('clipboard:write-text', (_event, rawText) => {
+  ipcMain.handle('clipboard:read-text', async (_event, rawExtId) => {
+    await enforceOptionalExtPerm(rawExtId, OBOX_PERMISSIONS.CLIPBOARD_READ);
+    return clipboard.readText();
+  });
+  ipcMain.handle('clipboard:write-text', async (_event, rawText, rawExtId) => {
+    await enforceOptionalExtPerm(rawExtId, OBOX_PERMISSIONS.CLIPBOARD_WRITE);
     clipboard.writeText(String(rawText ?? ''));
   });
-  ipcMain.handle('clipboard:write-image', (_event, rawDataUrl) => {
+  ipcMain.handle('clipboard:write-image', async (_event, rawDataUrl, rawExtId) => {
+    await enforceOptionalExtPerm(rawExtId, OBOX_PERMISSIONS.CLIPBOARD_WRITE);
     const raw = String(rawDataUrl ?? '').trim();
     if (!raw || !deps.nativeImage || typeof clipboard.writeImage !== 'function') {
       return false;
@@ -116,7 +142,9 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
       maxWidth?: number;
       maxHeight?: number;
       includeWindows?: boolean;
+      extensionId?: string;
     }>(rawOpts);
+    await enforceOptionalExtPerm(opts.extensionId, OBOX_PERMISSIONS.SCREEN_CAPTURE);
     try {
       const primary = deps.screen?.getPrimaryDisplay();
       const scaleFactor = Math.max(1, Number(primary?.scaleFactor ?? 1));
@@ -170,7 +198,9 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
     if (!deps.onSelectScreenRegion) {
       return { ok: false, canceled: true, error: 'Screen overlay manager is unavailable.' };
     }
-    return deps.onSelectScreenRegion(asRecord<Record<string, unknown>>(rawOpts));
+    const opts = asRecord<Record<string, unknown>>(rawOpts);
+    await enforceOptionalExtPerm(opts.extensionId, OBOX_PERMISSIONS.SCREEN_CAPTURE);
+    return deps.onSelectScreenRegion(opts);
   });
   ipcMain.handle('screen-overlay:complete', (_event, rawPayload) => {
     if (!deps.onCompleteScreenRegion) return false;
@@ -186,9 +216,11 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
     if (!deps.onSetRecordingIndicator) return false;
     return deps.onSetRecordingIndicator(asRecord<Record<string, unknown>>(rawOpts));
   });
-  ipcMain.handle('system:launch-mstsc', (_event, rawOptions) =>
-    launchWindowsMstsc(asRecord<MstscLaunchOptions>(rawOptions)),
-  );
+  ipcMain.handle('system:launch-mstsc', async (_event, rawOptions) => {
+    const opts = asRecord<MstscLaunchOptions & { extensionId?: string }>(rawOptions);
+    await enforceOptionalExtPerm(opts.extensionId, OBOX_PERMISSIONS.SHELL_OPEN, opts.host);
+    return launchWindowsMstsc(opts);
+  });
 }
 
 function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
@@ -200,7 +232,11 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
       operation: 'readFile',
       targetPath: String(rawPath ?? ''),
     });
-    return fs.readFileSync(filePath, 'utf-8');
+    const native = getOboxNativeAddon();
+    if (native?.readFileUtf8Async) {
+      return native.readFileUtf8Async(filePath);
+    }
+    return fs.promises.readFile(filePath, 'utf-8');
   });
 
   ipcMain.handle('fs:write-file', async (_event, rawPath, rawContent, rawExtensionId) => {
@@ -211,10 +247,15 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
     });
     const content = String(rawContent ?? '');
     const native = getOboxNativeAddon();
-    if (native) return native.writeFileAtomic(filePath, content);
+    if (native?.writeFileAtomicAsync) {
+      return native.writeFileAtomicAsync(filePath, content);
+    }
+    if (native?.writeFileAtomic) {
+      return native.writeFileAtomic(filePath, content);
+    }
 
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, content, 'utf-8');
+    await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.promises.writeFile(filePath, content, 'utf-8');
     return true;
   });
 
@@ -229,8 +270,12 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
     const raw = String(rawBase64 ?? '');
     const cleaned = raw.includes(',') && raw.startsWith('data:') ? raw.slice(raw.indexOf(',') + 1) : raw;
     const buf = Buffer.from(cleaned, 'base64');
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, buf);
+    const native = getOboxNativeAddon();
+    if (native?.writeBytesAtomicAsync) {
+      return native.writeBytesAtomicAsync(filePath, buf);
+    }
+    await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.promises.writeFile(filePath, buf);
     return true;
   });
 
@@ -241,9 +286,14 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
       targetPath: String(rawPath ?? ''),
     });
     const native = getOboxNativeAddon();
-    if (native) return native.statPath(filePath);
+    if (native?.statPathAsync) {
+      return native.statPathAsync(filePath);
+    }
+    if (native?.statPath) {
+      return native.statPath(filePath);
+    }
 
-    const stat = fs.statSync(filePath);
+    const stat = await fs.promises.stat(filePath);
     return {
       isFile: stat.isFile(),
       isDirectory: stat.isDirectory(),
@@ -260,9 +310,15 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
       targetPath: String(rawPath ?? ''),
     });
     const native = getOboxNativeAddon();
-    if (native) return native.readDirEntries(dirPath);
+    if (native?.readDirEntriesAsync) {
+      return native.readDirEntriesAsync(dirPath);
+    }
+    if (native?.readDirEntries) {
+      return native.readDirEntries(dirPath);
+    }
 
-    return fs.readdirSync(dirPath, { withFileTypes: true }).map((entry) => ({
+    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    return entries.map((entry) => ({
       name: entry.name,
       type: entry.isDirectory() ? 'directory' : entry.isSymbolicLink() ? 'symlink' : 'file',
     }));
@@ -274,7 +330,11 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
       operation: 'createDirectory',
       targetPath: String(rawPath ?? ''),
     });
-    fs.mkdirSync(dirPath, { recursive: true });
+    const native = getOboxNativeAddon();
+    if (native?.createDirAllAsync) {
+      return native.createDirAllAsync(dirPath);
+    }
+    await fs.promises.mkdir(dirPath, { recursive: true });
     return true;
   });
 
@@ -285,7 +345,53 @@ function registerFileSystemHandlers(deps: RegisterIpcDeps): void {
       targetPath: String(rawPath ?? ''),
       recursive: Boolean(recursive),
     });
-    fs.rmSync(targetPath, { recursive: Boolean(recursive), force: true });
+    const native = getOboxNativeAddon();
+    if (native?.removePathAsync) {
+      return native.removePathAsync(targetPath, Boolean(recursive));
+    }
+    await fs.promises.rm(targetPath, { recursive: Boolean(recursive), force: true });
+    return true;
+  });
+
+  ipcMain.handle('fs:copy', async (_event, rawSrc, rawDst, rawExtensionId) => {
+    const extId = typeof rawExtensionId === 'string' ? rawExtensionId : undefined;
+    const srcPath = await fsGuard.assertAuthorized({
+      extensionId: extId,
+      operation: 'readFile',
+      targetPath: String(rawSrc ?? ''),
+    });
+    const dstPath = await fsGuard.assertAuthorized({
+      extensionId: extId,
+      operation: 'writeFile',
+      targetPath: String(rawDst ?? ''),
+    });
+    const native = getOboxNativeAddon();
+    if (native?.copyPathAsync) {
+      await native.copyPathAsync(srcPath, dstPath);
+      return true;
+    }
+    await fs.promises.cp(srcPath, dstPath, { recursive: true });
+    return true;
+  });
+
+  ipcMain.handle('fs:move', async (_event, rawSrc, rawDst, rawExtensionId) => {
+    const extId = typeof rawExtensionId === 'string' ? rawExtensionId : undefined;
+    const srcPath = await fsGuard.assertAuthorized({
+      extensionId: extId,
+      operation: 'delete',
+      targetPath: String(rawSrc ?? ''),
+    });
+    const dstPath = await fsGuard.assertAuthorized({
+      extensionId: extId,
+      operation: 'writeFile',
+      targetPath: String(rawDst ?? ''),
+    });
+    const native = getOboxNativeAddon();
+    if (native?.movePathAsync) {
+      return native.movePathAsync(srcPath, dstPath);
+    }
+    await fs.promises.mkdir(path.dirname(dstPath), { recursive: true });
+    await fs.promises.rename(srcPath, dstPath);
     return true;
   });
 }
@@ -308,8 +414,22 @@ function registerNetworkAndAiHandlers(deps: RegisterIpcDeps): void {
   });
 
   ipcMain.handle('net:fetch', async (_event, rawUrl, rawOptions) => {
-    const options = asRecord<NetFetchOptions>(rawOptions);
-    return proxiedFetch(String(rawUrl ?? ''), options);
+    const url = String(rawUrl ?? '');
+    const options = asRecord<NetFetchOptions & { extensionId?: string }>(rawOptions);
+    const extId =
+      typeof options.extensionId === 'string' && options.extensionId.trim()
+        ? options.extensionId.trim()
+        : undefined;
+    if (extId && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(extId, OBOX_PERMISSIONS.NET_ACCESS, {
+        target: url,
+      });
+    }
+    return proxiedFetch(url, {
+      ...options,
+      extensionId: extId,
+      permissionManager: deps.permissionManager,
+    });
   });
 
   ipcMain.handle('ai:set-config', (_event, rawConfig) => {
@@ -325,7 +445,14 @@ function registerNetworkAndAiHandlers(deps: RegisterIpcDeps): void {
   });
 
   ipcMain.handle('ai:chat', async (_event, rawRequest, rawOverride) => {
-    const req = asRecord<AiChatRequest>(rawRequest);
+    const req = asRecord<AiChatRequest & { extensionId?: string }>(rawRequest);
+    const extId =
+      typeof req.extensionId === 'string' && req.extensionId.trim()
+        ? req.extensionId.trim()
+        : undefined;
+    if (extId && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(extId, OBOX_PERMISSIONS.AI_CHAT);
+    }
     const override = rawOverride ? asRecord<AiConfig>(rawOverride) : undefined;
     return runSingleTurnAiChat(
       {
@@ -342,8 +469,61 @@ function registerNetworkAndAiHandlers(deps: RegisterIpcDeps): void {
   });
 }
 
+function registerSftpHandlers(deps: RegisterIpcDeps): void {
+  const { ipcMain } = deps;
+
+  const enforceSftpPerm = async (rawExtId: unknown, conn: Partial<SftpConnectionConfig>) => {
+    const extId = typeof rawExtId === 'string' && rawExtId.trim() ? rawExtId.trim() : undefined;
+    if (extId && deps.permissionManager) {
+      const target = conn.host ? `sftp://${conn.username || ''}@${conn.host}:${conn.port ?? 22}` : undefined;
+      await deps.permissionManager.enforcePermission(extId, OBOX_PERMISSIONS.SSH_SFTP, { target });
+    }
+  };
+
+  ipcMain.handle('sftp:connect-test', async (_event, rawConn, rawExtId) => {
+    const conn = asRecord<SftpConnectionConfig>(rawConn);
+    await enforceSftpPerm(rawExtId, conn);
+    return sftpConnectTest(conn as SftpConnectionConfig, deps.app);
+  });
+
+  ipcMain.handle('sftp:list-dir', async (_event, rawConn, rawPath, rawOptsOrExtId, rawExtId) => {
+    const conn = asRecord<SftpConnectionConfig>(rawConn);
+    const extId = typeof rawOptsOrExtId === 'string' ? rawOptsOrExtId : rawExtId;
+    const opts =
+      rawOptsOrExtId && typeof rawOptsOrExtId === 'object'
+        ? asRecord<{ showHidden?: boolean }>(rawOptsOrExtId)
+        : {};
+    await enforceSftpPerm(extId, conn);
+    const result = await sftpListDirectory(
+      conn as SftpConnectionConfig,
+      typeof rawPath === 'string' && rawPath.trim() ? rawPath : '~',
+      deps.app,
+    );
+    if (opts.showHidden === false && Array.isArray(result.entries)) {
+      return {
+        ...result,
+        entries: result.entries.filter((e) => !e.name.startsWith('.')),
+      };
+    }
+    return result;
+  });
+
+  ipcMain.handle('sftp:mkdir', async (_event, rawConn, rawPath, rawExtId) => {
+    const conn = asRecord<SftpConnectionConfig>(rawConn);
+    await enforceSftpPerm(rawExtId, conn);
+    return sftpMakeDirectory(conn as SftpConnectionConfig, String(rawPath ?? ''), deps.app);
+  });
+
+  ipcMain.handle('sftp:stat', async (_event, rawConn, rawPath, rawExtId) => {
+    const conn = asRecord<SftpConnectionConfig>(rawConn);
+    await enforceSftpPerm(rawExtId, conn);
+    return sftpStatPath(conn as SftpConnectionConfig, String(rawPath ?? ''), deps.app);
+  });
+}
+
 export function registerSystemIpcHandlers(deps: RegisterIpcDeps): void {
   registerDesktopSystemHandlers(deps);
   registerFileSystemHandlers(deps);
   registerNetworkAndAiHandlers(deps);
+  registerSftpHandlers(deps);
 }

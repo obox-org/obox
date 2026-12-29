@@ -12,7 +12,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { getOboxNativeAddon } from '../native/oboxNative';
 import type { ElectronBrowserWindow, ElectronModule } from '../types';
+import { OBOX_PERMISSIONS, type PermissionManager } from './permissionManager';
 
 export type WorkspaceFsOperation =
   | 'readFile'
@@ -44,6 +46,7 @@ export interface ExtensionFsGuardDeps {
   systemExtensionsDir: string;
   getUserExtensionsDir: () => string;
   getOboxHomeDir?: () => string;
+  permissionManager?: PermissionManager;
 }
 
 const VALID_EXT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -82,6 +85,17 @@ export function resolveCanonicalPath(rawPath: string, baseDir?: string): string 
   }
 
   const absolute = baseDir && !path.isAbsolute(input) ? path.resolve(baseDir, input) : path.resolve(input);
+
+  // Prefer Rust N-API canonical path resolution when loaded for faster syscall throughput
+  try {
+    const native = getOboxNativeAddon();
+    if (native?.canonicalizePathWithTail) {
+      return native.canonicalizePathWithTail(absolute);
+    }
+  } catch {
+    // Fall back to Node fs.realpathSync loop
+  }
+
   const trailingSegments: string[] = [];
   let cursor = absolute;
 
@@ -314,8 +328,33 @@ export function createExtensionFsGuard(deps: ExtensionFsGuardDeps) {
       };
     }
 
-    // Outside extension's own directory & storage directory: ALWAYS prompt user on every call
+    // Outside extension's own directory & storage directory: enforce iOS/Android PermissionManager policy
     const callerLabel = safeExtId ?? '未知扩展/调用方';
+    const opMeta = OPERATION_LABELS[req.operation] ?? { zh: req.operation, isMutation: true };
+    const permId = opMeta.isMutation ? OBOX_PERMISSIONS.FS_WRITE : OBOX_PERMISSIONS.FS_READ;
+
+    if (deps.permissionManager && safeExtId) {
+      const permRes = await deps.permissionManager.requestPermission(safeExtId, permId, {
+        target: resolvedPath,
+        rationale: `请求${opMeta.zh}扩展目录以外的路径`,
+      });
+      if (!permRes.granted) {
+        return {
+          allowed: false,
+          resolvedPath,
+          inScope: false,
+          prompted: permRes.prompted,
+          error: `用户或权限策略拒绝了扩展「${callerLabel}」对扩展目录外路径的 ${req.operation} 操作：${resolvedPath}`,
+        };
+      }
+      return {
+        allowed: true,
+        resolvedPath,
+        inScope: false,
+        prompted: permRes.prompted,
+      };
+    }
+
     let approved = false;
     const runPrompt = async () => {
       approved = await requestUserApproval(callerLabel, req.operation, resolvedPath, req.recursive);

@@ -10,6 +10,7 @@ import { createKeybindingsNamespace } from '../namespaces/keybindings';
 import { createScopedL10n } from '../namespaces/l10n';
 import { createNativeNamespace } from '../namespaces/native';
 import { createNetNamespace } from '../namespaces/net';
+import { createPermissionsNamespace } from '../namespaces/permissions';
 import { createPythonNamespace } from '../namespaces/python';
 import { createSearchNamespace } from '../namespaces/search';
 import { createThemesNamespace } from '../namespaces/themes';
@@ -46,6 +47,7 @@ export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
   const debugNs = createDebugNamespace(host, commands);
   const nativeNs = createNativeNamespace();
   const dbNs = createDbNamespace(host);
+  const permissionsNs = createPermissionsNamespace(host);
 
   const api: OboxAPI = {
     version: '1.0.0',
@@ -73,6 +75,7 @@ export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
     debug: debugNs.debug,
     native: nativeNs.native,
     db: dbNs.db,
+    permissions: permissionsNs.permissions,
   };
 
   return {

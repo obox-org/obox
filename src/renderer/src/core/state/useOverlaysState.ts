@@ -8,6 +8,9 @@ import type {
   QuickPickItem,
   QuickPickOptions,
   QuickPickRequest,
+  RemoteOpenDialogOptions,
+  RemoteOpenDialogResult,
+  RemotePickerRequest,
 } from '../../api/types';
 import type { WorkbenchToast } from '../types';
 
@@ -18,6 +21,7 @@ export function useOverlaysState() {
   const [dynamicStatusBarItems, setDynamicStatusBarItems] = useState<DynamicStatusBarRecord[]>([]);
   const [quickPickRequest, setQuickPickRequest] = useState<QuickPickRequest | null>(null);
   const [inputBoxRequest, setInputBoxRequest] = useState<InputBoxRequest | null>(null);
+  const [remotePickerRequest, setRemotePickerRequest] = useState<RemotePickerRequest | null>(null);
   const [progressItems, setProgressItems] = useState<ProgressNotificationItem[]>([]);
   const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -139,6 +143,21 @@ export function useOverlaysState() {
     });
   }, []);
 
+  const openRemotePicker = useCallback(
+    (options?: RemoteOpenDialogOptions) =>
+      new Promise<RemoteOpenDialogResult>((resolve) => {
+        setRemotePickerRequest({ options: options ?? {}, resolve });
+      }),
+    [],
+  );
+
+  const resolveRemotePicker = useCallback((result: RemoteOpenDialogResult) => {
+    setRemotePickerRequest((prev) => {
+      if (prev) prev.resolve(result);
+      return null;
+    });
+  }, []);
+
   const beginProgress = useCallback((options: ProgressOptions, onCancel: () => void) => {
     const id = `prog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setProgressItems((prev) => [
@@ -197,6 +216,9 @@ export function useOverlaysState() {
     inputBoxRequest,
     openInputBox,
     resolveInputBox,
+    remotePickerRequest,
+    openRemotePicker,
+    resolveRemotePicker,
     progressItems,
     beginProgress,
   };

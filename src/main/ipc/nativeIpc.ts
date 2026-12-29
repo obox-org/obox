@@ -18,6 +18,7 @@ import {
   type MainPyCompilePydOptions,
   type MainPyRunFileOptions,
 } from '../python/pyRuntime';
+import { OBOX_PERMISSIONS } from '../system/permissionManager';
 import { asRecord, type RegisterIpcDeps } from './types';
 
 function requireNativeAddon() {
@@ -58,7 +59,14 @@ function registerPythonAndDebugHandlers(deps: RegisterIpcDeps): void {
       globals?: Record<string, unknown>;
       timeoutMs?: number;
       forceNative?: boolean;
+      extensionId?: string;
     }>(rawPayload);
+    if (payload.extensionId && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(
+        payload.extensionId,
+        OBOX_PERMISSIONS.PYTHON_EXEC,
+      );
+    }
     return execPythonNative(
       String(payload.code ?? ''),
       {
@@ -74,25 +82,58 @@ function registerPythonAndDebugHandlers(deps: RegisterIpcDeps): void {
 
   ipcMain.handle('py:webagg', async (_event, rawCommand) => {
     const command = asRecord<Record<string, unknown>>(rawCommand);
+    const extId = typeof command.extensionId === 'string' ? command.extensionId : undefined;
+    if (extId && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(extId, OBOX_PERMISSIONS.PYTHON_EXEC);
+    }
     return invokeMatplotlibWebAgg(command, deps.app);
   });
 
   ipcMain.handle('py:list-packages', async () => listPythonPackages(deps.app));
 
-  ipcMain.handle('py:install-package', async (_event, rawSpec) =>
-    installPythonPackage(String(rawSpec ?? ''), deps.app),
-  );
+  ipcMain.handle('py:install-package', async (_event, rawSpec, rawExtId) => {
+    if (typeof rawExtId === 'string' && rawExtId.trim() && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(
+        rawExtId.trim(),
+        OBOX_PERMISSIONS.PYTHON_PIP,
+        { target: String(rawSpec ?? '') },
+      );
+    }
+    return installPythonPackage(String(rawSpec ?? ''), deps.app);
+  });
 
-  ipcMain.handle('py:uninstall-package', async (_event, rawName) =>
-    uninstallPythonPackage(String(rawName ?? ''), deps.app),
-  );
+  ipcMain.handle('py:uninstall-package', async (_event, rawName, rawExtId) => {
+    if (typeof rawExtId === 'string' && rawExtId.trim() && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(
+        rawExtId.trim(),
+        OBOX_PERMISSIONS.PYTHON_PIP,
+        { target: String(rawName ?? '') },
+      );
+    }
+    return uninstallPythonPackage(String(rawName ?? ''), deps.app);
+  });
 
   ipcMain.handle('py:call-file', async (_event, rawPayload) => {
-    const payload = asRecord<MainPyCallFileOptions>(rawPayload);
+    const payload = asRecord<MainPyCallFileOptions & { extensionId?: string }>(rawPayload);
+    let filePath = String(payload.filePath ?? '');
+    if (payload.extensionId) {
+      if (deps.permissionManager) {
+        await deps.permissionManager.enforcePermission(
+          payload.extensionId,
+          OBOX_PERMISSIONS.PYTHON_EXEC,
+          { target: filePath },
+        );
+      }
+      filePath = await deps.fsGuard.assertAuthorized({
+        extensionId: payload.extensionId,
+        operation: 'readFile',
+        targetPath: filePath,
+      });
+    }
     return callPythonFileFunction(
       {
         ...payload,
-        filePath: String(payload.filePath ?? ''),
+        filePath,
         functionName: String(payload.functionName ?? ''),
       },
       deps.app,
@@ -100,16 +141,48 @@ function registerPythonAndDebugHandlers(deps: RegisterIpcDeps): void {
   });
 
   ipcMain.handle('py:run-file', async (_event, rawPayload) => {
-    const payload = asRecord<{ filePath?: string } & MainPyRunFileOptions>(rawPayload);
-    return runPythonFile(String(payload.filePath ?? ''), payload, deps.app);
+    const payload = asRecord<{ filePath?: string; extensionId?: string } & MainPyRunFileOptions>(
+      rawPayload,
+    );
+    let filePath = String(payload.filePath ?? '');
+    if (payload.extensionId) {
+      if (deps.permissionManager) {
+        await deps.permissionManager.enforcePermission(
+          payload.extensionId,
+          OBOX_PERMISSIONS.PYTHON_EXEC,
+          { target: filePath },
+        );
+      }
+      filePath = await deps.fsGuard.assertAuthorized({
+        extensionId: payload.extensionId,
+        operation: 'readFile',
+        targetPath: filePath,
+      });
+    }
+    return runPythonFile(filePath, payload, deps.app);
   });
 
   ipcMain.handle('py:compile-pyd', async (_event, rawPayload) => {
-    const payload = asRecord<MainPyCompilePydOptions>(rawPayload);
+    const payload = asRecord<MainPyCompilePydOptions & { extensionId?: string }>(rawPayload);
+    let sourcePath = String(payload.sourcePath ?? '');
+    if (payload.extensionId) {
+      if (deps.permissionManager) {
+        await deps.permissionManager.enforcePermission(
+          payload.extensionId,
+          OBOX_PERMISSIONS.PYTHON_EXEC,
+          { target: sourcePath },
+        );
+      }
+      sourcePath = await deps.fsGuard.assertAuthorized({
+        extensionId: payload.extensionId,
+        operation: 'readFile',
+        targetPath: sourcePath,
+      });
+    }
     return compilePythonToPyd(
       {
         ...payload,
-        sourcePath: String(payload.sourcePath ?? ''),
+        sourcePath,
       },
       deps.app,
     );
@@ -203,7 +276,14 @@ function registerTaskQueueHandlers(deps: RegisterIpcDeps): void {
     return { loaded: true, addonPath: getOboxNativeAddonPath(), ...native.nativeInfo() };
   });
 
-  ipcMain.handle('tasks:submit', (_event, rawKind, rawPayload) => {
+  ipcMain.handle('tasks:submit', async (_event, rawKind, rawPayload, rawExtId) => {
+    if (typeof rawExtId === 'string' && rawExtId.trim() && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(
+        rawExtId.trim(),
+        OBOX_PERMISSIONS.NATIVE_EXEC,
+        { target: String(rawKind ?? '') },
+      );
+    }
     const native = requireNativeAddon();
     if (typeof native.submitBackgroundTask !== 'function') {
       throw new Error('Rust NAPI task queue unavailable.');

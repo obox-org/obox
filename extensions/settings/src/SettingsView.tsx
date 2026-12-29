@@ -31,6 +31,7 @@ import {
 import { AiSettingsPanel } from './AiSettingsPanel';
 import { KeybindingsSettingsPanel } from './KeybindingsSettingsPanel';
 import { OboxHomeMigrationPanel } from './OboxHomeMigrationPanel';
+import { PermissionsSettingsPanel } from './PermissionsSettingsPanel';
 import { ProxySettingsPanel } from './ProxySettingsPanel';
 import { PythonPackagesPanel } from './PythonPackagesPanel';
 
@@ -40,6 +41,7 @@ type SettingCategory =
   | 'localization'
   | 'windows'
   | 'keybindings'
+  | 'permissions'
   | 'proxy'
   | 'ai'
   | 'python'
@@ -459,6 +461,7 @@ const SIDEBAR_CATEGORIES: { id: SettingCategory; labelKey: string }[] = [
   { id: 'localization', labelKey: 'settings.cat.localization' },
   { id: 'windows', labelKey: 'settings.cat.windows' },
   { id: 'keybindings', labelKey: 'settings.cat.keybindings' },
+  { id: 'permissions', labelKey: 'settings.cat.permissions' },
   { id: 'proxy', labelKey: 'settings.cat.proxy' },
   { id: 'ai', labelKey: 'settings.cat.ai' },
   { id: 'python', labelKey: 'settings.cat.python' },
@@ -992,6 +995,17 @@ export default function SettingsView() {
       );
     }
     return !selectedUserExtension && activeCategory === 'keybindings';
+  }, [activeCategory, search, selectedUserExtension, t]);
+
+  const showPermissionsPanel = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      return (
+        'permission sandbox security privacy fs net ssh sftp 权限 沙箱 安全 隐私 授权 権限'.includes(q) ||
+        t('settings.cat.permissions').toLowerCase().includes(q)
+      );
+    }
+    return !selectedUserExtension && activeCategory === 'permissions';
   }, [activeCategory, search, selectedUserExtension, t]);
 
   const showOboxHomePanel = useMemo(() => {
@@ -1735,7 +1749,7 @@ export default function SettingsView() {
           <div className="flex-1 overflow-auto px-6 py-5">
             <div
               className={`${
-                showKeybindingsPanel ? 'max-w-5xl' : 'max-w-3xl'
+                showKeybindingsPanel || showPermissionsPanel ? 'max-w-5xl' : 'max-w-3xl'
               } flex flex-col divide-y divide-[var(--wb-border)]`}
             >
               {!search.trim() && selectedUserExtension && (
@@ -1761,6 +1775,7 @@ export default function SettingsView() {
                 visibleExtensionSettings.length === 0 &&
                 !showSearchIndexSection &&
                 !showKeybindingsPanel &&
+                !showPermissionsPanel &&
                 !showProxyPanel &&
                 !showAiPanel &&
                 !showPythonPanel &&
@@ -1773,6 +1788,7 @@ export default function SettingsView() {
               ) : (
                 <>
                   {showKeybindingsPanel && <KeybindingsSettingsPanel />}
+                  {showPermissionsPanel && <PermissionsSettingsPanel />}
                   {showProxyPanel && <ProxySettingsPanel />}
                   {showAiPanel && <AiSettingsPanel />}
                   {showPythonPanel && <PythonPackagesPanel />}

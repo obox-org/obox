@@ -1,11 +1,16 @@
 import type {
   AiChatRequest,
   AiConfig,
+  CustomPermissionRegisterPayload,
   DesktopNotificationActionEvent,
   DesktopNotificationItem,
   DesktopNotificationOptions,
+  ExtensionPermissionSnapshot,
   NetFetchOptions,
   OboxElectronAPI,
+  PermissionAuditLogItem,
+  PermissionDefinitionItem,
+  PermissionModeValue,
   ProxyConfig,
   WebServerStartOptions,
   WebServerStatus,
@@ -90,6 +95,8 @@ function createWebWindowFallback() {
       },
     }),
     setWindowBounds: async () => true,
+    customizeCurrentWindow: async () => true,
+    onWindowAppearanceChange: () => () => {},
     onMaximizeChange: (cb: (maximized: boolean) => void) => {
       maxListeners.add(cb);
       return () => maxListeners.delete(cb);
@@ -275,6 +282,42 @@ function createWebSystemAndFsFallback() {
       virtualFs.delete(normalized);
       return true;
     },
+    fsCopy: async (srcPath: string, dstPath: string, extensionId?: string) => {
+      const src = assertWebPreviewFsScope(srcPath, extensionId, 'readFile');
+      const dst = assertWebPreviewFsScope(dstPath, extensionId, 'writeFile');
+      const val = virtualFs.get(src);
+      if (val === undefined) throw new Error(`File not found in preview storage: ${src}`);
+      virtualFs.set(dst, val);
+      return true;
+    },
+    fsMove: async (srcPath: string, dstPath: string, extensionId?: string) => {
+      const src = assertWebPreviewFsScope(srcPath, extensionId, 'delete');
+      const dst = assertWebPreviewFsScope(dstPath, extensionId, 'writeFile');
+      const val = virtualFs.get(src);
+      if (val === undefined) throw new Error(`File not found in preview storage: ${src}`);
+      virtualFs.set(dst, val);
+      virtualFs.delete(src);
+      return true;
+    },
+    sftpConnectTest: async () => ({
+      ok: false,
+      error: 'SSH/SFTP 远程文件连接需要在 Electron 桌面端 obox 运行（使用内置 Python 3.14t paramiko）。',
+    }),
+    sftpListDirectory: async (_conn: unknown, remotePath?: string) => ({
+      ok: false,
+      cwd: remotePath || '/',
+      parent: null,
+      entries: [],
+      error: 'SSH/SFTP 远程目录浏览需要在 Electron 桌面端 obox 运行。',
+    }),
+    sftpMakeDirectory: async () => ({
+      ok: false,
+      error: 'SSH/SFTP 远程创建目录需要在 Electron 桌面端 obox 运行。',
+    }),
+    sftpStatPath: async () => ({
+      ok: false,
+      error: 'SSH/SFTP 远程文件状态查询需要在 Electron 桌面端 obox 运行。',
+    }),
   };
 }
 
@@ -796,6 +839,384 @@ function createWebShortcutsAndTrayFallback() {
   };
 }
 
+function createWebSecurityAndSandboxFallback() {
+  const STORAGE_KEY = 'obox.web.permissions.v2';
+  const builtInDefs: PermissionDefinitionItem[] = [
+    { id: 'obox.permission.FS_READ', name: 'Read External Files', nameZh: '读取扩展外部文件', description: 'Read files and folders outside the extension directory and its storage folder.', descriptionZh: '读取扩展自身安装目录和存储目录以外的本地文件或文件夹。', group: 'filesystem', risk: 'high', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.FS_WRITE', name: 'Modify External Files', nameZh: '修改扩展外部文件', description: 'Create, edit, or delete files and folders outside the extension directory and its storage folder.', descriptionZh: '在扩展自身目录和存储目录以外创建、写入或删除本地文件与目录。', group: 'filesystem', risk: 'critical', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.NET_ACCESS', name: 'Outbound Network Access', nameZh: '访问外部网络', description: 'Send HTTP/HTTPS requests to external servers via the obox network proxy.', descriptionZh: '通过 obox 代理层向外部服务器发起 HTTP/HTTPS 网络请求。', group: 'network', risk: 'medium', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.NET_LOCAL', name: 'Local & LAN Network Access', nameZh: '访问本机及局域网地址', description: 'Connect to localhost or private LAN addresses (excluding obox internal bridge ports).', descriptionZh: '访问本机回环或内网/局域网服务（obox 内部通信端口始终强制隔离禁止）。', group: 'network', risk: 'high', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.SSH_SFTP', name: 'SSH / SFTP Remote Access', nameZh: 'SSH / SFTP 远程文件访问', description: 'Connect to remote servers over SSH/SFTP and browse or select remote files.', descriptionZh: '通过 SSH/SFTP 连接远程主机并浏览、选择远程文件或目录。', group: 'network', risk: 'high', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.AI_CHAT', name: 'AI Model Invocation', nameZh: '调用全局 AI 模型', description: 'Send single-turn prompts to the configured AI provider via the host proxy.', descriptionZh: '通过宿主代理调用全局配置的 AI 模型（扩展不会获取真实 API Key）。', group: 'compute', risk: 'medium', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.PYTHON_EXEC', name: 'Python 3.14t Runtime', nameZh: '执行内置 Python 代码', description: 'Execute Python scripts or compiled .pyd/.so modules inside the sandboxed runtime.', descriptionZh: '在受审计钩子约束的内置 Python 3.14t 运行时中执行脚本或模块。', group: 'compute', risk: 'high', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.PYTHON_PIP', name: 'Python Package Management', nameZh: '管理 Python 依赖包 (pip)', description: 'Install or uninstall Python packages in the embedded Python 3.14t environment.', descriptionZh: '向内置 Python 3.14t 环境安装或卸载第三方 pip 依赖包。', group: 'compute', risk: 'critical', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.NATIVE_EXEC', name: 'Native Rust N-API Compute & Render', nameZh: '调用 Rust N-API 原生能力', description: 'Invoke Rust background tasks, offscreen rendering, and native compute bridges.', descriptionZh: '调用宿主 Rust N-API 后台任务队列与离屏渲染加速能力。', group: 'compute', risk: 'medium', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.CLIPBOARD_READ', name: 'Read Clipboard', nameZh: '读取系统剪贴板', description: 'Read text currently stored in the system clipboard.', descriptionZh: '读取当前系统剪贴板中的文本内容。', group: 'system', risk: 'medium', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.CLIPBOARD_WRITE', name: 'Write Clipboard', nameZh: '写入系统剪贴板', description: 'Copy text or images into the system clipboard.', descriptionZh: '将文本或图片写入系统剪贴板。', group: 'system', risk: 'low', defaultMode: 'allow_while_using', builtIn: true },
+    { id: 'obox.permission.SCREEN_CAPTURE', name: 'Screen Capture & Overlay', nameZh: '屏幕捕获与区域录制', description: 'Capture screen images or select screen regions.', descriptionZh: '捕获桌面屏幕图像或启动区域截图/录制遮罩。', group: 'system', risk: 'high', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.SHELL_OPEN', name: 'Open External Apps & Links', nameZh: '打开外部程序与链接', description: 'Open external URLs or launch external applications.', descriptionZh: '使用操作系统默认应用打开外部链接、本地文件或远程桌面。', group: 'system', risk: 'high', defaultMode: 'ask', builtIn: true },
+    { id: 'obox.permission.WINDOW_CUSTOMIZE', name: 'Customize Window Appearance', nameZh: '个性化窗口定制', description: 'Modify window opacity, material, always-on-top, and frame.', descriptionZh: '修改窗口透明度、背景材质、置顶和样式。', group: 'window', risk: 'low', defaultMode: 'allow_while_using', builtIn: true },
+    { id: 'obox.permission.NOTIFICATIONS', name: 'Desktop Notifications', nameZh: '桌面通知提醒', description: 'Show bottom-right desktop notifications.', descriptionZh: '在右下角显示桌面通知弹窗。', group: 'system', risk: 'low', defaultMode: 'allow_always', builtIn: true },
+  ];
+
+  const defs = new Map<string, PermissionDefinitionItem>(builtInDefs.map((d) => [d.id, d]));
+  const persistedModes = new Map<string, Record<string, PermissionModeValue>>();
+  const sessionModes = new Map<string, Record<string, PermissionModeValue>>();
+  const declaredByExt = new Map<string, Set<string>>();
+  const metaByExt = new Map<string, { extensionName?: string; runtime?: 'js' | 'rust' | 'python' | 'theme' }>();
+  const statsByKey = new Map<string, { lastRequestedAt?: number; lastTarget?: string; deniedCount: number }>();
+  const auditLog: PermissionAuditLogItem[] = [];
+  const listeners = new Set<(payload: { extensionId?: string; permission?: string }) => void>();
+
+  const loadStore = () => {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, Record<string, PermissionModeValue>>;
+      for (const [extId, modes] of Object.entries(parsed)) {
+        if (modes && typeof modes === 'object') {
+          persistedModes.set(extId, { ...modes });
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+  const saveStore = () => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(persistedModes.entries())));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+  loadStore();
+
+  const getEffectiveMode = (extId: string, permId: string): PermissionModeValue => {
+    const isSys = extId.endsWith('.obox');
+    const persisted = persistedModes.get(extId)?.[permId];
+    if (persisted) return persisted;
+    const sess = sessionModes.get(extId)?.[permId];
+    if (sess) return sess;
+    if (isSys) return 'allow_always';
+    return defs.get(permId)?.defaultMode ?? 'ask';
+  };
+
+  const modeToStatus = (mode: PermissionModeValue): 'granted' | 'denied' | 'prompt' => {
+    if (mode === 'allow_always' || mode === 'allow_while_using') return 'granted';
+    if (mode === 'deny') return 'denied';
+    return 'prompt';
+  };
+
+  const buildSnapshot = (extId: string): ExtensionPermissionSnapshot => {
+    const isSystem = extId.endsWith('.obox');
+    const meta = metaByExt.get(extId);
+    const declared = declaredByExt.get(extId) ?? new Set<string>();
+    const pModes = persistedModes.get(extId) ?? {};
+    const sModes = sessionModes.get(extId) ?? {};
+    const allIds = new Set<string>([
+      ...defs.keys(),
+      ...declared,
+      ...Object.keys(pModes),
+      ...Object.keys(sModes),
+    ]);
+    const effective: ExtensionPermissionSnapshot['effective'] = {};
+    for (const permId of allIds) {
+      const mode = getEffectiveMode(extId, permId);
+      const st = statsByKey.get(`${extId}::${permId}`);
+      effective[permId] = {
+        mode,
+        status: modeToStatus(mode),
+        declared: declared.has(permId),
+        lastRequestedAt: st?.lastRequestedAt,
+        lastTarget: st?.lastTarget,
+        deniedCount: st?.deniedCount ?? 0,
+      };
+    }
+    return {
+      extensionId: extId,
+      extensionName: meta?.extensionName,
+      runtime: meta?.runtime,
+      isSystem,
+      declaredPermissions: Array.from(declared),
+      persistedModes: { ...pModes },
+      sessionModes: { ...sModes },
+      effective,
+    };
+  };
+
+  const pushAudit = (entry: Omit<PermissionAuditLogItem, 'id' | 'timestamp'>) => {
+    auditLog.unshift({
+      id: `audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      ...entry,
+    });
+    if (auditLog.length > 200) auditLog.length = 200;
+  };
+
+  const emitChange = (extensionId?: string, permission?: string) => {
+    listeners.forEach((cb) => cb({ extensionId, permission }));
+  };
+
+  return {
+    permissionsListDefinitions: async () => Array.from(defs.values()),
+    permissionsListAll: async (knownExtensionIds?: string[]) => {
+      const ids = new Set<string>([
+        ...(knownExtensionIds ?? []),
+        ...persistedModes.keys(),
+        ...sessionModes.keys(),
+        ...declaredByExt.keys(),
+        ...metaByExt.keys(),
+      ]);
+      return Array.from(ids)
+        .sort((a, b) => a.localeCompare(b))
+        .map((id) => buildSnapshot(id));
+    },
+    permissionsGetExtension: async (extensionId: string) => buildSnapshot(extensionId),
+    permissionsSet: async (payload: {
+      extensionId: string;
+      permission: string;
+      mode: PermissionModeValue;
+    }) => {
+      const pMap = { ...(persistedModes.get(payload.extensionId) ?? {}) };
+      const sMap = { ...(sessionModes.get(payload.extensionId) ?? {}) };
+      if (payload.mode === 'allow_while_using') {
+        delete pMap[payload.permission];
+        sMap[payload.permission] = 'allow_while_using';
+      } else if (payload.mode === 'allow_once') {
+        pMap[payload.permission] = 'ask';
+        delete sMap[payload.permission];
+      } else {
+        delete sMap[payload.permission];
+        pMap[payload.permission] = payload.mode;
+      }
+      persistedModes.set(payload.extensionId, pMap);
+      sessionModes.set(payload.extensionId, sMap);
+      saveStore();
+      pushAudit({
+        extensionId: payload.extensionId,
+        permission: payload.permission,
+        action: 'set',
+        allowed: payload.mode === 'allow_always' || payload.mode === 'allow_while_using',
+        mode: payload.mode,
+      });
+      emitChange(payload.extensionId, payload.permission);
+      return buildSnapshot(payload.extensionId);
+    },
+    permissionsReset: async (extensionId: string) => {
+      persistedModes.delete(extensionId);
+      sessionModes.delete(extensionId);
+      saveStore();
+      pushAudit({
+        extensionId,
+        permission: '*',
+        action: 'reset',
+        allowed: true,
+        mode: 'ask',
+      });
+      emitChange(extensionId);
+      return buildSnapshot(extensionId);
+    },
+    permissionsRegister: async (payload: {
+      extensionId: string;
+      definition: CustomPermissionRegisterPayload;
+    }) => {
+      const id = String(payload.definition?.id || '').trim();
+      if (!id) return { ok: false, error: 'Permission id is required.' };
+      const item: PermissionDefinitionItem = {
+        id,
+        name: payload.definition.name || id,
+        nameZh: payload.definition.nameZh || payload.definition.name || id,
+        description: payload.definition.description || '',
+        descriptionZh: payload.definition.descriptionZh || payload.definition.description || '',
+        group: payload.definition.group || 'custom',
+        risk: payload.definition.risk || 'medium',
+        defaultMode: payload.definition.defaultMode || 'ask',
+        builtIn: false,
+        ownerExtensionId: payload.extensionId,
+      };
+      defs.set(id, item);
+      const decl = declaredByExt.get(payload.extensionId) ?? new Set<string>();
+      decl.add(id);
+      declaredByExt.set(payload.extensionId, decl);
+      emitChange(payload.extensionId, id);
+      return { ok: true, definition: item };
+    },
+    permissionsSyncManifest: async (payload: {
+      extensionId: string;
+      extensionName?: string;
+      runtime?: 'js' | 'rust' | 'python' | 'theme';
+      permissions?: string[];
+      customPermissions?: CustomPermissionRegisterPayload[];
+    }) => {
+      metaByExt.set(payload.extensionId, {
+        extensionName: payload.extensionName,
+        runtime: payload.runtime,
+      });
+      const decl = declaredByExt.get(payload.extensionId) ?? new Set<string>();
+      if (Array.isArray(payload.permissions)) {
+        for (const p of payload.permissions) decl.add(p);
+      }
+      if (Array.isArray(payload.customPermissions)) {
+        for (const cp of payload.customPermissions) {
+          if (!cp.id) continue;
+          defs.set(cp.id, {
+            id: cp.id,
+            name: cp.name || cp.id,
+            nameZh: cp.nameZh || cp.name || cp.id,
+            description: cp.description || '',
+            descriptionZh: cp.descriptionZh || cp.description || '',
+            group: cp.group || 'custom',
+            risk: cp.risk || 'medium',
+            defaultMode: cp.defaultMode || 'ask',
+            builtIn: false,
+            ownerExtensionId: payload.extensionId,
+          });
+          decl.add(cp.id);
+        }
+      }
+      declaredByExt.set(payload.extensionId, decl);
+      return true;
+    },
+    permissionsCheck: async (payload: { extensionId: string; permission: string }) => {
+      const mode = getEffectiveMode(payload.extensionId, payload.permission);
+      const status = modeToStatus(mode);
+      return {
+        permission: payload.permission,
+        status,
+        mode,
+        granted: status === 'granted',
+        implicit: payload.extensionId.endsWith('.obox') && status === 'granted',
+      };
+    },
+    permissionsRequest: async (payload: {
+      extensionId: string;
+      permission: string;
+      rationale?: string;
+      target?: string;
+    }) => {
+      const mode = getEffectiveMode(payload.extensionId, payload.permission);
+      const key = `${payload.extensionId}::${payload.permission}`;
+      const st = statsByKey.get(key) ?? { deniedCount: 0 };
+      st.lastRequestedAt = Date.now();
+      if (payload.target) st.lastTarget = payload.target;
+      statsByKey.set(key, st);
+
+      if (mode === 'deny') {
+        st.deniedCount += 1;
+        pushAudit({
+          extensionId: payload.extensionId,
+          permission: payload.permission,
+          action: 'request',
+          allowed: false,
+          mode: 'deny',
+          prompted: false,
+          target: payload.target,
+          reason: payload.rationale,
+        });
+        return {
+          permission: payload.permission,
+          status: 'denied' as const,
+          mode: 'deny' as const,
+          granted: false,
+          prompted: false,
+          decision: 'deny' as const,
+        };
+      }
+      const sMap = { ...(sessionModes.get(payload.extensionId) ?? {}) };
+      sMap[payload.permission] = 'allow_while_using';
+      sessionModes.set(payload.extensionId, sMap);
+      pushAudit({
+        extensionId: payload.extensionId,
+        permission: payload.permission,
+        action: 'request',
+        allowed: true,
+        mode: 'allow_while_using',
+        prompted: true,
+        target: payload.target,
+        reason: payload.rationale,
+      });
+      emitChange(payload.extensionId, payload.permission);
+      return {
+        permission: payload.permission,
+        status: 'granted' as const,
+        mode: 'allow_while_using' as const,
+        granted: true,
+        prompted: true,
+        decision: 'allow_while_using' as const,
+      };
+    },
+    permissionsRequestMany: async (payload: {
+      extensionId: string;
+      permissions: string[];
+      rationale?: string;
+    }) => {
+      const out: Record<
+        string,
+        {
+          permission: string;
+          status: 'granted' | 'denied' | 'prompt';
+          mode: PermissionModeValue;
+          granted: boolean;
+          prompted: boolean;
+          decision: 'allow_always' | 'allow_while_using' | 'allow_once' | 'deny';
+        }
+      > = {};
+      for (const perm of payload.permissions) {
+        const mode = getEffectiveMode(payload.extensionId, perm);
+        if (mode === 'deny') {
+          out[perm] = {
+            permission: perm,
+            status: 'denied',
+            mode: 'deny',
+            granted: false,
+            prompted: false,
+            decision: 'deny',
+          };
+        } else {
+          const sMap = { ...(sessionModes.get(payload.extensionId) ?? {}) };
+          sMap[perm] = 'allow_while_using';
+          sessionModes.set(payload.extensionId, sMap);
+          out[perm] = {
+            permission: perm,
+            status: 'granted',
+            mode: 'allow_while_using',
+            granted: true,
+            prompted: true,
+            decision: 'allow_while_using',
+          };
+        }
+      }
+      emitChange(payload.extensionId);
+      return out;
+    },
+    permissionsShouldShowRationale: async (payload: { extensionId: string; permission: string }) => {
+      const st = statsByKey.get(`${payload.extensionId}::${payload.permission}`);
+      const mode = getEffectiveMode(payload.extensionId, payload.permission);
+      return (st?.deniedCount ?? 0) > 0 && mode !== 'deny';
+    },
+    permissionsGetAuditLog: async (extensionId?: string) =>
+      extensionId ? auditLog.filter((item) => item.extensionId === extensionId) : [...auditLog],
+    onPermissionsChanged: (cb: (payload: { extensionId?: string; permission?: string }) => void) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    sandboxActivateExtension: async (payload: { extensionId: string }) => ({
+      ok: false,
+      extensionId: payload.extensionId,
+      registeredCommands: [],
+      error: 'Main-process Node.js extension sandbox requires Electron desktop runtime.',
+    }),
+    sandboxInvokeExtensionCommand: async () => ({
+      ok: false,
+      error: 'Main-process Node.js extension sandbox requires Electron desktop runtime.',
+    }),
+    sandboxDeactivateExtension: async () => true,
+    sandboxListActive: async () => [],
+  };
+}
+
 export function createWebElectronBridge(): OboxElectronAPI {
   return {
     isElectron: false,
@@ -808,5 +1229,6 @@ export function createWebElectronBridge(): OboxElectronAPI {
     ...createWebNetAndAiFallback(),
     ...createWebServerFallback(),
     ...createWebShortcutsAndTrayFallback(),
+    ...createWebSecurityAndSandboxFallback(),
   };
 }

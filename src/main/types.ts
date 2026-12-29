@@ -28,6 +28,20 @@ export interface ElectronBrowserWindow {
   setBounds?: (bounds: { x?: number; y?: number; width?: number; height?: number }, animate?: boolean) => void;
   setContentBounds?: (bounds: { x?: number; y?: number; width?: number; height?: number }, animate?: boolean) => void;
   setBackgroundColor?: (backgroundColor: string) => void;
+  setBackgroundMaterial?: (material: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed') => void;
+  setVibrancy?: (type: string | null) => void;
+  setOpacity?: (opacity: number) => void;
+  getOpacity?: () => number;
+  setContentProtection?: (enable: boolean) => void;
+  setMovable?: (movable: boolean) => void;
+  setMinimizable?: (minimizable: boolean) => void;
+  setMaximizable?: (maximizable: boolean) => void;
+  setClosable?: (closable: boolean) => void;
+  setSkipTaskbar?: (skip: boolean) => void;
+  setHasShadow?: (hasShadow: boolean) => void;
+  setTitleBarOverlay?: (options: { color?: string; symbolColor?: string; height?: number }) => void;
+  center?: () => void;
+  flashFrame?: (flag: boolean) => void;
   setMenuBarVisibility?: (visible: boolean) => void;
   setPosition: (x: number, y: number, animate?: boolean) => void;
   getBounds: () => { x: number; y: number; width: number; height: number };
@@ -242,6 +256,49 @@ export interface DesktopNotificationActionEvent {
   source?: string;
 }
 
+export interface WindowCustomizationPatch {
+  title?: string;
+  iconDataUrl?: string;
+  opacity?: number;
+  backgroundColor?: string;
+  backgroundMaterial?: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed';
+  vibrancy?: string | null;
+  alwaysOnTop?: boolean;
+  alwaysOnTopLevel?:
+    | 'normal'
+    | 'floating'
+    | 'torn-off-menu'
+    | 'modal-panel'
+    | 'main-menu'
+    | 'status'
+    | 'pop-up-menu'
+    | 'screen-saver';
+  resizable?: boolean;
+  movable?: boolean;
+  minimizable?: boolean;
+  maximizable?: boolean;
+  closable?: boolean;
+  skipTaskbar?: boolean;
+  hasShadow?: boolean;
+  contentProtection?: boolean;
+  ignoreMouseEvents?: boolean;
+  ignoreMouseForward?: boolean;
+  minWidth?: number;
+  minHeight?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  width?: number;
+  height?: number;
+  x?: number;
+  y?: number;
+  titleBarOverlay?: { color?: string; symbolColor?: string; height?: number };
+  accentColor?: string;
+  borderColor?: string;
+  cornerRadius?: number;
+  center?: boolean;
+  flashFrame?: boolean;
+}
+
 export interface ChildWindowOpenOptions {
   id?: string;
   title?: string;
@@ -249,14 +306,34 @@ export interface ChildWindowOpenOptions {
   height?: number;
   minWidth?: number;
   minHeight?: number;
+  maxWidth?: number;
+  maxHeight?: number;
   x?: number;
   y?: number;
   resizable?: boolean;
+  movable?: boolean;
+  minimizable?: boolean;
+  maximizable?: boolean;
+  closable?: boolean;
   alwaysOnTop?: boolean;
+  alwaysOnTopLevel?: WindowCustomizationPatch['alwaysOnTopLevel'];
   modal?: boolean;
   frame?: boolean;
   transparent?: boolean;
   hasShadow?: boolean;
+  roundedCorners?: boolean;
+  opacity?: number;
+  backgroundColor?: string;
+  backgroundMaterial?: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed';
+  vibrancy?: string;
+  titleBarStyle?: 'default' | 'hidden' | 'hiddenInset' | 'customButtonsOnHover';
+  titleBarOverlay?: boolean | { color?: string; symbolColor?: string; height?: number };
+  accentColor?: string;
+  borderColor?: string;
+  cornerRadius?: number;
+  contentProtection?: boolean;
+  ignoreMouseEvents?: boolean;
+  ignoreMouseForward?: boolean;
   skipTaskbar?: boolean;
   url?: string;
   html?: string;

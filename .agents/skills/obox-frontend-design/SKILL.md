@@ -240,9 +240,10 @@ export function useOboxHost(): OboxHostState {
 }
 ```
 
-### Handling `obox://` Deep-Link Re-Focus & `window.obox.workspace.fs`
+### Handling `obox://` Deep-Link Re-Focus, Built-in UI Components & New `window.obox` APIs
+- **Built-in `@obox/api` UI Component Library (19 Components)**: System & React extensions can import ready-made, DESIGN.md-compliant components directly from `@obox/api`: `OboxButton`, `OboxInput`, `OboxSearchInput`, `OboxSelect`, `OboxSwitch`, `OboxCheckbox`, `OboxModal`, `OboxTabs`, `OboxPanel`, `OboxStatCard`, `OboxEmptyState`, `OboxBanner`, `OboxStatusTag`, `OboxBreadcrumb`, `OboxDataTable`, `OboxTreeView`, `OboxSplitPane`, `OboxToolbar`, and `OboxSpinner`.
 - **`obox:app-activated` Message**: When an already-open micro-app is re-focused via `obox://{extensionName}.{author}/{command}` or `obox.apps.open(appId)`, obox sends `{ type: 'obox:app-activated', appId }` via `postMessage`. Listen for this event alongside `obox:theme` / `obox:i18n` to consume any pending deep-link route/tab queued by your extension backend without reloading the iframe.
-- **Filesystem Scope (`window.obox.workspace.fs`)**: Sandboxed micro-apps can call `window.obox.workspace.fs.{readFile,writeFile,stat,readDirectory,createDirectory,delete}`. Calls inside your own extension directory (`<extensionDir>`, `storage/`, `data/`) or `~/obox/storage/{extensionId}` succeed silently; any external path triggers a blocking user authorization dialog on **every single call** (never cached). Always handle user denial gracefully with an inline error state.
+- **Permissions, Remote SSH/SFTP Pickers & Window Customization**: Sandboxed micro-apps can call `window.obox.permissions.{registerPermission,checkPermission,requestPermission,requestPermissions,getGrantedPermissions}`, `window.obox.window.{showRemoteOpenDialog,showRemoteDirectoryDialog,customizeCurrentWindow}`, and `window.obox.workspace.fs.{readFile,writeFile,stat,readDirectory,createDirectory,copy,move,delete}`. Calls inside your own extension directory (`<extensionDir>`, `storage/`, `data/`) or `~/obox/storage/{extensionId}` succeed silently; external paths and sensitive capabilities follow the iOS/Android permission model. Always handle user denial gracefully with an inline error banner.
 
 ---
 

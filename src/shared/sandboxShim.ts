@@ -460,6 +460,9 @@ export const SANDBOX_OBOX_SHIM = `<script>
       closeNotification: function(id) { return call('window.closeNotification', [id]); },
       showOpenDialog: function(opts) { return call('window.showOpenDialog', [opts], 300000); },
       showSaveDialog: function(opts) { return call('window.showSaveDialog', [opts], 300000); },
+      showRemoteOpenDialog: function(opts) { return call('window.showRemoteOpenDialog', [opts], 600000); },
+      showRemoteDirectoryDialog: function(opts) { return call('window.showRemoteDirectoryDialog', [opts], 600000); },
+      customizeCurrentWindow: function(patch) { return call('window.customizeCurrentWindow', [patch]); },
       onDidNotificationAction: function(cb) {
         if (typeof cb === 'function') notifActionListeners.add(cb);
         return { dispose: function() { notifActionListeners.delete(cb); } };
@@ -628,6 +631,33 @@ export const SANDBOX_OBOX_SHIM = `<script>
       getConfig: function() { return call('ai.getConfig', []); },
       listModels: function() { return call('ai.listModels', []); }
     },
+    permissions: {
+      PERMISSIONS: {
+        FS_READ: 'obox.permission.FS_READ',
+        FS_WRITE: 'obox.permission.FS_WRITE',
+        NET_ACCESS: 'obox.permission.NET_ACCESS',
+        NET_LOCAL: 'obox.permission.NET_LOCAL',
+        SSH_SFTP: 'obox.permission.SSH_SFTP',
+        AI_CHAT: 'obox.permission.AI_CHAT',
+        PYTHON_EXEC: 'obox.permission.PYTHON_EXEC',
+        PYTHON_PIP: 'obox.permission.PYTHON_PIP',
+        NATIVE_EXEC: 'obox.permission.NATIVE_EXEC',
+        CLIPBOARD_READ: 'obox.permission.CLIPBOARD_READ',
+        CLIPBOARD_WRITE: 'obox.permission.CLIPBOARD_WRITE',
+        SCREEN_CAPTURE: 'obox.permission.SCREEN_CAPTURE',
+        SHELL_OPEN: 'obox.permission.SHELL_OPEN',
+        WINDOW_CUSTOMIZE: 'obox.permission.WINDOW_CUSTOMIZE',
+        NOTIFICATIONS: 'obox.permission.NOTIFICATIONS'
+      },
+      registerPermission: function(definition) { return call('permissions.registerPermission', [definition]); },
+      checkPermission: function(permission) { return call('permissions.checkPermission', [permission]); },
+      requestPermission: function(permission, options) { return call('permissions.requestPermission', [permission, options], 300000); },
+      requestPermissions: function(permissions, options) { return call('permissions.requestPermissions', [permissions, options], 300000); },
+      shouldShowRequestPermissionRationale: function(permission) { return call('permissions.shouldShowRequestPermissionRationale', [permission]); },
+      getGrantedPermissions: function() { return call('permissions.getGrantedPermissions', []); },
+      getExtensionPermissions: function() { return call('permissions.getExtensionPermissions', []); },
+      listDefinitions: function() { return call('permissions.listDefinitions', []); }
+    },
     workspace: {
       getConfiguration: function(section) {
         return {
@@ -641,7 +671,9 @@ export const SANDBOX_OBOX_SHIM = `<script>
         stat: function(filePath) { return call('workspace.fs.stat', [filePath], 300000); },
         readDirectory: function(dirPath) { return call('workspace.fs.readDirectory', [dirPath], 300000); },
         createDirectory: function(dirPath) { return call('workspace.fs.createDirectory', [dirPath], 300000); },
-        delete: function(targetPath, options) { return call('workspace.fs.delete', [targetPath, options], 300000); }
+        delete: function(targetPath, options) { return call('workspace.fs.delete', [targetPath, options], 300000); },
+        copy: function(srcPath, dstPath) { return call('workspace.fs.copy', [srcPath, dstPath], 300000); },
+        move: function(srcPath, dstPath) { return call('workspace.fs.move', [srcPath, dstPath], 300000); }
       }
     }
   };

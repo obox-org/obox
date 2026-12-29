@@ -27,8 +27,10 @@ import {
   startInternalHostBridge,
   updateInternalHostBridgeOptions,
 } from './system/internalBridge';
+import { createNodeExtensionSandbox } from './sandbox/nodeExtensionSandbox';
 import { createExtensionFsGuard } from './system/fsGuard';
 import { resolveOboxHomeDir } from './system/oboxHome';
+import { createPermissionManager } from './system/permissionManager';
 import { createGlobalShortcutManager } from './system/shortcutManager';
 import { createWebServerManager } from './system/webServer';
 import { createTrayManager } from './tray/trayManager';
@@ -36,9 +38,11 @@ import type {
   DesktopNotificationOptions,
   ElectronBrowserWindow,
   ElectronModule,
+  WindowCustomizationPatch,
   WindowPreferences,
 } from './types';
 import {
+  applyWindowCustomization,
   createChildWindowManager,
   isSafeExternalUrl,
   parseFloatingWindowArgv,
@@ -512,10 +516,20 @@ async function bootstrapFloatingWindowProcess(
 
   const systemExtensionsDir = resolveSystemExtensionsDir(app);
   let activeUserExtensionsDir = path.join(activeOboxHomeDir, 'extensions');
+  let floatingWin: ElectronBrowserWindow | null = null;
+  let broadcastToAllWindowsRef: (channel: string, payload?: unknown) => void = () => {};
+  const floatingPermissionManager = createPermissionManager({
+    dialog,
+    getMainWindow: () => floatingWin,
+    getOboxHomeDir: () => activeOboxHomeDir,
+    onPermissionsChanged: ({ extensionId, permission }) =>
+      broadcastToAllWindowsRef('permissions:changed', { extensionId, permission }),
+  });
   const nativeExtManager = createNativeExtensionManager({
     app,
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
+    getGrantedPermissions: (extId) => floatingPermissionManager.getGrantedPermissions(extId),
   });
   const sqliteManager = createExtensionSqliteManager({
     systemExtensionsDir,
@@ -526,7 +540,6 @@ async function bootstrapFloatingWindowProcess(
   const icons = resolveAppIcons(electron);
 
   const memoryReclaim = createMemoryReclaimController(electron);
-  let floatingWin: ElectronBrowserWindow | null = null;
   const childManager = createChildWindowManager({
     app,
     BrowserWindow,
@@ -558,6 +571,7 @@ async function bootstrapFloatingWindowProcess(
     }
     childManager.broadcastToFloatingProcesses(channel, payload);
   };
+  broadcastToAllWindowsRef = broadcastToAllWindows;
 
   const notificationManager = createNotificationWindowManager({
     app,
@@ -597,12 +611,26 @@ async function bootstrapFloatingWindowProcess(
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
     getOboxHomeDir: () => activeOboxHomeDir,
+    permissionManager: floatingPermissionManager,
+  });
+
+  const floatingNodeSandbox = createNodeExtensionSandbox({
+    permissionManager: floatingPermissionManager,
+    fsGuard: floatingFsGuard,
+    sqliteManager,
+    systemExtensionsDir,
+    getUserExtensionsDir: () => activeUserExtensionsDir,
+    getOboxHomeDir: () => activeOboxHomeDir,
+    onShowNotification: (opts) =>
+      notificationManager.show(opts as unknown as DesktopNotificationOptions),
+    onCloseNotification: (id) => notificationManager.close(id),
   });
 
   updateInternalHostBridgeOptions({
     app,
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
+    permissionManager: floatingPermissionManager,
     onShowNotification: (opts) =>
       notificationManager.show(opts as unknown as DesktopNotificationOptions),
     onCloseNotification: (id) => notificationManager.close(id),
@@ -622,6 +650,7 @@ async function bootstrapFloatingWindowProcess(
     screenOverlayManager.destroy();
     notificationManager.destroy();
     childManager.destroyAll();
+    floatingNodeSandbox.disposeAll();
     sqliteManager.dispose();
     nativeExtManager.dispose();
     disposePythonRuntime();
@@ -690,6 +719,8 @@ async function bootstrapFloatingWindowProcess(
     nativeExtManager,
     sqliteManager,
     fsGuard: floatingFsGuard,
+    permissionManager: floatingPermissionManager,
+    nodeSandbox: floatingNodeSandbox,
   });
 
   let desiredFloatingTitle = (floatingOpts.title || floatingOpts.appId || 'obox').trim();
@@ -724,21 +755,43 @@ async function bootstrapFloatingWindowProcess(
     height: floatHeight,
     minWidth: floatingOpts.minWidth ?? (isTransparentFloating ? floatWidth : 400),
     minHeight: floatingOpts.minHeight ?? (isTransparentFloating ? floatHeight : 280),
-    ...(isFixedTransparentFloating ? { maxWidth: floatWidth, maxHeight: floatHeight } : {}),
+    ...(isFixedTransparentFloating
+      ? { maxWidth: floatWidth, maxHeight: floatHeight }
+      : {
+          ...(typeof floatingOpts.maxWidth === 'number' ? { maxWidth: floatingOpts.maxWidth } : {}),
+          ...(typeof floatingOpts.maxHeight === 'number' ? { maxHeight: floatingOpts.maxHeight } : {}),
+        }),
     ...(typeof floatingOpts.x === 'number' ? { x: floatingOpts.x } : {}),
     ...(typeof floatingOpts.y === 'number' ? { y: floatingOpts.y } : {}),
     resizable: isTransparentFloating
       ? (floatingOpts.resizable ?? false)
       : (floatingOpts.resizable ?? true),
+    ...(typeof floatingOpts.movable === 'boolean' ? { movable: floatingOpts.movable } : {}),
+    ...(typeof floatingOpts.minimizable === 'boolean' ? { minimizable: floatingOpts.minimizable } : {}),
+    ...(typeof floatingOpts.maximizable === 'boolean' ? { maximizable: floatingOpts.maximizable } : {}),
+    ...(typeof floatingOpts.closable === 'boolean' ? { closable: floatingOpts.closable } : {}),
     alwaysOnTop: Boolean(floatingOpts.alwaysOnTop),
     skipTaskbar: Boolean(floatingOpts.skipTaskbar),
     frame: useFloatingFrame,
     autoHideMenuBar: true,
+    ...(typeof floatingOpts.roundedCorners === 'boolean'
+      ? { roundedCorners: floatingOpts.roundedCorners }
+      : {}),
+    ...(floatingOpts.backgroundMaterial && !isTransparentFloating
+      ? { backgroundMaterial: floatingOpts.backgroundMaterial }
+      : {}),
+    ...(floatingOpts.vibrancy && !isTransparentFloating
+      ? { vibrancy: floatingOpts.vibrancy }
+      : {}),
+    ...(floatingOpts.titleBarStyle ? { titleBarStyle: floatingOpts.titleBarStyle } : {}),
+    ...(floatingOpts.titleBarOverlay !== undefined
+      ? { titleBarOverlay: floatingOpts.titleBarOverlay }
+      : {}),
     ...(isTransparentFloating
       ? {
           transparent: true,
           thickFrame: false,
-          roundedCorners: false,
+          roundedCorners: floatingOpts.roundedCorners ?? false,
           backgroundMaterial: 'none',
           minimizable: false,
           maximizable: false,
@@ -750,8 +803,15 @@ async function bootstrapFloatingWindowProcess(
       : isTransparentFloating
         ? { hasShadow: false }
         : {}),
-    ...(process.platform === 'darwin' && !useFloatingFrame ? { titleBarStyle: 'hidden' } : {}),
-    backgroundColor: isTransparentFloating ? '#00000000' : '#121417',
+    ...(process.platform === 'darwin' && !useFloatingFrame && !floatingOpts.titleBarStyle
+      ? { titleBarStyle: 'hidden' }
+      : {}),
+    backgroundColor: isTransparentFloating
+      ? '#00000000'
+      : typeof floatingOpts.backgroundColor === 'string' &&
+          /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(floatingOpts.backgroundColor.trim())
+        ? floatingOpts.backgroundColor.trim()
+        : '#121417',
     show: !isTransparentFloating,
     ...(resolvedFloatingIcon ? { icon: resolvedFloatingIcon } : {}),
     webPreferences: {
@@ -763,6 +823,14 @@ async function bootstrapFloatingWindowProcess(
       backgroundThrottling: true,
       enableWebSQL: false,
     },
+  });
+  applyWindowCustomization(floatingWin, {
+    opacity: floatingOpts.opacity,
+    alwaysOnTop: floatingOpts.alwaysOnTop,
+    alwaysOnTopLevel: floatingOpts.alwaysOnTopLevel,
+    contentProtection: floatingOpts.contentProtection,
+    ignoreMouseEvents: floatingOpts.ignoreMouseEvents,
+    ignoreMouseForward: floatingOpts.ignoreMouseForward,
   });
   if (isTransparentFloating) {
     floatingWin.setBackgroundColor?.('#00000000');
@@ -923,25 +991,26 @@ async function bootstrapFloatingWindowProcess(
     } else if (msg.type === 'close') {
       floatingWin.close();
     } else if (msg.type === 'update' && msg.payload) {
-      if (typeof msg.payload.title === 'string' && msg.payload.title.trim()) {
-        desiredFloatingTitle = msg.payload.title.trim();
-        floatingWin.setTitle(desiredFloatingTitle);
+      const updatePatch = msg.payload as WindowCustomizationPatch & {
+        action?: 'minimize' | 'maximize' | 'unmaximize';
+      };
+      if (typeof updatePatch.title === 'string' && updatePatch.title.trim()) {
+        desiredFloatingTitle = updatePatch.title.trim();
       }
-      const nextIconUrl = (msg.payload as { iconDataUrl?: string }).iconDataUrl;
-      if (typeof nextIconUrl === 'string' && nextIconUrl.startsWith('data:image/')) {
-        try {
-          const customImg = electron.nativeImage.createFromDataURL(nextIconUrl);
-          if (customImg && !customImg.isEmpty()) floatingWin.setIcon?.(customImg);
-        } catch {
-          // Ignore icon update error
+      applyWindowCustomization(floatingWin, updatePatch, (url) => {
+        if (url && url.startsWith('data:image/')) {
+          try {
+            const customImg = electron.nativeImage.createFromDataURL(url);
+            return customImg && !customImg.isEmpty() ? customImg : undefined;
+          } catch {
+            return undefined;
+          }
         }
-      }
-      if (typeof msg.payload.alwaysOnTop === 'boolean') {
-        floatingWin.setAlwaysOnTop(msg.payload.alwaysOnTop);
-      }
-      if (msg.payload.action === 'minimize') floatingWin.minimize();
-      if (msg.payload.action === 'maximize') floatingWin.maximize();
-      if (msg.payload.action === 'unmaximize') floatingWin.unmaximize();
+        return undefined;
+      });
+      if (updatePatch.action === 'minimize') floatingWin.minimize();
+      if (updatePatch.action === 'maximize') floatingWin.maximize();
+      if (updatePatch.action === 'unmaximize') floatingWin.unmaximize();
     } else if (msg.type === 'message') {
       floatingWin.webContents.send('window:child-message', msg.message);
     } else if (msg.type === 'broadcast' && typeof msg.channel === 'string') {
@@ -1041,10 +1110,19 @@ export async function bootstrapOboxMain(): Promise<void> {
   const systemExtensionsDir = resolveSystemExtensionsDir(app);
   let activeOboxHomeDir = resolveOboxHomeDir(app);
   let activeUserExtensionsDir = path.join(activeOboxHomeDir, 'extensions');
+  let mainBroadcastRef: (channel: string, payload?: unknown) => void = () => {};
+  const permissionManager = createPermissionManager({
+    dialog,
+    getMainWindow: () => mainWindow,
+    getOboxHomeDir: () => activeOboxHomeDir,
+    onPermissionsChanged: ({ extensionId, permission }) =>
+      mainBroadcastRef('permissions:changed', { extensionId, permission }),
+  });
   const nativeExtManager = createNativeExtensionManager({
     app,
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
+    getGrantedPermissions: (extId) => permissionManager.getGrantedPermissions(extId),
   });
   const sqliteManager = createExtensionSqliteManager({
     systemExtensionsDir,
@@ -1099,6 +1177,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     }
     childManager.broadcastToFloatingProcesses(channel, payload);
   };
+  mainBroadcastRef = broadcastToAllWindows;
 
   const notificationManager = createNotificationWindowManager({
     app,
@@ -1138,12 +1217,26 @@ export async function bootstrapOboxMain(): Promise<void> {
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
     getOboxHomeDir: () => activeOboxHomeDir,
+    permissionManager,
+  });
+
+  const nodeSandbox = createNodeExtensionSandbox({
+    permissionManager,
+    fsGuard,
+    sqliteManager,
+    systemExtensionsDir,
+    getUserExtensionsDir: () => activeUserExtensionsDir,
+    getOboxHomeDir: () => activeOboxHomeDir,
+    onShowNotification: (opts) =>
+      notificationManager.show(opts as unknown as DesktopNotificationOptions),
+    onCloseNotification: (id) => notificationManager.close(id),
   });
 
   updateInternalHostBridgeOptions({
     app,
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
+    permissionManager,
     onShowNotification: (opts) =>
       notificationManager.show(opts as unknown as DesktopNotificationOptions),
     onCloseNotification: (id) => notificationManager.close(id),
@@ -1194,6 +1287,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     screenOverlayManager.destroy();
     notificationManager.destroy();
     childManager.destroyAll();
+    nodeSandbox.disposeAll();
     sqliteManager.dispose();
     nativeExtManager.dispose();
     disposePythonRuntime();
@@ -1460,6 +1554,8 @@ export async function bootstrapOboxMain(): Promise<void> {
     nativeExtManager,
     sqliteManager,
     fsGuard,
+    permissionManager,
+    nodeSandbox,
     webServerManager,
     onConsumePendingProtocolUrls: consumePendingProtocolUrls,
     onOpenProtocolUrl: handleIncomingProtocolUrl,

@@ -45,6 +45,7 @@ export function createNativeExtensionManager(deps: {
   app?: ElectronModule['app'];
   systemExtensionsDir: string;
   getUserExtensionsDir: () => string;
+  getGrantedPermissions?: (extensionId: string) => string[];
 }) {
   const pythonHost = new PythonExtensionHost(deps.app);
   const activeEntries = new Map<string, ActiveNativeEntry>();
@@ -182,11 +183,13 @@ export function createNativeExtensionManager(deps: {
           };
         }
       } else if (payload.runtime === 'python') {
+        const grantedPermissions = deps.getGrantedPermissions?.(payload.extensionId) ?? [];
         outcome = await pythonHost.activate(
           payload.extensionId,
           extDir,
           entryRel,
           payload.contextJson,
+          grantedPermissions,
         );
       } else {
         return {
@@ -255,11 +258,13 @@ export function createNativeExtensionManager(deps: {
     }
 
     if (payload.runtime === 'python') {
+      const grantedPermissions = deps.getGrantedPermissions?.(payload.extensionId) ?? [];
       return pythonHost.invokeCommand(
         payload.extensionId,
         payload.commandId,
         payload.argsJson,
         payload.contextJson,
+        grantedPermissions,
       );
     }
 

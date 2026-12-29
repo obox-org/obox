@@ -362,6 +362,10 @@ export interface ExtensionManifest {
   locked?: boolean;
   /** True when installing/updating this extension requires restarting obox */
   requiresRestart?: boolean;
+  /** Declared built-in or custom permission IDs requested by the extension */
+  permissions?: string[];
+  /** Custom Android-style permission definitions registered by the extension manifest */
+  customPermissions?: import('../../../preload/index.d').CustomPermissionRegisterPayload[];
   /** Extension-scoped i18n bundles loaded from `i18n/<locale>.json` */
   i18nBundles?: Partial<Record<LocaleCode, Record<string, string>>>;
   contributes: ExtensionContributes;

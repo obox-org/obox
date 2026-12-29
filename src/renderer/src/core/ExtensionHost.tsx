@@ -22,6 +22,8 @@ import type {
   ProgressNotificationItem,
   QuickPickItem,
   QuickPickRequest,
+  RemoteOpenDialogResult,
+  RemotePickerRequest,
 } from '../api/types';
 import { getElectronBridge } from './electronBridge';
 import type { ExtensionLoadDiagnostic } from './pluginLoader';
@@ -149,6 +151,8 @@ export interface WorkbenchContextValue {
   resolveQuickPick: (item: QuickPickItem | string | undefined) => void;
   inputBoxRequest: InputBoxRequest | null;
   resolveInputBox: (value: string | undefined) => void;
+  remotePickerRequest: RemotePickerRequest | null;
+  resolveRemotePicker: (result: RemoteOpenDialogResult) => void;
   progressItems: ProgressNotificationItem[];
 
   electronBridge: ReturnType<typeof getElectronBridge>;
@@ -285,6 +289,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       showMessage: overlays.showInteractiveMessage,
       showQuickPick: overlays.openQuickPick,
       showInputBox: overlays.openInputBox,
+      showRemoteOpenDialog: overlays.openRemotePicker,
       beginProgress: overlays.beginProgress,
       upsertStatusBarItem: overlays.upsertStatusBarItem,
       removeStatusBarItem: overlays.removeStatusBarItem,
@@ -395,6 +400,22 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     const enableDynamicGlass = Boolean(activeTheme.glass) && activeTheme.glassDynamic !== false;
     return attachLiquidGlassMotion(enableDynamicGlass);
   }, [activeTheme.glass, activeTheme.glassDynamic]);
+
+  useEffect(() => {
+    if (!electronBridge.onWindowAppearanceChange || typeof document === 'undefined') return;
+    return electronBridge.onWindowAppearanceChange((payload) => {
+      const root = document.documentElement;
+      if (typeof payload.accentColor === 'string' && payload.accentColor.trim()) {
+        root.style.setProperty('--wb-accent', payload.accentColor.trim());
+      }
+      if (typeof payload.borderColor === 'string' && payload.borderColor.trim()) {
+        root.style.setProperty('--wb-border', payload.borderColor.trim());
+      }
+      if (typeof payload.cornerRadius === 'number' && Number.isFinite(payload.cornerRadius)) {
+        root.style.setProperty('--wb-window-radius', `${Math.max(0, Math.min(32, payload.cornerRadius))}px`);
+      }
+    });
+  }, [electronBridge]);
 
   const isMainWorkbenchWindow =
     typeof window === 'undefined' ||
@@ -855,6 +876,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     resolveQuickPick: overlays.resolveQuickPick,
     inputBoxRequest: overlays.inputBoxRequest,
     resolveInputBox: overlays.resolveInputBox,
+    remotePickerRequest: overlays.remotePickerRequest,
+    resolveRemotePicker: overlays.resolveRemotePicker,
     progressItems: overlays.progressItems,
     toasts: overlays.toasts,
     notify: overlays.notify,

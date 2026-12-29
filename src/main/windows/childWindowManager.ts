@@ -2,11 +2,137 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ChildWindowOpenOptions, ElectronBrowserWindow, ElectronModule } from '../types';
+import type {
+  ChildWindowOpenOptions,
+  ElectronBrowserWindow,
+  ElectronModule,
+  ElectronNativeImage,
+  WindowCustomizationPatch,
+} from '../types';
 
 export const FLOATING_WINDOW_FLAG = '--obox-floating-window';
 export const FLOATING_PAYLOAD_PREFIX = '--obox-window-payload=';
 export const FLOATING_PAYLOAD_FILE_PREFIX = '--obox-window-payload-file=';
+
+export function applyWindowCustomization(
+  win: ElectronBrowserWindow,
+  patch: WindowCustomizationPatch,
+  resolveIcon?: (iconDataUrl?: string) => ElectronNativeImage | string | undefined,
+): void {
+  if (!win || win.isDestroyed()) return;
+  if (typeof patch.title === 'string' && patch.title.trim()) {
+    win.setTitle(patch.title.trim());
+  }
+  if (typeof patch.iconDataUrl === 'string' && patch.iconDataUrl.startsWith('data:image/') && resolveIcon) {
+    const img = resolveIcon(patch.iconDataUrl);
+    if (img) win.setIcon?.(img);
+  }
+  if (typeof patch.opacity === 'number' && Number.isFinite(patch.opacity)) {
+    const clamped = Math.max(0.2, Math.min(1, patch.opacity));
+    win.setOpacity?.(clamped);
+  }
+  if (typeof patch.backgroundColor === 'string' && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(patch.backgroundColor.trim())) {
+    win.setBackgroundColor?.(patch.backgroundColor.trim());
+  }
+  if (
+    patch.backgroundMaterial &&
+    ['auto', 'none', 'mica', 'acrylic', 'tabbed'].includes(patch.backgroundMaterial)
+  ) {
+    try {
+      win.setBackgroundMaterial?.(patch.backgroundMaterial);
+    } catch {
+      // Unsupported on non-Windows 11 platforms
+    }
+  }
+  if (patch.vibrancy !== undefined) {
+    try {
+      win.setVibrancy?.(patch.vibrancy);
+    } catch {
+      // Unsupported on non-macOS platforms
+    }
+  }
+  if (typeof patch.alwaysOnTop === 'boolean') {
+    win.setAlwaysOnTop(patch.alwaysOnTop, patch.alwaysOnTopLevel);
+  }
+  if (typeof patch.resizable === 'boolean') win.setResizable?.(patch.resizable);
+  if (typeof patch.movable === 'boolean') win.setMovable?.(patch.movable);
+  if (typeof patch.minimizable === 'boolean') win.setMinimizable?.(patch.minimizable);
+  if (typeof patch.maximizable === 'boolean') win.setMaximizable?.(patch.maximizable);
+  if (typeof patch.closable === 'boolean') win.setClosable?.(patch.closable);
+  if (typeof patch.skipTaskbar === 'boolean') win.setSkipTaskbar?.(patch.skipTaskbar);
+  if (typeof patch.hasShadow === 'boolean') win.setHasShadow?.(patch.hasShadow);
+  if (typeof patch.contentProtection === 'boolean') win.setContentProtection?.(patch.contentProtection);
+  if (typeof patch.ignoreMouseEvents === 'boolean') {
+    win.setIgnoreMouseEvents?.(patch.ignoreMouseEvents, {
+      forward: Boolean(patch.ignoreMouseForward),
+    });
+  }
+  if (
+    typeof patch.minWidth === 'number' &&
+    typeof patch.minHeight === 'number' &&
+    patch.minWidth >= 100 &&
+    patch.minHeight >= 80
+  ) {
+    win.setMinimumSize?.(Math.round(patch.minWidth), Math.round(patch.minHeight));
+  }
+  if (
+    typeof patch.maxWidth === 'number' &&
+    typeof patch.maxHeight === 'number' &&
+    patch.maxWidth >= 100 &&
+    patch.maxHeight >= 80
+  ) {
+    win.setMaximumSize?.(Math.round(patch.maxWidth), Math.round(patch.maxHeight));
+  }
+  if (
+    typeof patch.width === 'number' ||
+    typeof patch.height === 'number' ||
+    typeof patch.x === 'number' ||
+    typeof patch.y === 'number'
+  ) {
+    const cur = win.getBounds();
+    const nextBounds = {
+      x: typeof patch.x === 'number' && Number.isFinite(patch.x) ? Math.round(patch.x) : cur.x,
+      y: typeof patch.y === 'number' && Number.isFinite(patch.y) ? Math.round(patch.y) : cur.y,
+      width:
+        typeof patch.width === 'number' && Number.isFinite(patch.width)
+          ? Math.max(120, Math.min(3840, Math.round(patch.width)))
+          : cur.width,
+      height:
+        typeof patch.height === 'number' && Number.isFinite(patch.height)
+          ? Math.max(80, Math.min(2160, Math.round(patch.height)))
+          : cur.height,
+    };
+    win.setBounds?.(nextBounds, false);
+  }
+  if (patch.titleBarOverlay && typeof patch.titleBarOverlay === 'object') {
+    try {
+      win.setTitleBarOverlay?.(patch.titleBarOverlay);
+    } catch {
+      // Unsupported on platforms without titleBarOverlay
+    }
+  }
+  if (patch.center) {
+    win.center?.();
+  }
+  if (typeof patch.flashFrame === 'boolean') {
+    win.flashFrame?.(patch.flashFrame);
+  }
+  if (
+    patch.accentColor !== undefined ||
+    patch.borderColor !== undefined ||
+    patch.cornerRadius !== undefined
+  ) {
+    try {
+      win.webContents.send('window:appearance-changed', {
+        accentColor: patch.accentColor,
+        borderColor: patch.borderColor,
+        cornerRadius: patch.cornerRadius,
+      });
+    } catch {
+      // Ignore send error
+    }
+  }
+}
 
 export interface StandaloneFloatingWindowPayload extends ChildWindowOpenOptions {
   windowId: string;
@@ -318,13 +444,19 @@ export function createChildWindowManager(deps: {
         const spawnArgs = buildFloatingProcessArgs(deps.app, payload);
 
         try {
+          const childEnv: NodeJS.ProcessEnv = {
+            ...process.env,
+            ...(wantsHwAccel ? { OBOX_HARDWARE_ACCELERATION: '1' } : {}),
+          };
+          // Never expose internal host bridge credentials to floating windows loading untrusted external URLs
+          if (opts.url) {
+            delete childEnv.OBOX_HOST_BRIDGE_TOKEN;
+            delete childEnv.OBOX_HOST_BRIDGE_URL;
+          }
           const child = spawn(process.execPath, spawnArgs, {
             detached: true,
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-            env: {
-              ...process.env,
-              ...(wantsHwAccel ? { OBOX_HARDWARE_ACCELERATION: '1' } : {}),
-            },
+            env: childEnv,
           });
           child.unref();
 
@@ -385,7 +517,16 @@ export function createChildWindowManager(deps: {
       const desiredTitle = (opts.title || opts.appId || 'obox').trim();
       const resolvedIcon = resolveWindowIcon(opts.iconDataUrl);
 
-      const canRecycle = !opts.modal && !opts.frame && !opts.transparent && !opts.url && !opts.html;
+      const canRecycle =
+        !opts.modal &&
+        !opts.frame &&
+        !opts.transparent &&
+        !opts.url &&
+        !opts.html &&
+        opts.backgroundMaterial === undefined &&
+        opts.vibrancy === undefined &&
+        opts.titleBarStyle === undefined &&
+        opts.titleBarOverlay === undefined;
       let child = canRecycle ? takePooledWindow(windowId, opts) : null;
       const fromPool = Boolean(child);
 
@@ -396,6 +537,13 @@ export function createChildWindowManager(deps: {
         const initWidth = opts.width ?? 860;
         const initHeight = opts.height ?? 600;
         const isFixedTransparent = isTransparent && !(opts.resizable ?? false);
+        const initialBgColor =
+          isTransparent
+            ? '#00000000'
+            : typeof opts.backgroundColor === 'string' &&
+                /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(opts.backgroundColor.trim())
+              ? opts.backgroundColor.trim()
+              : '#121417';
         child = new deps.BrowserWindow({
           title: desiredTitle,
           ...(resolvedIcon ? { icon: resolvedIcon } : {}),
@@ -403,10 +551,19 @@ export function createChildWindowManager(deps: {
           height: initHeight,
           minWidth: opts.minWidth ?? (isTransparent ? initWidth : 360),
           minHeight: opts.minHeight ?? (isTransparent ? initHeight : 240),
-          ...(isFixedTransparent ? { maxWidth: initWidth, maxHeight: initHeight } : {}),
+          ...(isFixedTransparent
+            ? { maxWidth: initWidth, maxHeight: initHeight }
+            : {
+                ...(typeof opts.maxWidth === 'number' ? { maxWidth: opts.maxWidth } : {}),
+                ...(typeof opts.maxHeight === 'number' ? { maxHeight: opts.maxHeight } : {}),
+              }),
           ...(typeof opts.x === 'number' ? { x: opts.x } : {}),
           ...(typeof opts.y === 'number' ? { y: opts.y } : {}),
           resizable: isTransparent ? (opts.resizable ?? false) : (opts.resizable ?? true),
+          ...(typeof opts.movable === 'boolean' ? { movable: opts.movable } : {}),
+          ...(typeof opts.minimizable === 'boolean' ? { minimizable: opts.minimizable } : {}),
+          ...(typeof opts.maximizable === 'boolean' ? { maximizable: opts.maximizable } : {}),
+          ...(typeof opts.closable === 'boolean' ? { closable: opts.closable } : {}),
           alwaysOnTop: Boolean(opts.alwaysOnTop),
           skipTaskbar: Boolean(opts.skipTaskbar),
           modal: Boolean(opts.modal),
@@ -414,11 +571,20 @@ export function createChildWindowManager(deps: {
           frame: useFrame,
           autoHideMenuBar: true,
           show: !isTransparent,
+          ...(typeof opts.roundedCorners === 'boolean'
+            ? { roundedCorners: opts.roundedCorners }
+            : {}),
+          ...(opts.backgroundMaterial && !isTransparent
+            ? { backgroundMaterial: opts.backgroundMaterial }
+            : {}),
+          ...(opts.vibrancy && !isTransparent ? { vibrancy: opts.vibrancy } : {}),
+          ...(opts.titleBarStyle ? { titleBarStyle: opts.titleBarStyle } : {}),
+          ...(opts.titleBarOverlay !== undefined ? { titleBarOverlay: opts.titleBarOverlay } : {}),
           ...(isTransparent
             ? {
                 transparent: true,
                 thickFrame: false,
-                roundedCorners: false,
+                roundedCorners: opts.roundedCorners ?? false,
                 backgroundMaterial: 'none',
                 minimizable: false,
                 maximizable: false,
@@ -430,8 +596,10 @@ export function createChildWindowManager(deps: {
             : isTransparent
               ? { hasShadow: false }
               : {}),
-          ...(process.platform === 'darwin' && !useFrame ? { titleBarStyle: 'hidden' } : {}),
-          backgroundColor: isTransparent ? '#00000000' : '#121417',
+          ...(process.platform === 'darwin' && !useFrame && !opts.titleBarStyle
+            ? { titleBarStyle: 'hidden' }
+            : {}),
+          backgroundColor: initialBgColor,
           webPreferences: {
             preload: deps.preloadPath,
             contextIsolation: true,
@@ -442,6 +610,18 @@ export function createChildWindowManager(deps: {
             enableWebSQL: false,
           },
         });
+        applyWindowCustomization(
+          child,
+          {
+            opacity: opts.opacity,
+            alwaysOnTop: opts.alwaysOnTop,
+            alwaysOnTopLevel: opts.alwaysOnTopLevel,
+            contentProtection: opts.contentProtection,
+            ignoreMouseEvents: opts.ignoreMouseEvents,
+            ignoreMouseForward: opts.ignoreMouseForward,
+          },
+          resolveWindowIcon,
+        );
         if (isTransparent) {
           child.setBackgroundColor?.('#00000000');
           child.setMenuBarVisibility?.(false);
@@ -582,13 +762,12 @@ export function createChildWindowManager(deps: {
       return false;
     },
 
-    update(payload: {
-      id?: string;
-      title?: string;
-      iconDataUrl?: string;
-      alwaysOnTop?: boolean;
-      action?: 'minimize' | 'maximize' | 'unmaximize';
-    }): boolean {
+    update(
+      payload: WindowCustomizationPatch & {
+        id?: string;
+        action?: 'minimize' | 'maximize' | 'unmaximize';
+      },
+    ): boolean {
       const targetId = payload.id || '';
       const proc = floatingProcesses.get(targetId);
       if (proc) {
@@ -597,16 +776,10 @@ export function createChildWindowManager(deps: {
       const win = childWindows.get(targetId);
       if (!win || win.isDestroyed()) return false;
       if (typeof payload.title === 'string' && payload.title.trim()) {
-        const trimmedTitle = payload.title.trim();
         const binding = windowBindings.get(win);
-        if (binding) binding.title = trimmedTitle;
-        win.setTitle(trimmedTitle);
+        if (binding) binding.title = payload.title.trim();
       }
-      if (typeof payload.iconDataUrl === 'string' && payload.iconDataUrl.startsWith('data:image/')) {
-        const iconImg = resolveWindowIcon(payload.iconDataUrl);
-        if (iconImg) win.setIcon?.(iconImg);
-      }
-      if (typeof payload.alwaysOnTop === 'boolean') win.setAlwaysOnTop(payload.alwaysOnTop);
+      applyWindowCustomization(win, payload, resolveWindowIcon);
       if (payload.action === 'minimize') win.minimize();
       if (payload.action === 'maximize') win.maximize();
       if (payload.action === 'unmaximize') win.unmaximize();

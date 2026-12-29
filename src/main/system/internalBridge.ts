@@ -34,13 +34,26 @@ import {
   runSingleTurnAiChat,
   type AiChatRequest,
 } from './aiService';
-import { getProxyConfig, proxiedFetch, type NetFetchOptions } from './netProxy';
+import {
+  getProxyConfig,
+  proxiedFetch,
+  setBlockedInternalBridgePort,
+  type NetFetchOptions,
+} from './netProxy';
 import type { FsAuthorizeRequest, FsAuthorizeResult, WorkspaceFsOperation } from './fsGuard';
+import {
+  OBOX_PERMISSIONS,
+  type PermissionGroup,
+  type PermissionManager,
+  type PermissionMode,
+  type PermissionRiskLevel,
+} from './permissionManager';
 
 export interface InternalHostBridgeOptions {
   app?: ElectronModule['app'];
   systemExtensionsDir?: string;
   getUserExtensionsDir?: () => string;
+  permissionManager?: PermissionManager;
   onShowNotification?: (options: Record<string, unknown>) => Promise<{ ok: boolean; id: string }>;
   onCloseNotification?: (id: string) => boolean;
   onSelectScreenRegion?: (options?: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -356,11 +369,26 @@ export async function startInternalHostBridge(
         if (method === 'POST' && pathname === '/net/fetch') {
           const body = await readJsonBody(req);
           const url = String(body.url ?? '');
+          const extId =
+            typeof body.extensionId === 'string' && body.extensionId.trim()
+              ? body.extensionId.trim()
+              : undefined;
+          if (extId && bridgeOptions.permissionManager) {
+            await bridgeOptions.permissionManager.enforcePermission(
+              extId,
+              OBOX_PERMISSIONS.NET_ACCESS,
+              { target: url },
+            );
+          }
           const fetchOpts =
             body.options && typeof body.options === 'object'
               ? (body.options as NetFetchOptions)
               : {};
-          const result = await proxiedFetch(url, fetchOpts);
+          const result = await proxiedFetch(url, {
+            ...fetchOpts,
+            extensionId: extId,
+            permissionManager: bridgeOptions.permissionManager,
+          });
           sendJson(res, 200, result);
           return;
         }
@@ -375,6 +403,16 @@ export async function startInternalHostBridge(
         }
         if (method === 'POST' && pathname === '/ai/chat') {
           const body = await readJsonBody(req);
+          const extId =
+            typeof body.extensionId === 'string' && body.extensionId.trim()
+              ? body.extensionId.trim()
+              : undefined;
+          if (extId && bridgeOptions.permissionManager) {
+            await bridgeOptions.permissionManager.enforcePermission(
+              extId,
+              OBOX_PERMISSIONS.AI_CHAT,
+            );
+          }
           const reqPayload: AiChatRequest = {
             prompt: String(body.prompt ?? ''),
             systemPrompt: typeof body.systemPrompt === 'string' ? body.systemPrompt : undefined,
@@ -397,6 +435,17 @@ export async function startInternalHostBridge(
         }
         if (method === 'POST' && pathname === '/python/call-file') {
           const body = await readJsonBody(req);
+          const extId =
+            typeof body.extensionId === 'string' && body.extensionId.trim()
+              ? body.extensionId.trim()
+              : undefined;
+          if (extId && bridgeOptions.permissionManager) {
+            await bridgeOptions.permissionManager.enforcePermission(
+              extId,
+              OBOX_PERMISSIONS.PYTHON_EXEC,
+              { target: String(body.filePath ?? '') },
+            );
+          }
           const result = await callPythonFileFunction(
             body as unknown as MainPyCallFileOptions,
             bridgeOptions.app,
@@ -406,6 +455,17 @@ export async function startInternalHostBridge(
         }
         if (method === 'POST' && pathname === '/python/run-file') {
           const body = await readJsonBody(req);
+          const extId =
+            typeof body.extensionId === 'string' && body.extensionId.trim()
+              ? body.extensionId.trim()
+              : undefined;
+          if (extId && bridgeOptions.permissionManager) {
+            await bridgeOptions.permissionManager.enforcePermission(
+              extId,
+              OBOX_PERMISSIONS.PYTHON_EXEC,
+              { target: String(body.filePath ?? '') },
+            );
+          }
           const result = await runPythonFile(
             String(body.filePath ?? ''),
             body as unknown as MainPyRunFileOptions,
@@ -416,6 +476,17 @@ export async function startInternalHostBridge(
         }
         if (method === 'POST' && pathname === '/python/compile-pyd') {
           const body = await readJsonBody(req);
+          const extId =
+            typeof body.extensionId === 'string' && body.extensionId.trim()
+              ? body.extensionId.trim()
+              : undefined;
+          if (extId && bridgeOptions.permissionManager) {
+            await bridgeOptions.permissionManager.enforcePermission(
+              extId,
+              OBOX_PERMISSIONS.PYTHON_EXEC,
+              { target: String(body.sourcePath ?? '') },
+            );
+          }
           const result = await compilePythonToPyd(
             body as unknown as MainPyCompilePydOptions,
             bridgeOptions.app,
@@ -520,6 +591,59 @@ export async function startInternalHostBridge(
           return;
         }
 
+        if (method === 'POST' && pathname === '/permissions/check') {
+          const body = await readJsonBody(req);
+          if (!bridgeOptions.permissionManager) {
+            sendJson(res, 200, { ok: false, granted: false, status: 'denied', mode: 'deny' });
+            return;
+          }
+          const result = bridgeOptions.permissionManager.checkPermission(
+            String(body.extensionId ?? ''),
+            String(body.permission ?? ''),
+          );
+          sendJson(res, 200, { ok: true, ...result });
+          return;
+        }
+        if (method === 'POST' && pathname === '/permissions/request') {
+          const body = await readJsonBody(req);
+          if (!bridgeOptions.permissionManager) {
+            sendJson(res, 200, { ok: false, granted: false, status: 'denied', mode: 'deny' });
+            return;
+          }
+          const result = await bridgeOptions.permissionManager.requestPermission(
+            String(body.extensionId ?? ''),
+            String(body.permission ?? ''),
+            {
+              rationale: typeof body.rationale === 'string' ? body.rationale : undefined,
+              target: typeof body.target === 'string' ? body.target : undefined,
+            },
+          );
+          sendJson(res, 200, { ok: true, ...result });
+          return;
+        }
+        if (method === 'POST' && pathname === '/permissions/register') {
+          const body = await readJsonBody(req);
+          if (!bridgeOptions.permissionManager) {
+            sendJson(res, 200, { ok: false, error: 'Permission manager unavailable' });
+            return;
+          }
+          const def = bridgeOptions.permissionManager.registerPermission(
+            String(body.extensionId ?? ''),
+            {
+              id: String(body.id ?? ''),
+              name: String(body.name ?? ''),
+              nameZh: typeof body.nameZh === 'string' ? body.nameZh : undefined,
+              description: typeof body.description === 'string' ? body.description : undefined,
+              descriptionZh: typeof body.descriptionZh === 'string' ? body.descriptionZh : undefined,
+              group: body.group as PermissionGroup | undefined,
+              risk: body.risk as PermissionRiskLevel | undefined,
+              defaultMode: body.defaultMode as PermissionMode | undefined,
+            },
+          );
+          sendJson(res, 200, { ok: true, definition: def });
+          return;
+        }
+
         sendJson(res, 404, { ok: false, error: `Unknown bridge route: ${method} ${pathname}` });
       } catch (err) {
         sendJson(res, 500, {
@@ -538,6 +662,7 @@ export async function startInternalHostBridge(
       const addr = server.address();
       if (addr && typeof addr === 'object') {
         bridgePort = addr.port;
+        setBlockedInternalBridgePort(addr.port);
         process.env.OBOX_HOST_BRIDGE_URL = `http://127.0.0.1:${addr.port}`;
         process.env.OBOX_HOST_BRIDGE_TOKEN = bridgeToken ?? '';
       }
@@ -557,6 +682,7 @@ export function disposeInternalHostBridge(): void {
     }
     bridgeServer = null;
   }
+  setBlockedInternalBridgePort(0);
   bridgeToken = null;
   extWebNonce = null;
   bridgePort = 0;

@@ -1,4 +1,6 @@
-import type { ChildWindowOpenOptions, LauncherDispatchPayload } from '../types';
+import { OBOX_PERMISSIONS } from '../system/permissionManager';
+import type { ChildWindowOpenOptions, LauncherDispatchPayload, WindowCustomizationPatch } from '../types';
+import { applyWindowCustomization } from '../windows/childWindowManager';
 import { asRecord, type RegisterIpcDeps } from './types';
 
 function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
@@ -149,6 +151,33 @@ function registerMainWindowHandlers(deps: RegisterIpcDeps): void {
     }
     return true;
   });
+
+  ipcMain.handle('window:customize-current', async (event, rawPatch, rawExtensionId) => {
+    const win = targetWindow(event);
+    if (!win || win.isDestroyed()) return false;
+    const patch = asRecord<WindowCustomizationPatch & { extensionId?: string }>(rawPatch);
+    const extId =
+      typeof rawExtensionId === 'string' && rawExtensionId.trim()
+        ? rawExtensionId.trim()
+        : typeof patch.extensionId === 'string' && patch.extensionId.trim()
+          ? patch.extensionId.trim()
+          : undefined;
+    if (extId && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(extId, OBOX_PERMISSIONS.WINDOW_CUSTOMIZE);
+    }
+    applyWindowCustomization(win, patch, (url) => {
+      if (url && deps.nativeImage && url.startsWith('data:image/')) {
+        try {
+          const img = deps.nativeImage.createFromDataURL(url);
+          return img && !img.isEmpty() ? img : undefined;
+        } catch {
+          return undefined;
+        }
+      }
+      return undefined;
+    });
+    return true;
+  });
 }
 
 function registerChildWindowHandlers(deps: RegisterIpcDeps): void {
@@ -165,13 +194,12 @@ function registerChildWindowHandlers(deps: RegisterIpcDeps): void {
   );
   ipcMain.handle('window:update-child', (_event, rawPayload) =>
     childManager.update(
-      asRecord<{
-        id?: string;
-        title?: string;
-        iconDataUrl?: string;
-        alwaysOnTop?: boolean;
-        action?: 'minimize' | 'maximize' | 'unmaximize';
-      }>(rawPayload),
+      asRecord<
+        WindowCustomizationPatch & {
+          id?: string;
+          action?: 'minimize' | 'maximize' | 'unmaximize';
+        }
+      >(rawPayload),
     ),
   );
   ipcMain.handle('window:post-message-child', (_event, rawPayload) => {

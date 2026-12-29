@@ -22,6 +22,8 @@ import type {
   ProgressOptions,
   QuickPickItem,
   QuickPickOptions,
+  RemoteOpenDialogOptions,
+  RemoteOpenDialogResult,
   WindowState,
 } from '../types';
 
@@ -57,6 +59,7 @@ export interface OboxHostBridge {
     options?: QuickPickOptions,
   ) => Promise<T | undefined>;
   showInputBox: (options?: InputBoxOptions) => Promise<string | undefined>;
+  showRemoteOpenDialog: (options?: RemoteOpenDialogOptions) => Promise<RemoteOpenDialogResult>;
   beginProgress: (
     options: ProgressOptions,
     onCancel: () => void,

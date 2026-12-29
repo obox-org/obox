@@ -28,6 +28,49 @@ export interface InstallUserExtensionPayload {
   i18nFiles?: Record<string, string>;
 }
 
+export interface NativeWindowCustomizationPatch {
+  title?: string;
+  iconDataUrl?: string;
+  opacity?: number;
+  backgroundColor?: string;
+  backgroundMaterial?: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed';
+  vibrancy?: string | null;
+  alwaysOnTop?: boolean;
+  alwaysOnTopLevel?:
+    | 'normal'
+    | 'floating'
+    | 'torn-off-menu'
+    | 'modal-panel'
+    | 'main-menu'
+    | 'status'
+    | 'pop-up-menu'
+    | 'screen-saver';
+  resizable?: boolean;
+  movable?: boolean;
+  minimizable?: boolean;
+  maximizable?: boolean;
+  closable?: boolean;
+  skipTaskbar?: boolean;
+  hasShadow?: boolean;
+  contentProtection?: boolean;
+  ignoreMouseEvents?: boolean;
+  ignoreMouseForward?: boolean;
+  minWidth?: number;
+  minHeight?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  width?: number;
+  height?: number;
+  x?: number;
+  y?: number;
+  titleBarOverlay?: { color?: string; symbolColor?: string; height?: number };
+  accentColor?: string;
+  borderColor?: string;
+  cornerRadius?: number;
+  center?: boolean;
+  flashFrame?: boolean;
+}
+
 export interface NativeChildWindowOptions {
   id?: string;
   title?: string;
@@ -35,14 +78,34 @@ export interface NativeChildWindowOptions {
   height?: number;
   minWidth?: number;
   minHeight?: number;
+  maxWidth?: number;
+  maxHeight?: number;
   x?: number;
   y?: number;
   resizable?: boolean;
+  movable?: boolean;
+  minimizable?: boolean;
+  maximizable?: boolean;
+  closable?: boolean;
   alwaysOnTop?: boolean;
+  alwaysOnTopLevel?: NativeWindowCustomizationPatch['alwaysOnTopLevel'];
   modal?: boolean;
   frame?: boolean;
   transparent?: boolean;
   hasShadow?: boolean;
+  roundedCorners?: boolean;
+  opacity?: number;
+  backgroundColor?: string;
+  backgroundMaterial?: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed';
+  vibrancy?: string;
+  titleBarStyle?: 'default' | 'hidden' | 'hiddenInset' | 'customButtonsOnHover';
+  titleBarOverlay?: boolean | { color?: string; symbolColor?: string; height?: number };
+  accentColor?: string;
+  borderColor?: string;
+  cornerRadius?: number;
+  contentProtection?: boolean;
+  ignoreMouseEvents?: boolean;
+  ignoreMouseForward?: boolean;
   skipTaskbar?: boolean;
   url?: string;
   html?: string;
@@ -118,6 +181,13 @@ export interface OboxElectronAPI {
     width?: number;
     height?: number;
   }) => Promise<boolean>;
+  customizeCurrentWindow: (
+    patch: NativeWindowCustomizationPatch,
+    extensionId?: string,
+  ) => Promise<boolean>;
+  onWindowAppearanceChange?: (
+    callback: (payload: { accentColor?: string; borderColor?: string; cornerRadius?: number }) => void,
+  ) => () => void;
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void;
 
   // Native child / standalone independent process window API
@@ -126,13 +196,12 @@ export interface OboxElectronAPI {
   ) => Promise<{ ok: boolean; id: string; reused?: boolean; pid?: number; error?: string }>;
   closeChildWindow: (id: string) => Promise<boolean>;
   focusChildWindow: (id: string) => Promise<boolean>;
-  updateChildWindow: (payload: {
-    id: string;
-    title?: string;
-    iconDataUrl?: string;
-    alwaysOnTop?: boolean;
-    action?: 'minimize' | 'maximize' | 'unmaximize';
-  }) => Promise<boolean>;
+  updateChildWindow: (
+    payload: NativeWindowCustomizationPatch & {
+      id: string;
+      action?: 'minimize' | 'maximize' | 'unmaximize';
+    },
+  ) => Promise<boolean>;
   postMessageToChildWindow: (id: string, message: unknown) => Promise<boolean>;
   listChildWindows: () => Promise<string[]>;
   executeHostCommand: (commandId: string, arg?: unknown) => Promise<unknown>;
@@ -207,6 +276,89 @@ export interface OboxElectronAPI {
   fsReadDirectory: (dirPath: string, extensionId?: string) => Promise<NativeFsDirectoryEntry[]>;
   fsCreateDirectory: (dirPath: string, extensionId?: string) => Promise<boolean>;
   fsDelete: (targetPath: string, recursive?: boolean, extensionId?: string) => Promise<boolean>;
+  fsCopy: (srcPath: string, dstPath: string, extensionId?: string) => Promise<boolean>;
+  fsMove: (srcPath: string, dstPath: string, extensionId?: string) => Promise<boolean>;
+
+  // Remote SSH/SFTP File & Directory Operations
+  sftpConnectTest: (
+    conn: SftpConnectionConfig,
+    extensionId?: string,
+  ) => Promise<SftpConnectTestResult>;
+  sftpListDirectory: (
+    conn: SftpConnectionConfig,
+    remotePath?: string,
+    options?: { showHidden?: boolean },
+    extensionId?: string,
+  ) => Promise<SftpListDirResult>;
+  sftpMakeDirectory: (
+    conn: SftpConnectionConfig,
+    remotePath: string,
+    extensionId?: string,
+  ) => Promise<SftpSimpleResult>;
+  sftpStatPath: (
+    conn: SftpConnectionConfig,
+    remotePath: string,
+    extensionId?: string,
+  ) => Promise<SftpStatResult>;
+
+  // iOS/Android-Style Extension Permission System
+  permissionsListDefinitions: () => Promise<PermissionDefinitionItem[]>;
+  permissionsListAll: (
+    knownExtensionIds?: string[],
+  ) => Promise<ExtensionPermissionSnapshot[]>;
+  permissionsGetExtension: (extensionId: string) => Promise<ExtensionPermissionSnapshot>;
+  permissionsSet: (payload: {
+    extensionId: string;
+    permission: string;
+    mode: PermissionModeValue;
+  }) => Promise<ExtensionPermissionSnapshot | null>;
+  permissionsReset: (extensionId: string) => Promise<ExtensionPermissionSnapshot | null>;
+  permissionsRegister: (payload: {
+    extensionId: string;
+    definition: CustomPermissionRegisterPayload;
+  }) => Promise<{ ok: boolean; definition?: PermissionDefinitionItem; error?: string }>;
+  permissionsSyncManifest: (payload: {
+    extensionId: string;
+    extensionName?: string;
+    runtime?: 'js' | 'rust' | 'python' | 'theme';
+    permissions?: string[];
+    customPermissions?: CustomPermissionRegisterPayload[];
+  }) => Promise<boolean>;
+  permissionsCheck: (payload: {
+    extensionId: string;
+    permission: string;
+  }) => Promise<PermissionCheckOutcome>;
+  permissionsRequest: (payload: {
+    extensionId: string;
+    permission: string;
+    rationale?: string;
+    target?: string;
+  }) => Promise<PermissionRequestOutcome>;
+  permissionsRequestMany: (payload: {
+    extensionId: string;
+    permissions: string[];
+    rationale?: string;
+  }) => Promise<Record<string, PermissionRequestOutcome>>;
+  permissionsShouldShowRationale: (payload: {
+    extensionId: string;
+    permission: string;
+  }) => Promise<boolean>;
+  permissionsGetAuditLog: (extensionId?: string) => Promise<PermissionAuditLogItem[]>;
+  onPermissionsChanged: (
+    callback: (payload: { extensionId?: string; permission?: string }) => void,
+  ) => () => void;
+
+  // Isolated Node.js Extension Sandbox (Main Process)
+  sandboxActivateExtension: (
+    payload: NodeSandboxActivateRequest,
+  ) => Promise<NodeSandboxActivateResult>;
+  sandboxInvokeExtensionCommand: (payload: {
+    extensionId: string;
+    commandId: string;
+    args?: unknown[];
+  }) => Promise<NodeSandboxInvokeResult>;
+  sandboxDeactivateExtension: (extensionId: string) => Promise<boolean>;
+  sandboxListActive: () => Promise<string[]>;
 
   // Extensions & ~/obox directory migration
   getExtensionsDirectory: () => Promise<string>;
@@ -1278,6 +1430,161 @@ export interface TrayMenuCommandEvent {
   command: string;
   args?: unknown[];
   extensionId?: string;
+}
+
+export interface SftpConnectionConfig {
+  host: string;
+  port?: number;
+  username: string;
+  authType?: 'password' | 'privateKey';
+  password?: string;
+  privateKey?: string;
+  privateKeyContent?: string;
+  privateKeyPath?: string;
+  passphrase?: string;
+  timeoutSec?: number;
+  timeoutMs?: number;
+}
+
+export interface RemoteFsEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  isSymlink: boolean;
+  size: number;
+  mtime: number;
+  permissions: string;
+  extension?: string;
+  mode?: number;
+}
+
+export interface SftpConnectTestResult {
+  ok: boolean;
+  homeDir?: string;
+  banner?: string;
+  serverBanner?: string;
+  error?: string;
+}
+
+export interface SftpListDirResult {
+  ok: boolean;
+  path?: string;
+  cwd?: string;
+  homeDir?: string;
+  parent?: string | null;
+  entries: RemoteFsEntry[];
+  error?: string;
+}
+
+export interface SftpStatResult {
+  ok: boolean;
+  entry?: RemoteFsEntry;
+  error?: string;
+}
+
+export interface SftpSimpleResult {
+  ok: boolean;
+  path?: string;
+  error?: string;
+}
+
+export type PermissionModeValue = 'allow_always' | 'allow_while_using' | 'allow_once' | 'ask' | 'deny';
+export type PermissionGrantStatusValue = 'granted' | 'denied' | 'prompt';
+export type PermissionRiskValue = 'low' | 'medium' | 'high' | 'critical';
+export type PermissionGroupValue = 'filesystem' | 'network' | 'compute' | 'system' | 'window' | 'custom';
+
+export interface PermissionDefinitionItem {
+  id: string;
+  name: string;
+  nameZh: string;
+  description: string;
+  descriptionZh: string;
+  group: PermissionGroupValue;
+  risk: PermissionRiskValue;
+  defaultMode: PermissionModeValue;
+  builtIn: boolean;
+  ownerExtensionId?: string;
+}
+
+export interface CustomPermissionRegisterPayload {
+  id: string;
+  name: string;
+  nameZh?: string;
+  description?: string;
+  descriptionZh?: string;
+  group?: PermissionGroupValue;
+  risk?: PermissionRiskValue;
+  defaultMode?: PermissionModeValue;
+}
+
+export interface EffectivePermissionEntryItem {
+  mode: PermissionModeValue;
+  status: PermissionGrantStatusValue;
+  declared: boolean;
+  lastRequestedAt?: number;
+  lastTarget?: string;
+  deniedCount: number;
+}
+
+export interface ExtensionPermissionSnapshot {
+  extensionId: string;
+  extensionName?: string;
+  runtime?: 'js' | 'rust' | 'python' | 'theme';
+  isSystem: boolean;
+  declaredPermissions: string[];
+  persistedModes: Record<string, PermissionModeValue>;
+  sessionModes: Record<string, PermissionModeValue>;
+  effective: Record<string, EffectivePermissionEntryItem>;
+}
+
+export interface PermissionCheckOutcome {
+  permission: string;
+  status: PermissionGrantStatusValue;
+  mode: PermissionModeValue;
+  granted: boolean;
+  implicit?: boolean;
+  rationale?: string;
+}
+
+export interface PermissionRequestOutcome extends PermissionCheckOutcome {
+  prompted: boolean;
+  decision?: 'allow_always' | 'allow_while_using' | 'allow_once' | 'deny';
+}
+
+export interface PermissionAuditLogItem {
+  id: string;
+  timestamp: number;
+  extensionId: string;
+  permission: string;
+  action: 'check' | 'request' | 'enforce' | 'set' | 'reset' | 'register';
+  allowed: boolean;
+  mode: PermissionModeValue;
+  prompted?: boolean;
+  target?: string;
+  reason?: string;
+}
+
+export interface NodeSandboxActivateRequest {
+  extensionId: string;
+  extensionName: string;
+  extensionDir?: string;
+  sourceCode: string;
+  locale?: string;
+  version?: string;
+  isSystem?: boolean;
+}
+
+export interface NodeSandboxActivateResult {
+  ok: boolean;
+  extensionId: string;
+  registeredCommands: string[];
+  error?: string;
+}
+
+export interface NodeSandboxInvokeResult {
+  ok: boolean;
+  result?: unknown;
+  error?: string;
 }
 
 declare global {

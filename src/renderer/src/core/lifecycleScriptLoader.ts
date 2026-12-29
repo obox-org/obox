@@ -49,23 +49,75 @@ export function loadExtensionLifecycleScript(
 
   const normalized = normalizeLifecycleSource(source);
   const wrapped = `"use strict";\n${normalized}\n//# sourceURL=obox-extension://${encodeURIComponent(extensionId)}/${scriptPath}`;
+  const isSystemExt = extensionId.endsWith('.obox');
 
-  const factory = new Function(
-    'exports',
-    'require',
-    'module',
-    'obox',
-    'context',
-    wrapped,
-  ) as (
-    exports: Record<string, unknown>,
-    require: (id: string) => unknown,
-    module: { exports: Record<string, unknown> },
-    obox: OboxAPI,
-    context: ExtensionContext,
-  ) => void;
+  if (isSystemExt) {
+    const factory = new Function(
+      'exports',
+      'require',
+      'module',
+      'obox',
+      'context',
+      wrapped,
+    ) as (
+      exports: Record<string, unknown>,
+      require: (id: string) => unknown,
+      module: { exports: Record<string, unknown> },
+      obox: OboxAPI,
+      context: ExtensionContext,
+    ) => void;
 
-  factory(moduleObj.exports, scopedRequire, moduleObj, oboxApi, context);
+    factory(moduleObj.exports, scopedRequire, moduleObj, oboxApi, context);
+  } else {
+    // Hardened fallback for browser preview when Electron Main's node:vm sandbox is unavailable:
+    // shadow host DOM, storage, IPC bridge, and raw network globals so untrusted scripts must use obox APIs.
+    const safeFactory = new Function(
+      'exports',
+      'require',
+      'module',
+      'obox',
+      'context',
+      'window',
+      'document',
+      'globalThis',
+      'self',
+      'parent',
+      'top',
+      'electronAPI',
+      'localStorage',
+      'sessionStorage',
+      'indexedDB',
+      'fetch',
+      'XMLHttpRequest',
+      'WebSocket',
+      'Function',
+      'eval',
+      wrapped,
+    ) as (...args: unknown[]) => void;
+
+    safeFactory(
+      moduleObj.exports,
+      scopedRequire,
+      moduleObj,
+      oboxApi,
+      context,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    );
+  }
 
   const exported = (moduleObj.exports ?? {}) as Partial<ExtensionActivationModule> & {
     default?: Partial<ExtensionActivationModule>;

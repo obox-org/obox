@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { InputBoxRequest, ProgressNotificationItem, QuickPickRequest } from '../api/types';
 import { useWorkbench } from '../core/ExtensionHost';
 import { WorkbenchIcon } from '../core/iconRegistry';
+import { RemoteFilePickerModal } from './RemoteFilePickerModal';
 
 function QuickPickOverlay({
   request,
@@ -269,6 +270,9 @@ export function OboxApiOverlays() {
     resolveQuickPick,
     inputBoxRequest,
     resolveInputBox,
+    remotePickerRequest,
+    resolveRemotePicker,
+    electronBridge,
     progressItems,
     locale,
   } = useWorkbench();
@@ -289,6 +293,21 @@ export function OboxApiOverlays() {
           request={inputBoxRequest}
           isZh={isZh}
           onResolve={resolveInputBox}
+        />
+      )}
+      {remotePickerRequest && (
+        <RemoteFilePickerModal
+          options={remotePickerRequest.options}
+          extensionId={remotePickerRequest.options.extensionId}
+          onResolve={(res) =>
+            resolveRemotePicker(
+              res ?? {
+                canceled: true,
+                paths: [],
+                entries: [],
+              },
+            )
+          }
         />
       )}
       {progressItems.length > 0 && <ProgressStackOverlay items={progressItems} />}

@@ -142,7 +142,15 @@ export default function MyToolApp({ close }: MicroAppProps) {
 | `closeWindow(windowId)` | 关闭指定 ID 的新窗体。 |
 | `onDidOpenWindow` / `onDidCloseWindow` | 监听新窗体的创建与关闭事件。 |
 
-`OboxWindowHandle` 句柄方法：`close()`、`focus()`、`minimize()`、`maximize()`、`setTitle(title)`、`setAlwaysOnTop(flag)`、`postMessage(message)`、`onDidClose`。
+`OboxWindowHandle` 句柄方法：`close()`、`focus()`、`minimize()`、`maximize()`、`center()`、`setTitle(title)`、`setAlwaysOnTop(flag, level?)`、`setOpacity(opacity)`、`flashFrame(flag)`、`customize(patch)`、`postMessage(message)`、`onDidClose`。
+
+#### 个性化窗口定制与远程 SSH/SFTP 选择器（新增）
+
+| API | 说明 |
+| :--- | :--- |
+| `customizeCurrentWindow(patch: WindowCustomizationOptions)` | 动态修改当前扩展窗体外观与行为：`opacity`、`backgroundColor`、`backgroundMaterial`（`none` / `mica` / `acrylic` / `tabbed`）、`vibrancy`、`roundedCorners`、`hasShadow`、`titleBarStyle`、`titleBarOverlay`、`accentColor`、`borderColor`、`cornerRadius`、`alwaysOnTopLevel`、`contentProtection`、`skipTaskbar`、`movable`、`minimizable`、`maximizable`、`closable`、`maxWidth`、`maxHeight`、`ignoreMouseEvents`、`ignoreMouseForward`（受 `obox.permission.WINDOW_CUSTOMIZE` 权限保护）。 |
+| `showRemoteOpenDialog(options: RemoteOpenDialogOptions)` | 打开模拟 Windows 资源管理器的 **SSH/SFTP 远程文件选择器**（支持密码/私钥认证、面包屑路径、前进/后退、隐藏文件、搜索过滤、排序、新建远程目录及单选/多选；受 `obox.permission.SSH_SFTP` 权限保护）。 |
+| `showRemoteDirectoryDialog(options: RemoteDirectoryDialogOptions)` | 打开模拟 Windows 资源管理器的 **SSH/SFTP 远程目录选择器**。 |
 
 #### 与 VS Code 对齐的交互与 UI API
 
@@ -166,8 +174,25 @@ export default function MyToolApp({ close }: MicroAppProps) {
 | :--- | :--- |
 | `getConfiguration(section?)` | 返回 `WorkspaceConfiguration`（`get`、`has`、`inspect`、`update`），读写全局或扩展自定义配置项。 |
 | `onDidChangeConfiguration` | 监听配置变更事件（提供 `e.affectsConfiguration(section)`）。 |
-| `fs` | 异步文件系统接口（兼容 `string` 与 `Uri`）：`readFile`、`writeFile`、`stat`、`readDirectory`、`createDirectory`、`delete`。**受主进程目录隔离与按次授权保护**：扩展默认仅可直接操作自身扩展目录（含 `storage/`、`data/`）与专属存储目录（`~/obox/storage/{extensionId}`）；访问或修改范围外的任何路径（或删除扩展根目录本身）**每次都会弹出交互式授权对话框**，绝不缓存授权状态。JS/TS、HTML/Vite 沙箱、Rust 与 Python 四个运行时均统一执行。 |
+| `fs` | 异步文件系统接口（底层由 Rust N-API `AsyncTask` 非阻塞加速，兼容 `string` 与 `Uri`）：`readFile`、`writeFile`、`stat`、`readDirectory`、`createDirectory`、`copy`、`move`、`delete`。**受主进程目录隔离与权限体系保护**：扩展默认仅可直接操作自身扩展目录（含 `storage/`、`data/`）与专属存储目录（`~/obox/storage/{extensionId}`）而无需弹窗；访问或修改范围外的任何路径须经 `obox.permission.FS_READ` / `FS_WRITE` 授权。 |
 | `extensionsPath` / `userExtensionsPath` | 获取当前系统扩展目录与用户扩展目录 (`~/obox/extensions`) 路径。 |
+
+### 2.3.1 `obox.permissions`（仿 iOS / Android 运行时权限注册与申请）
+
+| API | 说明 |
+| :--- | :--- |
+| `registerPermission(def)` | 仿 Android 动态注册自定义权限（不可覆盖内置 15 项 `OBOX_PERMISSIONS` 或其他扩展注册的权限，默认模式强制收敛至 `ask`/`deny`）。 |
+| `checkPermission(permission)` | 查询指定权限当前状态（`status`、`mode`、`granted`、`implicit`）。 |
+| `requestPermission(permission, rationale?)` | 向用户发起单项权限弹窗申请（支持「始终允许 / 仅本次使用允许 / 仅本次允许 / 拒绝」）。 |
+| `requestPermissions(permissions[], rationale?)` | 一次性批量申请多项权限，返回 `{ allGranted, results }`。 |
+| `shouldShowRequestPermissionRationale(permission)` | 判断是否应先向用户解释权限用途。 |
+| `getGrantedPermissions()` | 返回当前扩展已获授的权限 ID 列表。 |
+| `listDefinitions()` | 返回所有内置与自定义权限定义。 |
+
+### 2.3.2 `@obox/api` 内置可复用 UI 组件库
+
+所有遵循 `/DESIGN.md` 规范的 React 扩展可直接从 `@obox/api` 导入 19 个内置语义化组件（自动适配浅色、深色与 Liquid Glass 主题）：
+`OboxButton`、`OboxInput`、`OboxSearchInput`、`OboxSelect`、`OboxSwitch`、`OboxCheckbox`、`OboxModal`、`OboxTabs`、`OboxPanel`、`OboxStatCard`、`OboxEmptyState`、`OboxBanner`、`OboxStatusTag`、`OboxBreadcrumb`、`OboxDataTable`、`OboxTreeView`、`OboxSplitPane`、`OboxToolbar`、`OboxSpinner`。
 
 ### 2.4 `obox.extensions`
 

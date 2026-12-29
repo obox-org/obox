@@ -11,6 +11,9 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 
+import type { PermissionManager } from './permissionManager';
+import { OBOX_PERMISSIONS } from './permissionManager';
+
 export interface ProxyConfig {
   enabled: boolean;
   url: string;
@@ -25,7 +28,10 @@ export interface NetFetchOptions {
   timeoutMs?: number;
   responseType?: 'text' | 'json' | 'base64';
   maxRedirects?: number;
+  maxResponseBytes?: number;
   proxyOverride?: Partial<ProxyConfig>;
+  extensionId?: string;
+  permissionManager?: PermissionManager;
 }
 
 export interface NetFetchResponse {
@@ -58,6 +64,94 @@ const DEFAULT_PROXY_CONFIG: ProxyConfig = {
 let activeProxyConfig: ProxyConfig = { ...DEFAULT_PROXY_CONFIG };
 
 const ALLOWED_PROXY_PROTOCOLS = new Set(['http:', 'https:', 'socks5:', 'socks5h:']);
+const DEFAULT_MAX_RESPONSE_BYTES = 50 * 1024 * 1024; // 50 MiB response safety ceiling
+let blockedInternalBridgePort = 0;
+
+/** Registers the active loopback internal host bridge port so extensions can never call it via net.fetch. */
+export function setBlockedInternalBridgePort(port: number): void {
+  blockedInternalBridgePort = Number.isInteger(port) && port > 0 ? port : 0;
+}
+
+export function isLoopbackOrPrivateHost(hostname: string): {
+  isLoopback: boolean;
+  isPrivate: boolean;
+  isMetadata: boolean;
+} {
+  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!clean) return { isLoopback: false, isPrivate: false, isMetadata: false };
+
+  if (
+    clean === 'localhost' ||
+    clean.endsWith('.localhost') ||
+    clean === '::1' ||
+    clean === '0:0:0:0:0:0:0:1' ||
+    clean === '0.0.0.0' ||
+    clean === '::'
+  ) {
+    return { isLoopback: true, isPrivate: true, isMetadata: false };
+  }
+
+  // IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1, ::ffff:169.254.169.254)
+  const v4Mapped = clean.startsWith('::ffff:') ? clean.slice('::ffff:'.length) : clean;
+  if (net.isIP(v4Mapped) === 4) {
+    const parts = v4Mapped.split('.').map((n) => Number(n));
+    const [a, b] = parts;
+    if (a === 127 || a === 0) {
+      return { isLoopback: true, isPrivate: true, isMetadata: false };
+    }
+    if (a === 169 && b === 254) {
+      return { isLoopback: false, isPrivate: true, isMetadata: true };
+    }
+    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) {
+      return { isLoopback: false, isPrivate: true, isMetadata: false };
+    }
+    if (a === 100 && b >= 64 && b <= 127) {
+      return { isLoopback: false, isPrivate: true, isMetadata: false };
+    }
+    return { isLoopback: false, isPrivate: false, isMetadata: false };
+  }
+
+  if (net.isIP(clean) === 6) {
+    if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80')) {
+      return { isLoopback: false, isPrivate: true, isMetadata: clean.startsWith('fe80') };
+    }
+  }
+
+  return { isLoopback: false, isPrivate: false, isMetadata: false };
+}
+
+async function assertUrlAllowedForCaller(url: URL, options: NetFetchOptions): Promise<void> {
+  const hostStatus = isLoopbackOrPrivateHost(url.hostname);
+  const effectivePort = Number(url.port) || defaultPortForProtocol(url.protocol);
+
+  // Unconditionally block access to obox's own internal host bridge port
+  if (
+    blockedInternalBridgePort > 0 &&
+    hostStatus.isLoopback &&
+    effectivePort === blockedInternalBridgePort
+  ) {
+    throw new Error('Blocked network request targeting obox internal host bridge port.');
+  }
+
+  // Always block cloud instance metadata endpoints (169.254.x.x / link-local) for extension requests
+  if (options.extensionId && hostStatus.isMetadata) {
+    throw new Error(`Blocked network request to link-local/metadata address: ${url.hostname}`);
+  }
+
+  // Loopback / private LAN destinations require explicit `obox.permission.NET_LOCAL` for extensions
+  if (options.extensionId && hostStatus.isPrivate) {
+    if (!options.permissionManager) {
+      throw new Error(
+        `Blocked extension network access to local/private host "${url.hostname}" without NET_LOCAL permission.`,
+      );
+    }
+    await options.permissionManager.enforcePermission(
+      options.extensionId,
+      OBOX_PERMISSIONS.NET_LOCAL,
+      { target: `${url.hostname}:${effectivePort}` },
+    );
+  }
+}
 
 export function normalizeProxyConfig(input?: Partial<ProxyConfig> | null): ProxyConfig {
   const raw = input ?? {};
@@ -624,9 +718,21 @@ async function executeSingleRequest(
         else resolve(val!);
       };
 
+      const maxBytes = Math.max(
+        1024,
+        Math.min(options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES, 200 * 1024 * 1024),
+      );
       const req = reqModule.request(reqOptions, (res) => {
         const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        let totalBytes = 0;
+        res.on('data', (chunk: Buffer) => {
+          totalBytes += chunk.length;
+          if (totalBytes > maxBytes) {
+            req.destroy(new Error(`Response exceeded maximum allowed size (${maxBytes} bytes)`));
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on('end', () => {
           const headersOut: Record<string, string> = {};
           for (const [hk, hv] of Object.entries(res.headers)) {
@@ -879,6 +985,9 @@ export async function proxiedFetch(
 
   try {
     for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount++) {
+      // Enforce internal bridge & private-network policy on initial URL and EVERY redirect hop
+      await assertUrlAllowedForCaller(currentUrl, options);
+
       const res = await executeSingleRequest(currentUrl, { ...options, method, body }, cfg);
       const location = res.headers['location'];
       if (

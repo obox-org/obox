@@ -520,6 +520,271 @@ impl Task for Sha256FileTask {
 }
 
 #[napi]
+pub fn canonicalize_path_with_tail(target_path: String) -> Result<String> {
+    obox_fs::canonicalize_with_tail(Path::new(&target_path)).map_err(Error::from_reason)
+}
+
+pub struct ReadFileUtf8Task {
+    target_path: String,
+    max_bytes: usize,
+}
+
+impl Task for ReadFileUtf8Task {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        obox_fs::read_file_utf8(Path::new(&self.target_path), self.max_bytes)
+            .map_err(Error::from_reason)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn read_file_utf8_async(
+    target_path: String,
+    max_bytes: Option<u32>,
+) -> AsyncTask<ReadFileUtf8Task> {
+    let limit = max_bytes.map(|v| v as usize).unwrap_or(64 * 1024 * 1024);
+    AsyncTask::new(ReadFileUtf8Task {
+        target_path,
+        max_bytes: limit,
+    })
+}
+
+pub struct ReadFileBytesTask {
+    target_path: String,
+    max_bytes: usize,
+}
+
+impl Task for ReadFileBytesTask {
+    type Output = Vec<u8>;
+    type JsValue = Buffer;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        obox_fs::read_file_bytes(Path::new(&self.target_path), self.max_bytes)
+            .map_err(Error::from_reason)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(Buffer::from(output))
+    }
+}
+
+#[napi]
+pub fn read_file_bytes_async(
+    target_path: String,
+    max_bytes: Option<u32>,
+) -> AsyncTask<ReadFileBytesTask> {
+    let limit = max_bytes.map(|v| v as usize).unwrap_or(64 * 1024 * 1024);
+    AsyncTask::new(ReadFileBytesTask {
+        target_path,
+        max_bytes: limit,
+    })
+}
+
+pub struct WriteBytesAtomicTask {
+    target_path: String,
+    bytes: Vec<u8>,
+}
+
+impl Task for WriteBytesAtomicTask {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        obox_fs::write_file_atomic(Path::new(&self.target_path), &self.bytes)
+            .map_err(Error::from_reason)?;
+        Ok(true)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn write_file_atomic_async(
+    target_path: String,
+    content: String,
+) -> AsyncTask<WriteBytesAtomicTask> {
+    AsyncTask::new(WriteBytesAtomicTask {
+        target_path,
+        bytes: content.into_bytes(),
+    })
+}
+
+#[napi]
+pub fn write_bytes_atomic_async(
+    target_path: String,
+    data: Buffer,
+) -> AsyncTask<WriteBytesAtomicTask> {
+    AsyncTask::new(WriteBytesAtomicTask {
+        target_path,
+        bytes: data.as_ref().to_vec(),
+    })
+}
+
+pub struct StatPathTask {
+    target_path: String,
+}
+
+impl Task for StatPathTask {
+    type Output = obox_fs::FsStatInfo;
+    type JsValue = JsFsStatInfo;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        obox_fs::stat_path(Path::new(&self.target_path)).map_err(Error::from_reason)
+    }
+
+    fn resolve(&mut self, _env: Env, info: Self::Output) -> Result<Self::JsValue> {
+        Ok(JsFsStatInfo {
+            is_file: info.is_file,
+            is_directory: info.is_directory,
+            size: info.size as f64,
+            ctime: info.ctime_ms,
+            mtime: info.mtime_ms,
+        })
+    }
+}
+
+#[napi]
+pub fn stat_path_async(target_path: String) -> AsyncTask<StatPathTask> {
+    AsyncTask::new(StatPathTask { target_path })
+}
+
+pub struct ReadDirEntriesTask {
+    target_path: String,
+}
+
+impl Task for ReadDirEntriesTask {
+    type Output = Vec<obox_fs::FsDirEntry>;
+    type JsValue = Vec<JsFsDirEntry>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        obox_fs::read_dir_entries(Path::new(&self.target_path)).map_err(Error::from_reason)
+    }
+
+    fn resolve(&mut self, _env: Env, entries: Self::Output) -> Result<Self::JsValue> {
+        Ok(entries
+            .into_iter()
+            .map(|e| JsFsDirEntry {
+                name: e.name,
+                entry_type: e.entry_type,
+            })
+            .collect())
+    }
+}
+
+#[napi]
+pub fn read_dir_entries_async(target_path: String) -> AsyncTask<ReadDirEntriesTask> {
+    AsyncTask::new(ReadDirEntriesTask { target_path })
+}
+
+pub struct CreateDirAllTask {
+    target_path: String,
+}
+
+impl Task for CreateDirAllTask {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        obox_fs::create_dir_all(Path::new(&self.target_path)).map_err(Error::from_reason)?;
+        Ok(true)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn create_dir_all_async(target_path: String) -> AsyncTask<CreateDirAllTask> {
+    AsyncTask::new(CreateDirAllTask { target_path })
+}
+
+pub struct RemovePathTask {
+    target_path: String,
+    recursive: bool,
+}
+
+impl Task for RemovePathTask {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        obox_fs::remove_path(Path::new(&self.target_path), self.recursive)
+            .map_err(Error::from_reason)?;
+        Ok(true)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn remove_path_async(target_path: String, recursive: bool) -> AsyncTask<RemovePathTask> {
+    AsyncTask::new(RemovePathTask {
+        target_path,
+        recursive,
+    })
+}
+
+pub struct CopyPathTask {
+    src_path: String,
+    dst_path: String,
+}
+
+impl Task for CopyPathTask {
+    type Output = u64;
+    type JsValue = f64;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        obox_fs::copy_path(Path::new(&self.src_path), Path::new(&self.dst_path))
+            .map_err(Error::from_reason)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output as f64)
+    }
+}
+
+#[napi]
+pub fn copy_path_async(src_path: String, dst_path: String) -> AsyncTask<CopyPathTask> {
+    AsyncTask::new(CopyPathTask { src_path, dst_path })
+}
+
+pub struct MovePathTask {
+    src_path: String,
+    dst_path: String,
+}
+
+impl Task for MovePathTask {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        obox_fs::move_path(Path::new(&self.src_path), Path::new(&self.dst_path))
+            .map_err(Error::from_reason)?;
+        Ok(true)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn move_path_async(src_path: String, dst_path: String) -> AsyncTask<MovePathTask> {
+    AsyncTask::new(MovePathTask { src_path, dst_path })
+}
+
+#[napi]
 pub fn sha256_file_async(target_path: String) -> AsyncTask<Sha256FileTask> {
     AsyncTask::new(Sha256FileTask { target_path })
 }

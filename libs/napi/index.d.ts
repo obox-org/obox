@@ -176,6 +176,17 @@ export interface OboxNativeAddon {
   ): Promise<NativeOixInstallResult>;
   dirStatsAsync(targetPath: string): Promise<NativeDirStats>;
   sha256FileAsync(targetPath: string): Promise<string>;
+  canonicalizePathWithTail?(targetPath: string): string;
+  readFileUtf8Async?(targetPath: string, maxBytes?: number): Promise<string>;
+  readFileBytesAsync?(targetPath: string, maxBytes?: number): Promise<Buffer>;
+  writeFileAtomicAsync?(targetPath: string, content: string): Promise<boolean>;
+  writeBytesAtomicAsync?(targetPath: string, data: Buffer | Uint8Array): Promise<boolean>;
+  statPathAsync?(targetPath: string): Promise<NativeFsStatInfo>;
+  readDirEntriesAsync?(targetPath: string): Promise<NativeFsDirEntry[]>;
+  createDirAllAsync?(targetPath: string): Promise<boolean>;
+  removePathAsync?(targetPath: string, recursive: boolean): Promise<boolean>;
+  copyPathAsync?(srcPath: string, dstPath: string): Promise<number>;
+  movePathAsync?(srcPath: string, dstPath: string): Promise<boolean>;
 
   // Managed Rust Background Task Queue (`obox-tasks`)
   submitBackgroundTask(kind: string, payloadJson?: string): NativeBackgroundTaskSnapshot;

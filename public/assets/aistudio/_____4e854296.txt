@@ -1,0 +1,14 @@
+NGSL 1.2 与 TSL 1.2 托业词表
+按各自原始排名排列。合并表先列 NGSL，再列 TSL。UTF-8 BOM，逗号分列，格内以中文分号分隔义项。Excel 若自动转换 true 和 false，可按文本导入单词列。
+中文和英文分别按词性分列。英文简释以词表配套定义为主，少量缺项和错误另行补写或修正。中英文义项顺序不一一对应。空白表示该来源未列出或未匹配，不代表没有该用法。音标沿用 ECDICT 的记音体系，部分符号已规范化，缺失项另行补写。词形代码 p 过去式、d 过去分词、i 现在分词、3 第三人称单数、s 复数、r 比较级、t 最高级、0 原形、1 变形类型。
+例句按单词匹配，未逐条人工校对，不一定对应首个义项。中文译文空白表示没有匹配到对译。部分繁体译文用 OpenCC 转为简体。标注自编的例句另行撰写。
+来源
+NGSL Project（Browne、Culligan、Phillips） https://www.newgeneralservicelist.com/new-general-service-list
+TSL（Browne、Culligan） https://www.newgeneralservicelist.com/toeic-service-list
+ECDICT https://github.com/skywind3000/ECDICT
+Tatoeba https://downloads.tatoeba.org/exports/  署名见每行末列，英文和中文作者及编号用 / 分隔，句子链接为 https://tatoeba.org/en/sentences/show/ 加编号。许可 https://creativecommons.org/licenses/by/2.0/fr/
+原文件在 data 中，n.csv 和 t.csv 为排名表，n.xlsx 和 t.xlsx 为英文释义，dict.csv 为 ECDICT。
+
+词性列对照（英文· 表示该词性的英文释义）
+n 名词，v 动词，adj 形容词，adv 副词，prep 介词，pron 代词，conj 连词，aux 助动词，art 冠词，num 数词，interj 感叹词，part 小品词，other 其他
+part 表示小品词（particle），如 want to work 中标记不定式的 to。go to school 中的 to 则是介词 prep。

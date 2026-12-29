@@ -306,6 +306,7 @@ export interface OboxAPI {
   readonly debug: import('./debug').OboxDebugAPI;
   readonly native: import('./native').OboxNativeAPI;
   readonly db: import('./db').OboxDbAPI;
+  readonly permissions: import('./permissions').OboxPermissionsAPI;
   readonly StatusBarAlignment: typeof StatusBarAlignment;
   readonly ColorThemeKind: typeof ColorThemeKind;
   readonly ProgressLocation: typeof ProgressLocation;

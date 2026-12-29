@@ -36,6 +36,8 @@ export interface WorkspaceFileSystem {
   ): Promise<Array<{ name: string; type: 'file' | 'directory' | 'symlink' }>>;
   createDirectory(dirPath: PathInput): Promise<void>;
   delete(targetPath: PathInput, options?: { recursive?: boolean }): Promise<void>;
+  copy(sourcePath: PathInput, destinationPath: PathInput): Promise<void>;
+  move(sourcePath: PathInput, destinationPath: PathInput): Promise<void>;
 }
 
 export interface OboxWorkspaceAPI {

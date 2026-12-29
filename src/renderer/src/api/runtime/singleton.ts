@@ -11,6 +11,7 @@ import type {
   OboxL10nAPI,
   OboxNativeAPI,
   OboxNetAPI,
+  OboxPermissionsAPI,
   OboxPythonAPI,
   OboxSearchAPI,
   OboxThemesAPI,
@@ -79,3 +80,4 @@ export const ai: OboxAiAPI = createNamespaceProxy('ai');
 export const debug: OboxDebugAPI = createNamespaceProxy('debug');
 export const native: OboxNativeAPI = createNamespaceProxy('native');
 export const db: OboxDbAPI = createNamespaceProxy('db');
+export const permissions: OboxPermissionsAPI = createNamespaceProxy('permissions');

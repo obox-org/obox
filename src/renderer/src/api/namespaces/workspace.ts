@@ -28,6 +28,20 @@ export function createScopedWorkspaceFs(
     delete: async (targetPath, options) => {
       await electronBridge.fsDelete(resolvePathInput(targetPath), options?.recursive, extensionId);
     },
+    copy: async (sourcePath, destinationPath) => {
+      await electronBridge.fsCopy(
+        resolvePathInput(sourcePath),
+        resolvePathInput(destinationPath),
+        extensionId,
+      );
+    },
+    move: async (sourcePath, destinationPath) => {
+      await electronBridge.fsMove(
+        resolvePathInput(sourcePath),
+        resolvePathInput(destinationPath),
+        extensionId,
+      );
+    },
   };
 }
 

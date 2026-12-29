@@ -6,6 +6,7 @@
 - [iOS 27 拟态玻璃主题 (`theme-ios27-glass`)](https://github.com/obox-org/theme-ios27-glass/releases)
 - [文件搜索 (`file-search`)](https://github.com/obox-org/file-search/releases)
 - [应用查找 (`app-search`)](https://github.com/obox-org/app-search/releases)
+- [SSH/SFTP 远程文件选择器示例 (`remote-sftp-picker`)](https://github.com/obox-org/remote-sftp-picker/releases)
 
 ## 规范与核心架构文档
 
@@ -16,9 +17,10 @@
 | [01. 桌面程序架构设计](./desktop-architecture.md) | 基于 `electron-vite` 的目录分层、无边框自绘标题栏、上中下三段式结构、IPC 安全桥接与微前端宿主机制。 |
 | [02. 扩展式框架设计](./extension-architecture.md) | 开发目录 `{扩展名}` 与安装目录 `{扩展名}.{author}` 命名规范、`author === "obox"` 系统扩展与用户扩展分流规则、五大贡献点与动态加载流水线。 |
 | [03. 国际化 (i18n) 架构设计](./i18n-design.md) | 宿主全局 i18n 引擎与扩展多语言支持方案（内联对象 + `i18n/<locale>.json` `%key%` 占位符解析及沙箱实时同步）。 |
-| [04. 主题系统与设置架构设计](./theme-design.md) | 语义化 CSS 变量令牌体系、Liquid Glass 拟态玻璃主题引擎、Tailwind v4 `.dark` 同步及 `settings.obox` 设置中心（含网络代理、AI 模型、Python `pip` 管理）。 |
-| [05. Extension API 参考手册 (`@obox/api`)](./api-reference.md) | 完整 `obox` 扩展 SDK（`commands`、`window`、`workspace`、`extensions`、`env`、`l10n`、`apps`、`themes`、`net`、`ai`、`python`、`db`、`native`、`search`）及 Rust / Python SDK。 |
+| [04. 主题系统与设置架构设计](./theme-design.md) | 语义化 CSS 变量令牌体系、Liquid Glass 拟态玻璃主题引擎、Tailwind v4 `.dark` 同步及 `settings.obox` 设置中心（含网络代理、AI 模型、安全与权限、Python `pip` 管理）。 |
+| [05. Extension API 参考手册 (`@obox/api`)](./api-reference.md) | 完整 `obox` 扩展 SDK（`commands`、`window`、`workspace`、`permissions`、`extensions`、`env`、`l10n`、`apps`、`themes`、`net`、`ai`、`python`、`db`、`native`、`search`、内置 UI 组件库）及 Rust / Python SDK。 |
 | [06. Python 3.14t / PyO3 与 Matplotlib WebAgg 架构](./python-runtime.md) | `python/3.14t` 内嵌运行时（预装 `numpy`/`pandas`/`matplotlib`/`paramiko`/`pip`）、Rust PyO3 中间件、`pip` 包管理与 Matplotlib WebAgg 原生渲染。 |
+| [07. 安全沙箱、权限体系与运行时边界架构](./security-sandbox-architecture.md) | Node.js `node:vm` 隔离膜沙箱、iOS/Android 运行时权限体系、N-API 与 Python 安全边界分析、Rust N-API 异步文件操作、SSH/SFTP 远程选择器与窗口个性化定制。 |
 
 ## `electron-vite` 标准目录结构
 

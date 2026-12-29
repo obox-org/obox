@@ -5,4 +5,5 @@ export * from './context';
 export * from './debug';
 export * from './db';
 export * from './native';
+export * from './permissions';
 export * from './api';

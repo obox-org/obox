@@ -69,6 +69,40 @@ export interface SaveDialogOptions {
   filters?: Array<{ name: string; extensions: string[] }>;
 }
 
+export interface RemoteOpenDialogOptions {
+  title?: string;
+  mode?: 'file' | 'directory' | 'both';
+  canSelectFiles?: boolean;
+  canSelectFolders?: boolean;
+  canSelectMany?: boolean;
+  defaultPath?: string;
+  initialPath?: string;
+  showHidden?: boolean;
+  filters?: Array<{ name: string; extensions: string[] }>;
+  connection?: Partial<import('../../../../preload/index.d').SftpConnectionConfig>;
+  extensionId?: string;
+}
+
+export type RemoteDirectoryDialogOptions = Omit<RemoteOpenDialogOptions, 'mode'>;
+
+export interface RemoteOpenDialogResult {
+  canceled: boolean;
+  paths: string[];
+  entries: import('../../../../preload/index.d').RemoteFsEntry[];
+  cwd?: string;
+  host?: string;
+  port?: number;
+  username?: string;
+  connection?: {
+    host: string;
+    port: number;
+    username: string;
+  };
+}
+
+export type WindowCustomizationOptions =
+  import('../../../../preload/index.d').NativeWindowCustomizationPatch;
+
 export interface StatusBarItem extends DisposableLike {
   readonly id: string;
   readonly alignment: StatusBarAlignment;
@@ -123,14 +157,34 @@ export interface OpenNewWindowOptions {
   height?: number;
   minWidth?: number;
   minHeight?: number;
+  maxWidth?: number;
+  maxHeight?: number;
   x?: number;
   y?: number;
   resizable?: boolean;
+  movable?: boolean;
+  minimizable?: boolean;
+  maximizable?: boolean;
+  closable?: boolean;
   alwaysOnTop?: boolean;
+  alwaysOnTopLevel?: WindowCustomizationOptions['alwaysOnTopLevel'];
   modal?: boolean;
   frame?: boolean;
   transparent?: boolean;
   hasShadow?: boolean;
+  roundedCorners?: boolean;
+  opacity?: number;
+  backgroundColor?: string;
+  backgroundMaterial?: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed';
+  vibrancy?: string;
+  titleBarStyle?: 'default' | 'hidden' | 'hiddenInset' | 'customButtonsOnHover';
+  titleBarOverlay?: boolean | { color?: string; symbolColor?: string; height?: number };
+  accentColor?: string;
+  borderColor?: string;
+  cornerRadius?: number;
+  contentProtection?: boolean;
+  ignoreMouseEvents?: boolean;
+  ignoreMouseForward?: boolean;
   skipTaskbar?: boolean;
   extensionId?: string;
   appId?: string;
@@ -148,6 +202,13 @@ export interface OboxWindowHandle {
   maximize(): Promise<void>;
   setTitle(title: string): Promise<void>;
   setAlwaysOnTop(flag: boolean): Promise<void>;
+  customize(patch: WindowCustomizationOptions): Promise<boolean>;
+  setOpacity(opacity: number): Promise<boolean>;
+  setBackgroundColor(color: string): Promise<boolean>;
+  setContentProtection(enable: boolean): Promise<boolean>;
+  setIgnoreMouseEvents(ignore: boolean, forward?: boolean): Promise<boolean>;
+  center(): Promise<boolean>;
+  flashFrame(flag: boolean): Promise<boolean>;
   postMessage(message: unknown): Promise<boolean>;
   readonly onDidClose: Event<void>;
 }
@@ -207,6 +268,9 @@ export interface OboxWindowAPI {
 
   showOpenDialog(options?: OpenDialogOptions): Promise<string[] | undefined>;
   showSaveDialog(options?: SaveDialogOptions): Promise<string | undefined>;
+  showRemoteOpenDialog(options?: RemoteOpenDialogOptions): Promise<RemoteOpenDialogResult>;
+  showRemoteDirectoryDialog(options?: RemoteDirectoryDialogOptions): Promise<RemoteOpenDialogResult>;
+  customizeCurrentWindow(patch: WindowCustomizationOptions, extensionId?: string): Promise<boolean>;
 
   createStatusBarItem(alignment?: StatusBarAlignment, priority?: number): StatusBarItem;
   createOutputChannel(name: string): OutputChannel;
@@ -259,6 +323,11 @@ export interface QuickPickRequest {
 export interface InputBoxRequest {
   options?: InputBoxOptions;
   resolve: (value: string | undefined) => void;
+}
+
+export interface RemotePickerRequest {
+  options: RemoteOpenDialogOptions;
+  resolve: (result: RemoteOpenDialogResult) => void;
 }
 
 export interface ProgressNotificationItem {

@@ -101,26 +101,27 @@ export function deactivate() {
 | Namespace | Key Methods | Notes |
 | :--- | :--- | :--- |
 | `obox.commands` | `registerCommand`, `executeCommand`, `getCommands` | All commands return `Disposable` on registration. |
-| `obox.window` | `showInformationMessage`, `showWarningMessage`, `showErrorMessage`, `showNotification`, `closeNotification`, `onDidNotificationAction`, `showInputBox`, `showQuickPick`, `openWindow`, `createStatusBarItem`, `createOutputChannel`, `createWebviewPanel` | `showNotification` displays bottom-right desktop reminders in fixed structured format (`title`, `subtitle`, `body`, `tone`, `actions`) OR custom UI (`customHtml`, `width`, `height`). |
-| `obox.workspace` | `getConfiguration(section)`, `fs.readFile/writeFile/stat/readDirectory/createDirectory/delete`, `onDidChangeConfiguration` | Settings sync across windows. **`fs.*` is confined to the extension's own directory & storage**; accessing any outside path prompts user authorization on **every single call** (never cached). |
-| `obox.net` | `fetch(url, options)`, `getProxyConfig()` | **Automatically applies obox Proxy settings** (`http`, `https`, `socks5`, `strictSSL`, `bypassList`). Always prefer `obox.net.fetch` over raw `fetch` for external endpoints. |
-| `obox.ai` | `chat(options)`, `getConfig()`, `listModels()` | **Single-turn only** (no multi-turn history). Supports `prompt`, `systemPrompt`, `images` (base64 data URLs or `{ base64, mediaType }`), `model`, `maxTokens`, `temperature`. Uses configured OpenAI/Anthropic provider & Proxy automatically without exposing raw `apiKey`. |
-| `obox.python` | `exec(code, opts)`, `callFile(opts)`, `runFile(path, opts)`, `compileToPyd(opts)`, `getRuntimeInfo()`, `listPackages()`, `installPackage(spec)`, `matplotlib.renderPng/renderToCanvas/webaggCommand` | Runs in embedded Python 3.14t (`pip`, `paramiko`, `nuitka`, `numpy`, `pandas`, `matplotlib`). Supports calling functions in `.py` or `.pyd`/`.so` modules and compiling `.py` files to `.pyd`/`.so` via Nuitka. |
+| `obox.permissions` | `registerPermission`, `checkPermission`, `requestPermission`, `requestPermissions`, `shouldShowRequestPermissionRationale`, `getGrantedPermissions`, `listDefinitions` | Android/iOS-style runtime permission model (`OBOX_PERMISSIONS` + custom permissions). Users manage per-extension modes in **Settings → Security & Permissions**. |
+| `obox.window` | `showInformationMessage`, `showWarningMessage`, `showErrorMessage`, `showNotification`, `closeNotification`, `onDidNotificationAction`, `showInputBox`, `showQuickPick`, `showRemoteOpenDialog`, `showRemoteDirectoryDialog`, `openWindow`, `customizeCurrentWindow`, `createStatusBarItem`, `createOutputChannel`, `createWebviewPanel` | Supports Windows Explorer-style SSH/SFTP remote file & directory pickers (`SSH_SFTP` perm) and personalized window customization (`opacity`, `backgroundMaterial`, `vibrancy`, `accentColor`, `cornerRadius`, `contentProtection`, `alwaysOnTopLevel`). |
+| `obox.workspace` | `getConfiguration(section)`, `fs.readFile/writeFile/stat/readDirectory/createDirectory/copy/move/delete`, `onDidChangeConfiguration` | Rust N-API async accelerated `fs.*`. **Own extension dir & storage dir require zero prompts**; external paths require `FS_READ`/`FS_WRITE` permission. |
+| `obox.net` | `fetch(url, options)`, `getProxyConfig()` | Proxy-aware & permission-gated (`NET_ACCESS`; loopback/LAN requires `NET_LOCAL`; internal bridge port and `169.254.x.x` metadata always blocked). |
+| `obox.ai` | `chat(options)`, `getConfig()`, `listModels()` | **Single-turn only** (`AI_CHAT` permission). Never exposes raw `apiKey`. |
+| `obox.python` | `exec(code, opts)`, `callFile(opts)`, `runFile(path, opts)`, `compileToPyd(opts)`, `getRuntimeInfo()`, `listPackages()`, `installPackage(spec)`, `matplotlib.renderPng/renderToCanvas/webaggCommand` | Runs in embedded Python 3.14t (`PYTHON_EXEC` / `PYTHON_PIP` permissions). |
 | `obox.db` | `open`, `exec`, `run`, `query`, `get`, `close` | Auto-scoped local SQLite3 database inside `<extensionDir>/data/` (preserved across extension updates). |
 | `obox.search` | `registerSearchProvider`, `getProviders` | Integrates directly into TitleBar Search & Quick Launcher. |
-| `obox.env` | `language`, `platform`, `clipboard`, `openExternal`, `openPath`, `showItemInFolder`, `launchMstsc` | OS & environment helpers. |
+| `obox.env` | `language`, `platform`, `clipboard`, `openExternal`, `openPath`, `showItemInFolder`, `launchMstsc` | OS & environment helpers (clipboard/shell gated by permissions). |
 | `obox.themes` | `getAll`, `getActiveTheme`, `setTheme`, `onDidChangeTheme` | Theme inspection & switching. |
 | `obox.apps` | `getAll`, `open`, `pin`, `unpin` | Launch or pin micro-apps. |
-| `obox.native` | `getInfo`, `tasks.*`, `render.*`, `compute.*` | Rust N-API background tasks, offscreen RGBA rendering & WASM compute. |
+| `obox.native` | `getInfo`, `tasks.*`, `render.*`, `compute.*` | Rust N-API background tasks, offscreen RGBA rendering & WASM compute (`NATIVE_EXEC` permission). |
 | `obox.debug` | `log`, `openDevTools`, `toggleDevTools`, `getProcessMetrics` | Diagnostics & Chrome DevTools control. |
 
-### 4.1 Filesystem Confinement (`obox.workspace.fs`)
-- **Direct (No-Prompt) Scope**: An extension may read/write/create/delete via `obox.workspace.fs` without prompting **only** inside:
+### 4.1 Node.js Sandbox, Permissions & Filesystem Confinement
+- **Node.js `node:vm` Membrane Sandbox**: Third-party JS/TS `extensions.js` runs in Electron Main's isolated VM (`codeGeneration: { strings: false, wasm: false }`) with no `fs`, `net`, `child_process`, `process`, or `.node` addon access. Always use the injected `obox` API.
+- **Manifest Permission Declarations**: Declare required built-in permissions in `manifest.json` (`"permissions": ["obox.permission.SSH_SFTP", "obox.permission.WINDOW_CUSTOMIZE"]`) and optional custom permissions (`"customPermissions": [...]`), or register custom permissions dynamically via `obox.permissions.registerPermission(...)`.
+- **Direct (No-Prompt) Filesystem Scope**: An extension may read/write/create/copy/move/delete via `obox.workspace.fs` without prompting **only** inside:
   1. Its own extension directory (`context.extensionPath`, including `<extensionDir>/storage/` and `<extensionDir>/data/`), and
   2. Its dedicated storage directory (`context.globalStoragePath`, i.e. `~/obox/storage/{extensionId}`).
-- **Per-Operation User Authorization**: Any `workspace.fs` call targeting a path outside those directories (including symlinks pointing outside, `..` traversal, or deleting the extension root itself) triggers an OS modal confirmation dialog asking the user to approve or deny that specific operation. **Authorization is strictly single-use and never cached** — every out-of-scope operation prompts again.
-- **Applies Across All Runtimes**: Enforced uniformly by Electron Main (`fsGuard.ts` & loopback `POST /fs/authorize`) for JS/TS extensions, Sandboxed HTML/Vite micro-apps (`window.obox.workspace.fs`), Rust extensions (`obox-ext-sdk`), and Python extensions (`obox_ext_sdk.py`).
-- **Best Practice**: Always store extension data under `<extensionDir>/storage/` or `<extensionDir>/data/` (or use `obox.db`) so normal operations never interrupt the user with permission dialogs.
+- **External Paths**: Any path outside those two directories (including symlinks pointing outside or sibling-prefix paths) requires `obox.permission.FS_READ` / `obox.permission.FS_WRITE` approval and is enforced uniformly across JS/TS, HTML/Vite, Rust, and Python runtimes.
 
 ### 4.2 Custom Protocol Deep Links (`obox://`)
 External apps, browser bookmarks, desktop notifications, or OS shortcuts can trigger an extension's registered command via:
@@ -134,8 +135,8 @@ Example: `obox://word-memory.chenzhi/study` or `obox://word-memory.chenzhi/lexic
 
 ### Sandboxed HTML & Vite Micro-Apps (`window.obox`)
 Inside `ui/index.html` or Vite-compiled `dist/index.html`, obox injects `window.obox` automatically. Supported namespaces include:
-`window.obox.commands`, `window.obox.window` (including `showNotification`, `closeNotification`, `onDidNotificationAction`, `onDidChangeTheme`), `window.obox.env`, `window.obox.db`, `window.obox.python`, `window.obox.net`, `window.obox.ai`, and `window.obox.workspace` (including `window.obox.workspace.fs.*`, automatically scoped to the host-verified extension ID with per-operation approval for external paths).
-Micro-apps also receive `window.addEventListener('message', ...)` events for `obox:theme`, `obox:i18n`, and `obox:app-activated`.
+`window.obox.commands`, `window.obox.permissions`, `window.obox.window` (including `showRemoteOpenDialog`, `showRemoteDirectoryDialog`, `customizeCurrentWindow`, `showNotification`, `closeNotification`, `onDidNotificationAction`, `onDidChangeTheme`), `window.obox.env`, `window.obox.db`, `window.obox.python`, `window.obox.net`, `window.obox.ai`, and `window.obox.workspace` (including `window.obox.workspace.fs.*` with `copy`/`move`).
+Micro-apps also receive `window.addEventListener('message', ...)` events for `obox:theme`, `obox:i18n`, and `obox:app-activated`. Reference demo repo: `https://github.com/obox-org/remote-sftp-picker`.
 
 ## 5. Packaging as `.oix`
 

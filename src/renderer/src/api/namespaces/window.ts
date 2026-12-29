@@ -146,6 +146,18 @@ export function createWindowNamespace(host: OboxHostBridge) {
       });
       return res.canceled ? undefined : res.filePath;
     },
+    showRemoteOpenDialog: (options) =>
+      host.showRemoteOpenDialog({
+        ...options,
+        mode: options?.mode ?? 'file',
+      }),
+    showRemoteDirectoryDialog: (options) =>
+      host.showRemoteOpenDialog({
+        ...options,
+        mode: 'directory',
+      }),
+    customizeCurrentWindow: (patch, extensionId) =>
+      host.electronBridge.customizeCurrentWindow(patch, extensionId),
     createStatusBarItem: (alignment = StatusBarAlignment.Left, priority = 0) =>
       createManagedStatusBarItem(host, `obox.status.ext.${++statusCounter}`, alignment, priority),
     createOutputChannel,

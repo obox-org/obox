@@ -1,6 +1,7 @@
 import type {
   AiChatRequest,
   CaptureScreenOptions,
+  CustomPermissionRegistration,
   DesktopNotificationOptions,
   InputBoxOptions,
   MplRenderPngOptions,
@@ -10,6 +11,7 @@ import type {
   OboxAPI,
   OpenDialogOptions,
   OpenNewWindowOptions,
+  PermissionRequestOptions,
   PyCallFileOptions,
   PyCompileOixOptions,
   PyCompilePydOptions,
@@ -18,8 +20,11 @@ import type {
   QuickPickItem,
   QuickPickOptions,
   RecordingIndicatorOptions,
+  RemoteDirectoryDialogOptions,
+  RemoteOpenDialogOptions,
   SaveDialogOptions,
   ScreenRegionSelectionOptions,
+  WindowCustomizationOptions,
 } from '../api/types';
 import type { OboxElectronAPI } from '../core/electronBridge';
 import type {
@@ -121,6 +126,18 @@ async function handleWindowRpc(
       return obox.window.showOpenDialog(args[0] as OpenDialogOptions | undefined);
     case 'window.showSaveDialog':
       return obox.window.showSaveDialog(args[0] as SaveDialogOptions | undefined);
+    case 'window.showRemoteOpenDialog': {
+      const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as RemoteOpenDialogOptions;
+      return obox.window.showRemoteOpenDialog({ ...opts, extensionId });
+    }
+    case 'window.showRemoteDirectoryDialog': {
+      const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as RemoteDirectoryDialogOptions;
+      return obox.window.showRemoteDirectoryDialog({ ...opts, extensionId });
+    }
+    case 'window.customizeCurrentWindow': {
+      const patch = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as WindowCustomizationOptions;
+      return obox.window.customizeCurrentWindow(patch, extensionId);
+    }
     default:
       throw new Error(`Unknown obox RPC method: ${method}`);
   }
@@ -251,6 +268,43 @@ export async function dispatchSandboxRpc(
     }
     return handleDbRpc(obox, method, args, extId);
   }
+  if (method.startsWith('permissions.')) {
+    const extId = context?.extensionId?.trim();
+    if (!extId) {
+      throw new Error('Extension identity is required to access obox.permissions.');
+    }
+    switch (method) {
+      case 'permissions.registerPermission':
+        return obox.permissions.registerPermission(
+          (args[0] ?? {}) as CustomPermissionRegistration,
+          extId,
+        );
+      case 'permissions.checkPermission':
+        return obox.permissions.checkPermission(String(args[0] ?? ''), extId);
+      case 'permissions.requestPermission':
+        return obox.permissions.requestPermission(
+          String(args[0] ?? ''),
+          args[1] as PermissionRequestOptions | undefined,
+          extId,
+        );
+      case 'permissions.requestPermissions':
+        return obox.permissions.requestPermissions(
+          Array.isArray(args[0]) ? args[0].map(String) : [],
+          args[1] as { rationale?: string } | undefined,
+          extId,
+        );
+      case 'permissions.shouldShowRequestPermissionRationale':
+        return obox.permissions.shouldShowRequestPermissionRationale(String(args[0] ?? ''), extId);
+      case 'permissions.getGrantedPermissions':
+        return obox.permissions.getGrantedPermissions(extId);
+      case 'permissions.getExtensionPermissions':
+        return obox.permissions.getExtensionPermissions(extId);
+      case 'permissions.listDefinitions':
+        return obox.permissions.listDefinitions();
+      default:
+        throw new Error(`Unknown obox permissions RPC method: ${method}`);
+    }
+  }
   if (method.startsWith('workspace.fs.')) {
     const extId = context?.extensionId?.trim();
     if (!extId) {
@@ -302,6 +356,20 @@ export async function dispatchSandboxRpc(
         }
         return true;
       }
+      case 'workspace.fs.copy':
+        if (bridge) {
+          await bridge.fsCopy(coercePath(args[0]), coercePath(args[1]), extId);
+        } else {
+          await obox.workspace.fs.copy(coercePath(args[0]), coercePath(args[1]));
+        }
+        return true;
+      case 'workspace.fs.move':
+        if (bridge) {
+          await bridge.fsMove(coercePath(args[0]), coercePath(args[1]), extId);
+        } else {
+          await obox.workspace.fs.move(coercePath(args[0]), coercePath(args[1]));
+        }
+        return true;
       default:
         throw new Error(`Unknown obox workspace.fs RPC method: ${method}`);
     }
@@ -381,12 +449,26 @@ export async function dispatchSandboxRpc(
     }
     case 'tray.unregisterMenuItem':
       return obox.tray.unregisterMenuItem(String(args[0] ?? ''));
-    case 'net.fetch':
-      return obox.net.fetch(String(args[0] ?? ''), args[1] as NetFetchOptions | undefined);
+    case 'net.fetch': {
+      const opts = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as NetFetchOptions & {
+        extensionId?: string;
+      };
+      return obox.net.fetch(String(args[0] ?? ''), {
+        ...opts,
+        ...(context?.extensionId ? { extensionId: context.extensionId } : {}),
+      } as NetFetchOptions);
+    }
     case 'net.getProxyConfig':
       return obox.net.getProxyConfig();
-    case 'ai.chat':
-      return obox.ai.chat((args[0] ?? {}) as AiChatRequest);
+    case 'ai.chat': {
+      const req = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as AiChatRequest & {
+        extensionId?: string;
+      };
+      return obox.ai.chat({
+        ...req,
+        ...(context?.extensionId ? { extensionId: context.extensionId } : {}),
+      } as AiChatRequest);
+    }
     case 'ai.getConfig':
       return obox.ai.getConfig();
     case 'ai.listModels':

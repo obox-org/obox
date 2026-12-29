@@ -56,6 +56,19 @@ const api = {
   getWindowBounds: () => ipcRenderer.invoke('window:get-bounds'),
   setWindowBounds: (bounds: { x?: number; y?: number; width?: number; height?: number }) =>
     ipcRenderer.invoke('window:set-bounds', bounds ?? {}),
+  customizeCurrentWindow: (patch: Record<string, unknown>, extensionId?: string) =>
+    ipcRenderer.invoke('window:customize-current', patch ?? {}, extensionId),
+  onWindowAppearanceChange: (
+    callback: (payload: { accentColor?: string; borderColor?: string; cornerRadius?: number }) => void,
+  ) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      if (payload && typeof payload === 'object') {
+        callback(payload as { accentColor?: string; borderColor?: string; cornerRadius?: number });
+      }
+    };
+    ipcRenderer.on('window:appearance-changed', handler);
+    return () => ipcRenderer.removeListener('window:appearance-changed', handler);
+  },
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => {
     const handler = (_event: unknown, maximized: unknown) => callback(Boolean(maximized));
     ipcRenderer.on('window:maximize-changed', handler);
@@ -200,6 +213,80 @@ const api = {
     ipcRenderer.invoke('fs:create-directory', dirPath, extensionId),
   fsDelete: (targetPath: string, recursive?: boolean, extensionId?: string) =>
     ipcRenderer.invoke('fs:delete', targetPath, recursive, extensionId),
+  fsCopy: (srcPath: string, dstPath: string, extensionId?: string) =>
+    ipcRenderer.invoke('fs:copy', srcPath, dstPath, extensionId),
+  fsMove: (srcPath: string, dstPath: string, extensionId?: string) =>
+    ipcRenderer.invoke('fs:move', srcPath, dstPath, extensionId),
+
+  // Remote SSH/SFTP File & Directory Operations
+  sftpConnectTest: (conn: Record<string, unknown>, extensionId?: string) =>
+    ipcRenderer.invoke('sftp:connect-test', conn ?? {}, extensionId),
+  sftpListDirectory: (
+    conn: Record<string, unknown>,
+    remotePath?: string,
+    options?: { showHidden?: boolean },
+    extensionId?: string,
+  ) => ipcRenderer.invoke('sftp:list-dir', conn ?? {}, remotePath ?? '.', options ?? {}, extensionId),
+  sftpMakeDirectory: (conn: Record<string, unknown>, remotePath: string, extensionId?: string) =>
+    ipcRenderer.invoke('sftp:mkdir', conn ?? {}, remotePath, extensionId),
+  sftpStatPath: (conn: Record<string, unknown>, remotePath: string, extensionId?: string) =>
+    ipcRenderer.invoke('sftp:stat', conn ?? {}, remotePath, extensionId),
+
+  // iOS/Android-Style Extension Permission System
+  permissionsListDefinitions: () => ipcRenderer.invoke('permissions:list-definitions'),
+  permissionsListAll: (knownExtensionIds?: string[]) =>
+    ipcRenderer.invoke('permissions:list-all', knownExtensionIds),
+  permissionsGetExtension: (extensionId: string) =>
+    ipcRenderer.invoke('permissions:get-extension', extensionId),
+  permissionsSet: (payload: { extensionId: string; permission: string; mode: string }) =>
+    ipcRenderer.invoke('permissions:set', payload),
+  permissionsReset: (extensionId: string) => ipcRenderer.invoke('permissions:reset', extensionId),
+  permissionsRegister: (payload: {
+    extensionId: string;
+    definition: Record<string, unknown>;
+  }) => ipcRenderer.invoke('permissions:register', payload),
+  permissionsSyncManifest: (payload: Record<string, unknown>) =>
+    ipcRenderer.invoke('permissions:sync-manifest', payload),
+  permissionsCheck: (payload: { extensionId: string; permission: string }) =>
+    ipcRenderer.invoke('permissions:check', payload),
+  permissionsRequest: (payload: {
+    extensionId: string;
+    permission: string;
+    rationale?: string;
+    target?: string;
+  }) => ipcRenderer.invoke('permissions:request', payload),
+  permissionsRequestMany: (payload: {
+    extensionId: string;
+    permissions: string[];
+    rationale?: string;
+  }) => ipcRenderer.invoke('permissions:request-many', payload),
+  permissionsShouldShowRationale: (payload: { extensionId: string; permission: string }) =>
+    ipcRenderer.invoke('permissions:should-show-rationale', payload),
+  permissionsGetAuditLog: (extensionId?: string) =>
+    ipcRenderer.invoke('permissions:get-audit-log', extensionId),
+  onPermissionsChanged: (
+    callback: (payload: { extensionId: string; permissions: Record<string, unknown> }) => void,
+  ) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      if (payload && typeof payload === 'object') {
+        callback(payload as { extensionId: string; permissions: Record<string, unknown> });
+      }
+    };
+    ipcRenderer.on('permissions:changed', handler);
+    return () => ipcRenderer.removeListener('permissions:changed', handler);
+  },
+
+  // Isolated Node.js Extension Sandbox (Main Process)
+  sandboxActivateExtension: (payload: Record<string, unknown>) =>
+    ipcRenderer.invoke('sandbox-ext:activate', payload),
+  sandboxInvokeExtensionCommand: (payload: {
+    extensionId: string;
+    commandId: string;
+    args?: unknown[];
+  }) => ipcRenderer.invoke('sandbox-ext:invoke-command', payload),
+  sandboxDeactivateExtension: (extensionId: string) =>
+    ipcRenderer.invoke('sandbox-ext:deactivate', extensionId),
+  sandboxListActive: () => ipcRenderer.invoke('sandbox-ext:list'),
 
   // Extensions management & ~/obox directory migration
   getExtensionsDirectory: () => ipcRenderer.invoke('extensions:get-directory'),
