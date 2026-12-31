@@ -5,11 +5,11 @@ description: Guide for authoring standalone obox theme extensions (.oix), includ
 
 # obox Theme Extension Skill
 
-Use this skill when creating a standalone color theme or Liquid Glass theme package for obox. Ensure all tokens satisfy root **`/DESIGN.md`** §2 contrast/optical rules; if the theme package also ships a preview or studio micro-app, delegate UI development to **`.agents/skills/obox-frontend-design/SKILL.md`**.
+Use this skill when creating a standalone color theme or Liquid Glass theme package for obox. Ensure all tokens satisfy root **`/DESIGN.md`** §2 contrast/optical rules; if the theme package also ships a preview or studio micro-app, delegate UI development to **`.agents/skills/obox-frontend-design/SKILL.md`**, build it strictly with obox's built-in `<obox-*>` Web Components (no third-party UI kits), and use `obox.workspace.fs.*` / `obox.net.fetch(...)` if any file or network access is needed.
 
 ## 1. Repository & Package Layout
 
-Theme extensions are platform-independent (`runtime: "js"`) and require only 4 lightweight files:
+Theme extensions are strictly platform-independent (`runtime: "js"` — never use Rust/C/C++/Python) and require only 4 lightweight files:
 
 ```text
 theme-my-style/

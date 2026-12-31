@@ -21,18 +21,19 @@ Use this skill alongside `obox-frontend-design` whenever styling React views or 
 2. **Typography & Tabular Data**:
    - UI sans: inherit `var(--wb-font-family)` (defaults to bundled HarmonyOS Sans, or any installed font on the user's current OS).
    - Numeric / code / timestamps / paths: `'JetBrains Mono', monospace` with `font-variant-numeric: tabular-nums`.
-3. **Zero Focus Outlines & Calm Action Banners**:
+3. **Built-in `<obox-*>` Components First & Zero Focus Outlines**:
+   - **Always prefer the 54 built-in `<obox-*>` Web Components** (`<obox-button>`, `<obox-input>`, `<obox-select>`, `<obox-switch>`, `<obox-checkbox>`, `<obox-tabs>`, `<obox-card>`, `<obox-tag>`, `<obox-modal>`, `<obox-alert>`, `<obox-empty>`, `<obox-spin>`, etc.) over raw HTML `<button>`/`<input>`/`<select>`/`<textarea>` elements or external UI libraries.
    - ALL buttons, inputs, and interactive controls MUST set `outline: none` (never allow browser orange/yellow focus outlines).
-   - NEVER use orange/amber-filled buttons with black text (`bg-amber-500 text-neutral-950`); use `--wb-surface-elevated` banners with `--wb-accent` / `--wb-accent-fg` CTAs.
-   - Prefer `OboxSelect` (`@obox/api`) or the built-in `<obox-select>` Web Component over raw native `<select>`.
+   - NEVER use orange/amber-filled buttons with black text (`bg-amber-500 text-neutral-950`); use `<obox-alert>` paired with `<obox-button slot="actions" variant="primary">`.
 4. **Zero-Pill Discipline**:
    - Do NOT wrap every tag, category, version, or status label in rounded pill badges.
-   - Use plain inline metadata separated by `·` in `--wb-text-muted`, reserving subtle rectangular status indicators (`rounded px-2 py-0.5 border` or `<obox-badge>`) for genuinely actionable state (e.g. `Running`, `Error`, `Connected`).
+   - Use plain inline metadata separated by `·` in `--wb-text-muted`, reserving subtle rectangular status indicators (`<obox-tag>` or `<obox-badge>`) for genuinely actionable state (e.g. `Running`, `Error`, `Connected`).
 5. **Single-Elevation Depth**:
    - Use crisp `1px solid var(--wb-border)` boundaries and `divide-y divide-[var(--wb-border)]`.
    - Never nest bordered cards inside bordered cards.
-6. **No Native Browser Dialogs**:
-   - Never call `window.alert()`, `window.confirm()`, `window.prompt()`, or `window.open()`.
+6. **Host APIs Only & No Native Browser Dialogs**:
+   - Never call `window.alert()`, `window.confirm()`, `window.prompt()`, or `window.open()` — use `<obox-modal>`, `<obox-popconfirm>`, `<obox-alert>`, or `window.oboxUI.message`.
+   - Perform all file I/O, storage, and external network calls exclusively via `window.obox.workspace.fs.*`, `window.obox.db.*`, `window.obox.net.fetch(...)`, and `window.obox.ai.chat(...)` (never bypass via raw external `fetch()` or Rust/C/C++/Python file/network scripts).
 
 ## 2. Built-in `<obox-*>` Standard HTML Web Components (54 AntD-Inspired Tags)
 

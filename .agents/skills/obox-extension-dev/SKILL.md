@@ -7,7 +7,22 @@ description: End-to-end guide for developing, structuring, testing, and packagin
 
 Use this skill when creating a new obox extension, adding commands/apps/search providers/settings, calling `@obox/api` (including `net`, `ai`, `python`, `db`), or packaging a `.oix` archive.
 
-> **Frontend UI Delegation (Mandatory)**: Whenever your extension includes a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) to build the interface with **Vite + React** (or Vue/Svelte) into `dist/index.html`.
+> **Frontend UI Delegation (Mandatory)**: Whenever your extension includes a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) and build the interface **primarily with obox's 54 built-in `<obox-*>` Web Components** (`window.oboxUI.tags` + `window.oboxUI.message`).
+
+## 0. Mandatory Policy: Built-in UI, obox Host APIs & Native Language Restrictions
+
+1. **Always Use Built-in `<obox-*>` Components First**:
+   - Use obox's built-in AntD-inspired `<obox-*>` custom elements (`<obox-button>`, `<obox-input>`, `<obox-textarea>`, `<obox-input-number>`, `<obox-select>`, `<obox-switch>`, `<obox-checkbox>`, `<obox-radio-group>`, `<obox-slider>`, `<obox-tabs>`, `<obox-card>`, `<obox-modal>`, `<obox-drawer>`, `<obox-table>`, `<obox-list>`, `<obox-tag>`, `<obox-badge>`, `<obox-alert>`, `<obox-empty>`, `<obox-spin>`, `<obox-progress>`, `<obox-tooltip>`, `<obox-popover>`, `<obox-popconfirm>`, `<obox-dropdown>`, `<obox-collapse>`, `<obox-tree>`, `<obox-date-picker>`, `<obox-upload>`, `<obox-form-item>`, `window.oboxUI.message`, etc.) for **all** standard UI controls, containers, and feedback.
+   - Do **NOT** install third-party UI libraries (`antd`, `element-plus`, `@mui/material`, `naive-ui`, `chakra-ui`, etc.) and do **NOT** hand-roll raw `<button>`, `<input>`, `<select>`, or `<textarea>` when an `<obox-*>` equivalent exists.
+2. **Always Use `obox` Host APIs for File I/O, Network & Storage**:
+   - **File Read/Write & Directory Ops**: Exclusively call `obox.workspace.fs.*` (`readFile`, `writeFile`, `readDirectory`, `createDirectory`, `delete`, `rename`, `copy`, `stat`, `exists`) — already backed by obox's Rust N-API async file engine and `PermissionManager`. Never bypass it with Node `fs`, raw OS syscalls, or native/Python file libraries.
+   - **Structured Persistence**: Exclusively use `obox.db.*` (SQLite3 under `<extensionDir>/storage/obox.db`) or `obox.workspace.fs.*` inside `<extensionDir>/storage/` or `<extensionDir>/data/`.
+   - **Network & AI Requests**: Exclusively call `obox.net.fetch(...)` (proxy-aware, SSRF-protected, permission-gated) and `obox.ai.chat(...)` (single-turn, secret-isolated). Never invoke raw `fetch`, `http`/`https`, `axios`, `libcurl`, `reqwest`, or Python `requests`/`urllib`/`socket` to bypass host policies.
+   - **Dialogs & Remote Files**: Use `obox.window.showOpenDialog`, `showSaveDialog`, `showRemoteOpenDialog`, `showRemoteDirectoryDialog`, `showInformationMessage`, and `showQuickPick` (never `window.alert`/`confirm`/`prompt`).
+3. **Strict Restriction on Rust / C / C++ / Python**:
+   - **Default to `runtime: "js"`** for 95%+ of extensions (utilities, formatters, editors, API clients, file managers, note/DB tools, AI helpers, dashboards).
+   - **Strictly PROHIBITED**: Writing Rust, C, C++, or Python extensions/code (or C/C++ FFI / `.node` addons / `subprocess`) to perform file reading/writing, directory traversal, ZIP/JSON/CSV parsing, HTTP/HTTPS requests, SQLite access, or standard business/UI logic.
+   - **Narrow Exception Only**: `runtime: "rust"` is permitted **only** when JS + `obox.*` genuinely cannot fulfill an OS-level native workload (e.g. NTFS MFT / Spotlight indexers, OS window/audio hooks, heavy SIMD/crypto). `runtime: "python"` is permitted **only** for scientific/data computing stacks (`numpy`, `pandas`, `matplotlib`, `scipy`) that have no JS equivalent. Even within those rare exceptions, **all** file I/O and network operations MUST still delegate to `obox.workspace.fs.*` and `obox.net.fetch(...)` via the SDK host bridge.
 
 ## 1. Identity & Directory Rules
 
@@ -128,8 +143,9 @@ export function deactivate() {
 | `obox.native` | `getInfo`, `tasks.*`, `render.*`, `compute.*` | Rust N-API background tasks, offscreen RGBA rendering & WASM compute (`NATIVE_EXEC` permission). |
 | `obox.debug` | `log`, `openDevTools`, `toggleDevTools`, `getProcessMetrics` | Diagnostics & Chrome DevTools control. |
 
-### 4.1 Node.js Sandbox, Permissions & Filesystem Confinement
-- **Node.js `node:vm` Membrane Sandbox**: Third-party JS/TS `extensions.js` runs in Electron Main's isolated VM (`codeGeneration: { strings: false, wasm: false }`) with no `fs`, `net`, `child_process`, `process`, or `.node` addon access. Always use the injected `obox` API.
+### 4.1 Node.js Sandbox, Host API Mandate & Filesystem Confinement
+- **Node.js `node:vm` Membrane Sandbox**: Third-party JS/TS `extensions.js` runs in Electron Main's isolated VM (`codeGeneration: { strings: false, wasm: false }`) with no `fs`, `net`, `child_process`, `process`, or `.node` addon access. Always use the injected `obox` API (`obox.workspace.fs`, `obox.net.fetch`, `obox.db`, `obox.ai`, `obox.window`, `obox.env`).
+- **No Native Bypass for File/Network Ops**: Never wrap file I/O or HTTP requests in a Rust/C/C++/Python extension or `obox.python.exec(...)` to work around the JS sandbox — `obox.workspace.fs` is already backed by obox's built-in Rust N-API async engine, and `obox.net.fetch` handles all user HTTP/HTTPS/SOCKS5 proxies and permissions centrally.
 - **Manifest Permission Declarations**: Declare required built-in permissions in `manifest.json` (`"permissions": ["obox.permission.SSH_SFTP", "obox.permission.WINDOW_CUSTOMIZE"]`) and optional custom permissions (`"customPermissions": [...]`), or register custom permissions dynamically via `obox.permissions.registerPermission(...)`.
 - **Direct (No-Prompt) Filesystem Scope**: An extension may read/write/create/copy/move/delete via `obox.workspace.fs` without prompting **only** inside:
   1. Its own extension directory (`context.extensionPath`, including `<extensionDir>/storage/` and `<extensionDir>/data/`), and

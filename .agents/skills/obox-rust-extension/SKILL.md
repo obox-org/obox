@@ -5,9 +5,11 @@ description: Guide for building native Rust cdylib extensions (runtime: "rust") 
 
 # obox Rust Native Extension Skill
 
-Use this skill when building high-performance native Rust extensions (`runtime: "rust"`) such as system indexers, search providers, parsers, productivity tools, or native utilities.
-
-> **Frontend UI Delegation (Mandatory)**: Whenever a Rust extension provides a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) to build the frontend with **Vite + React** into `dist/index.html`, communicating with Rust commands via `window.obox.commands.executeCommand(...)`.
+> **STRICT RESTRICTION — When Rust/C/C++ Is Allowed vs. Prohibited**:
+> - **DO NOT use Rust, C, or C++** for normal file reading/writing, directory copy/move/listing, HTTP/HTTPS API calls, JSON/SQLite persistence, or general extension CRUD/UI logic! Use **`runtime: "js"`** with `obox.workspace.fs.*` (already backed by obox's built-in Rust N-API async engine), `obox.net.fetch(...)`, and `obox.db.*` instead.
+> - **Strictly restrict `runtime: "rust"`** to rare, irreplaceable native OS or heavy CPU workloads that JS + `obox.*` genuinely cannot perform (e.g., OS-level NTFS MFT / Spotlight file indexing, SIMD/crypto/compression kernels, or platform system hooks).
+> - **Never embed C/C++ (`cc`, `bindgen`, `extern "C"`, `fopen`, `libcurl`)** or direct Rust file/network crates (`std::fs`, `tokio::fs`, `reqwest`, `ureq`, `hyper`, `std::net`, `std::process::Command`) to bypass obox host APIs. Even inside a justified Rust extension, **ALL file I/O and network operations MUST go through `obox.workspace.fs.*`, `obox.net.fetch(...)`, and `obox.db.*`** via `obox-ext-sdk` so obox's permission manager, confinement, and proxy settings remain enforced.
+> - **Frontend UI Delegation (Mandatory)**: Whenever a Rust extension provides a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) and build the UI with the **54 built-in `<obox-*>` Web Components** first.
 
 ## 1. Crate Configuration (`Cargo.toml`)
 
@@ -57,11 +59,11 @@ fn deactivate() {
 obox_export_extension!(activate, deactivate);
 ```
 
-### Calling Host APIs, Permissions & `obox://` Deep Links from Rust
-- `obox.net.fetch(...)`: Calls host proxy-aware HTTP/HTTPS/SOCKS5 network bridge (`net.fetch` host RPC), gated by `PermissionManager` (`NET_ACCESS` / `NET_LOCAL`, blocking internal bridge port & `169.254.x.x` metadata).
+### Mandatory Host APIs, Permissions & `obox://` Deep Links from Rust
+- `obox.net.fetch(...)` **(Required for ALL network calls)**: Calls host proxy-aware HTTP/HTTPS/SOCKS5 network bridge (`net.fetch` host RPC), gated by `PermissionManager` (`NET_ACCESS` / `NET_LOCAL`, blocking internal bridge port & `169.254.x.x` metadata). **Never** add `reqwest`, `ureq`, `hyper`, `curl`, or raw `std::net` sockets.
+- `obox.workspace.fs.*` **(Required for ALL file I/O)**: All filesystem operations (`read_file`, `write_file`, `stat`, `read_directory`, `create_directory`, `delete`) MUST go through `obox.workspace.fs.*` (guarded by `obox-ext-host` via authenticated loopback `POST /fs/authorize` and strict canonical path confinement). **Never** call `std::fs`, `tokio::fs`, or C/C++ `fopen`/`read`/`write` directly. Paths inside `ctx.extension_path` (including `storage/` & `data/`) and `ctx.global_storage_path` run without prompting; external paths require `FS_READ`/`FS_WRITE` permission. Declare required permissions in `manifest.json` `"permissions"`.
 - `obox.ai.chat(...)`: Calls host single-turn AI chat (`ai.chat` host RPC, gated by `AI_CHAT`) with optional base64 images.
-- `obox.python.matplotlib.render_png(...)`: Invokes embedded Python 3.14t `obox_py.pyd` via `obox-ext-host` (gated by `PYTHON_EXEC`).
-- `obox.workspace.fs.*`: All filesystem operations (`read_file`, `write_file`, `stat`, `read_directory`, `create_directory`, `delete`) are guarded by `obox-ext-host` via authenticated loopback `POST /fs/authorize` (and strict canonical path confinement). Paths inside `ctx.extension_path` (including `storage/` & `data/`) and `ctx.global_storage_path` run without prompting; external paths require `FS_READ`/`FS_WRITE` permission. Declare required permissions in `manifest.json` `"permissions"`.
+- `obox.python.matplotlib.render_png(...)`: Invokes embedded Python 3.14t `obox_py.pyd` via `obox-ext-host` (gated by `PYTHON_EXEC`, only when scientific plotting is genuinely required).
 - `obox://{extensionName}.{author}/{command}`: Commands registered via `obox.commands.register_command(...)` can be invoked directly via OS `obox://` deep links (including suffix matching, e.g. `myExt.study` for `/study`), receiving query params + `__oboxProtocol` in `args`.
 
 ## 3. Manifest Requirements (`manifest.json`)

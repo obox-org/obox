@@ -5,9 +5,11 @@ description: Guide for building native Python extensions (runtime: "python", com
 
 # obox Python Extension Skill
 
-Use this skill when building Python-backed obox extensions (`runtime: "python"`) compiled to `.pyd`/`.so` via Nuitka or invoking obox's embedded Python 3.14t runtime (`pip`, `paramiko`, `numpy`, `pandas`, `matplotlib`).
-
-> **Frontend UI Delegation (Mandatory)**: Whenever a Python extension includes a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) to build the interface with **Vite + React** into `dist/index.html`.
+> **STRICT RESTRICTION — When Python Is Allowed vs. Prohibited**:
+> - **DO NOT use Python** (`runtime: "python"` or `obox.python.*`) for ordinary file reading/writing, directory management, HTTP/HTTPS requests, JSON/SQLite CRUD, or general extension logic! Use **`runtime: "js"`** with `obox.workspace.fs.*`, `obox.net.fetch(...)`, and `obox.db.*` instead.
+> - **Strictly restrict Python** to genuinely irreplaceable scientific/data/charting workloads (`numpy`, `pandas`, `matplotlib`, `pillow`) or advanced `paramiko` SSH automation where obox's built-in `obox.window.showRemoteOpenDialog` / `showRemoteDirectoryDialog` is insufficient.
+> - **Prohibited Direct File/Network I/O & C/C++ Bindings**: Even inside a justified Python extension, **DO NOT** use raw `open()`, `pathlib`, `os`, `shutil`, `requests`, `urllib`, `http.client`, `httpx`, `aiohttp`, `socket`, `subprocess`, or C/C++ FFI (`ctypes`, `cffi`) for file or HTTP/network operations. **ALWAYS** route file I/O, storage, and HTTP calls through `obox.workspace.fs.*`, `obox.db.*`, `obox.net.fetch(...)`, and `obox.ai.chat(...)` via `obox_ext_sdk` so obox's `sys.addaudithook` sandbox, permission model, and proxy settings are respected.
+> - **Frontend UI Delegation (Mandatory)**: Whenever a Python extension includes a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) and build the UI with the **54 built-in `<obox-*>` Web Components** first.
 
 ## 1. Embedded Python 3.14t Environment
 
@@ -46,11 +48,12 @@ def deactivate() -> None:
     pass
 ```
 
-### Host APIs & `obox://` Deep Links in Python SDK
-- `obox.net.fetch(url, options)` — Performs an HTTP/HTTPS request routed automatically through obox's configured proxy (`http://`, `https://`, `socks5://`, `strictSSL`, `bypassList`).
+### Mandatory Host APIs & `obox://` Deep Links in Python SDK
+- `obox.net.fetch(url, options)` **(Required for ALL HTTP/HTTPS calls)** — Routes automatically through obox's configured proxy (`http://`, `https://`, `socks5://`, `strictSSL`, `bypassList`) and `PermissionManager`. **Never** install or call `requests`, `httpx`, `urllib.request`, or raw `socket` for HTTP/API access.
+- `obox.workspace.fs` (`read_file`, `write_file`, `stat`, `read_directory`, `create_directory`, `delete`) **(Required for ALL file I/O)** — Enforces extension directory confinement via authenticated loopback `POST /fs/authorize` (and strict canonical path checking in headless mode). **Never** use raw `open()`, `pathlib`, or `shutil` for user/external files. Direct no-prompt access is limited to `context.extension_path` (including `storage/` & `data/`) and `context.global_storage_path`; accessing any path outside triggers user authorization via `PermissionManager`.
+- `obox.db` — Use obox's host SQLite3 API inside `<extensionDir>/data/` for structured persistence.
 - `obox.ai.chat({"prompt": "...", "images": [...]})` — Invokes single-turn AI chat through the configured OpenAI/Anthropic provider & proxy.
-- `obox.python.list_packages()` / `obox.python.install_package("requests")` — Queries or installs third-party libraries into the embedded Python environment.
-- `obox.workspace.fs` (`read_file`, `write_file`, `stat`, `read_directory`, `create_directory`, `delete`) — Enforces extension directory confinement via authenticated loopback `POST /fs/authorize` (and strict canonical path checking in headless mode). Direct no-prompt access is limited to `context.extension_path` (including `storage/` & `data/`) and `context.global_storage_path`; accessing any path outside triggers a modal user authorization dialog on **every single operation** (never cached).
+- `obox.python.list_packages()` / `obox.python.install_package("scipy")` — Queries or installs genuine scientific/compute packages into the embedded Python environment (never install HTTP/file wrappers when `obox.net` / `obox.workspace.fs` exists).
 - `obox://{extensionName}.{author}/{command}` — Any command registered via `obox.commands.register_command(...)` can be deep-linked from OS URLs, receiving query parameters and `__oboxProtocol` in its argument payload.
 
 ## 3. Compiling to `.pyd` / `.so` with Nuitka

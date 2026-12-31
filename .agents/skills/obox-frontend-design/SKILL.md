@@ -23,14 +23,15 @@ Before writing a single line of CSS or JSX/TSX, enforce every rule from `/DESIGN
    - Caption / metadata: `11px / 400` in `--wb-text-muted` with inline `·` separators (zero pill walls).
    - Metrics, dates, timestamps, versions, counts: `'JetBrains Mono', monospace` with `font-variant-numeric: tabular-nums`.
    - Shortcuts: `<kbd>` with `11px` monospace + `--wb-border-strong` + `--wb-surface-elevated`.
-3. **Exact Component Standards** (`/DESIGN.md` §5):
+3. **Built-in `<obox-*>` Components First & Exact Component Standards** (`/DESIGN.md` §5 & §6.1):
+   - **Maximize Built-in `<obox-*>` Usage**: ALWAYS use obox's 54 built-in AntD-inspired HTML Web Components (`<obox-button>`, `<obox-input>`, `<obox-textarea>`, `<obox-input-number>`, `<obox-select>`, `<obox-switch>`, `<obox-checkbox>`, `<obox-radio-group>`, `<obox-slider>`, `<obox-segmented>`, `<obox-tabs>`, `<obox-card>`, `<obox-tag>`, `<obox-badge>`, `<obox-table>`, `<obox-descriptions>`, `<obox-modal>`, `<obox-drawer>`, `<obox-popconfirm>`, `<obox-alert>`, `<obox-empty>`, `<obox-spin>`, `window.oboxUI.message`, etc.) instead of hand-rolled `<button>`/`<input>`/`<select>`/`<textarea>` controls or third-party UI kits (`antd`, `element-plus`, `@mui/material`, `naive-ui`). Zero extra bundle weight and guaranteed live Dark / Light / Liquid Glass theme & OS font sync.
+   - **Host APIs Only for File & Network Operations**: Perform all file I/O, database persistence, HTTP/HTTPS requests, AI calls, and SSH/SFTP picking via `window.obox.workspace.fs.*`, `window.obox.db.*`, `window.obox.net.fetch(...)`, `window.obox.ai.chat(...)`, and `window.obox.window.*` (or via JS extension commands calling `obox.*`). NEVER use raw browser `fetch()` to external hosts or delegate normal file/network I/O to Rust/C/C++/Python code.
    - Single-elevation depth (`1px solid var(--wb-border)`, NEVER nest bordered cards inside bordered cards, NEVER use thick `border-l-4` left stripes).
    - **Zero Focus Outlines**: ALL buttons, inputs, selects, tabs, and interactive controls MUST enforce `outline: none !important`. Never let Chromium's default orange/yellow focus outline appear.
-   - **Buttons & Restart Banners**: `h-8 px-3 rounded-md text-xs font-medium whitespace-nowrap shrink-0` (Primary `--wb-accent` + `--wb-accent-fg`, Secondary `--wb-surface` + `--wb-border-strong`, Ghost `--wb-surface-hover`, Destructive red tint). Only ONE primary CTA per viewport or dialog. **NEVER** use orange/amber background + black text buttons (`bg-amber-500 text-neutral-950`); restart and notice banners MUST use calm elevated surfaces (`bg-[var(--wb-surface-elevated)] border-[var(--wb-border-strong)]`) paired with `--wb-accent` CTA buttons.
-   - **Connected Dropdowns**: NEVER use raw native `<select>` popups. Use `OboxSelect` (`@obox/api`) or the built-in `<obox-select>` HTML Web Component so the trigger and dropdown panel merge flush into one continuous elevated surface.
+   - **Buttons & Restart Banners**: Only ONE primary CTA (`<obox-button variant="primary">`) per viewport or dialog. **NEVER** use orange/amber background + black text buttons (`bg-amber-500 text-neutral-950`); use `<obox-alert>` paired with `<obox-button slot="actions" variant="primary">`.
+   - **Connected Dropdowns**: NEVER use raw native `<select>` popups. Always use `<obox-select>` so the trigger and dropdown panel merge flush into one continuous elevated surface.
    - **Typography & OS Fonts**: Always inherit `font-family: var(--wb-font-family)` (defaults to bundled HarmonyOS Sans, or any font installed on the user's current OS).
-   - Modals: `rounded-xl border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)]` with header/body/footer + `Escape` and backdrop dismiss.
-   - Four-State Completeness: Every screen MUST handle **Populated**, **Empty** (with primary CTA), **Loading**, and **Error** (inline danger banner with Retry — never `window.alert`/`window.confirm`/`window.prompt`).
+   - Four-State Completeness: Every screen MUST handle **Populated**, **Empty** (`<obox-empty>` with primary CTA), **Loading** (`<obox-spin>` / `<obox-skeleton>`), and **Error** (`<obox-alert tone="error">` with Retry — never `window.alert`/`window.confirm`/`window.prompt`).
 4. **Liquid Glass & Dark/Light Support**:
    - Style elevated panels/sidebars/headers so `:root[data-theme-glass="true"]` automatically activates `backdrop-filter: blur(var(--wb-glass-blur, 24px)) saturate(var(--wb-glass-saturate, 185%))` and top specular highlight `inset 0 1px 0 var(--wb-glass-specular)`.
 5. **Clean User-Facing Copy**: Never expose internal config keys (`foo.bar`), command IDs, or API names in visible labels/descriptions.
@@ -270,10 +271,10 @@ obox automatically registers **54 Ant Design-inspired Shadow DOM HTML Web Compon
 </obox-card>
 ```
 
-### Handling `obox://` Deep-Link Re-Focus, React Events & New `window.obox` APIs
-- **Prefer `<obox-*>` Web Components First**: Use the 54 built-in `<obox-*>` tags across all HTML, React 19 (`onobox-change`, `onobox-input`, `onobox-clear`, `onobox-ok`, `onobox-cancel`), Vue 3, and Svelte frontends so every extension matches the 4 core system extensions automatically. Legacy React wrappers (`OboxButton`, `OboxDataTable`, `OboxTreeView`, `OboxSplitPane`, `VirtualList`, etc.) remain exported from `@obox/api` for specialized host layouts.
+### Handling `obox://` Deep-Link Re-Focus, React Events & Host API Mandate
+- **Mandatory `<obox-*>` First**: Use the 54 built-in `<obox-*>` tags across all HTML, React 19 (`onobox-change`, `onobox-input`, `onobox-clear`, `onobox-ok`, `onobox-cancel`), Vue 3, and Svelte frontends so every extension matches the 4 core system extensions automatically. Do NOT install `antd`, `element-plus`, `mui`, or duplicate raw HTML controls when `<obox-*>` provides the component.
 - **`obox:app-activated` Message**: When an already-open micro-app is re-focused via `obox://{extensionName}.{author}/{command}` or `obox.apps.open(appId)`, obox sends `{ type: 'obox:app-activated', appId }` via `postMessage`. Listen for this event alongside `obox:theme` / `obox:i18n` to consume any pending deep-link route/tab queued by your extension backend without reloading the iframe.
-- **Permissions, Remote SSH/SFTP Pickers & Window Customization**: Sandboxed micro-apps can call `window.obox.permissions.{registerPermission,checkPermission,requestPermission,requestPermissions,getGrantedPermissions}`, `window.obox.window.{showRemoteOpenDialog,showRemoteDirectoryDialog,customizeCurrentWindow}`, and `window.obox.workspace.fs.{readFile,writeFile,stat,readDirectory,createDirectory,copy,move,delete}`. Calls inside your own extension directory (`<extensionDir>`, `storage/`, `data/`) or `~/obox/storage/{extensionId}` succeed silently; external paths and sensitive capabilities follow the iOS/Android permission model. Always handle user denial gracefully with an inline error banner.
+- **Host APIs Only for File, Network, DB & Permissions**: Sandboxed micro-apps MUST call `window.obox.workspace.fs.{readFile,writeFile,stat,readDirectory,createDirectory,copy,move,delete}`, `window.obox.net.fetch(...)`, `window.obox.db.*`, `window.obox.ai.chat(...)`, `window.obox.permissions.{registerPermission,checkPermission,requestPermission,requestPermissions,getGrantedPermissions}`, and `window.obox.window.{showRemoteOpenDialog,showRemoteDirectoryDialog,customizeCurrentWindow}`. Never bypass obox proxy/permissions with direct `fetch()` to external endpoints or custom Rust/C/C++/Python file/network wrappers. Always handle user denial gracefully with `<obox-alert tone="error">`.
 
 ---
 
@@ -355,11 +356,12 @@ html, body, #root {
 
 ## 6. Pre-Delivery Frontend Audit Checklist
 
+- [ ] **Built-in `<obox-*>` First**: All buttons, inputs, textareas, numbers, selects, switches, checkboxes, sliders, tabs, cards, tags, modals, alerts, empty states, and spinners use the 54 built-in `<obox-*>` tags (zero external UI component kits, zero raw `<select>`).
+- [ ] **obox Host APIs Only**: All file I/O uses `window.obox.workspace.fs.*` / `window.obox.db.*` and all network calls use `window.obox.net.fetch(...)` / `window.obox.ai.chat(...)` (no direct external `fetch()` and no Rust/C/C++/Python I/O wrappers).
 - [ ] All colors use `--wb-*` tokens (verified in both Dark, Light, and iOS 27 Liquid Glass themes); zero amber+black CTA buttons.
 - [ ] All interactive controls enforce `outline: none` (zero browser-default orange/yellow focus rings).
-- [ ] All dropdowns use `OboxSelect` or `<obox-select>` (zero visually disconnected native `<select>` controls).
 - [ ] Font inherits `var(--wb-font-family)` (HarmonyOS Sans default / current-OS installed font) and numbers/dates/times use `.wb-mono` (`tabular-nums`).
 - [ ] Single-elevation surfaces only (no nested cards, no `border-l-4` accent bars, no static metadata pill walls).
-- [ ] Populated, Empty, Loading, and inline Error states all implemented; zero `window.alert`/`confirm`/`prompt`.
+- [ ] Populated, Empty (`<obox-empty>`), Loading (`<obox-spin>`/`<obox-skeleton>`), and inline Error (`<obox-alert>`) states all implemented; zero `window.alert`/`confirm`/`prompt`.
 - [ ] Lists `>40` rows are windowed/virtualized; all listeners and timers clean up on unmount.
 - [ ] `tsc --noEmit && vite build` succeeds cleanly with `base: './'` and produces `dist/index.html` + `dist/assets/*`.
