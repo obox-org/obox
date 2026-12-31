@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { strFromU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, unzipSync, zipSync } from 'fflate/browser';
 import type { ElectronModule } from '../types';
 import { compilePythonToPyd, getPythonRuntimeInfo } from './pyRuntime';
 

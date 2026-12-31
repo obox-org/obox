@@ -14,6 +14,14 @@ import { resolve } from 'path';
  */
 export default {
   main: {
+    resolve: {
+      alias: [
+        {
+          find: /^fflate$/,
+          replacement: resolve(__dirname, 'node_modules/fflate/esm/browser.js'),
+        },
+      ],
+    },
     build: {
       target: 'node22',
       sourcemap: false,

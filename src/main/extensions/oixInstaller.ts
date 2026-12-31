@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { strFromU8, unzipSync } from 'fflate';
+import { strFromU8, unzipSync } from 'fflate/browser';
 import { getOboxNativeAddon } from '../native/oboxNative';
 import { sanitizeSegment } from './scanner';
 
