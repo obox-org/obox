@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { getOboxNativeAddon } from '../native/oboxNative';
 import type { ElectronModule, RawScannedExtensionEntry } from '../types';
@@ -33,6 +34,79 @@ export function resolveSystemExtensionsDir(app: ElectronModule['app']): string {
   return installExtensionsDir;
 }
 
+// ============================================================================
+// In-Memory Signature-Keyed Scan Cache + In-Flight Deduplication
+// ============================================================================
+
+interface CachedDirectoryScan {
+  signature: string;
+  entries: RawScannedExtensionEntry[];
+}
+
+const directoryScanCache = new Map<string, CachedDirectoryScan>();
+const inFlightDirectoryScans = new Map<string, Promise<RawScannedExtensionEntry[]>>();
+
+export function invalidateExtensionScanCache(targetDir?: string): void {
+  if (!targetDir) {
+    directoryScanCache.clear();
+    return;
+  }
+  const resolved = path.resolve(targetDir);
+  for (const key of Array.from(directoryScanCache.keys())) {
+    if (key.startsWith(`${resolved}::`)) {
+      directoryScanCache.delete(key);
+    }
+  }
+}
+
+async function safeStat(filePath: string): Promise<fs.Stats | null> {
+  try {
+    return await fsp.stat(filePath);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Computes a fast async directory fingerprint using directory entries and mtimes of
+ * key extension metadata/entrypoint files. Avoids re-reading unchanged extension payloads.
+ */
+async function computeDirectoryScanSignatureAsync(targetDir: string): Promise<string> {
+  let dirents: fs.Dirent[];
+  try {
+    dirents = await fsp.readdir(targetDir, { withFileTypes: true });
+  } catch {
+    return 'missing';
+  }
+
+  const folderNames = dirents
+    .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+    .map((d) => d.name)
+    .sort();
+
+  if (folderNames.length === 0) return 'empty';
+
+  const parts = await Promise.all(
+    folderNames.map(async (folder) => {
+      const extDir = path.join(targetDir, folder);
+      const [m1, m2, js1, js2, dHtml, rHtml, i18nStat] = await Promise.all([
+        safeStat(path.join(extDir, 'manifest.json')),
+        safeStat(path.join(extDir, 'extension.json')),
+        safeStat(path.join(extDir, 'extensions.js')),
+        safeStat(path.join(extDir, 'extension.js')),
+        safeStat(path.join(extDir, 'dist', 'index.html')),
+        safeStat(path.join(extDir, 'index.html')),
+        safeStat(path.join(extDir, 'i18n')),
+      ]);
+      const stamp = (st: fs.Stats | null) =>
+        st ? `${Math.round(st.mtimeMs)}:${st.size}` : '-';
+      return `${folder}|${stamp(m1)}|${stamp(m2)}|${stamp(js1)}|${stamp(js2)}|${stamp(dHtml)}|${stamp(rHtml)}|${stamp(i18nStat)}`;
+    }),
+  );
+
+  return parts.join(';');
+}
+
 // The legacy multi-file TSX app imports two siblings absent from the manifest.
 function withLegacyImports(dir: string, files: Record<string, string>) {
   if (!files['src/MatplotlibStudioApp.tsx']) return files;
@@ -50,6 +124,30 @@ function withLegacyImports(dir: string, files: Record<string, string>) {
   return files;
 }
 
+async function withLegacyImportsAsync(dir: string, files: Record<string, string>) {
+  if (!files['src/MatplotlibStudioApp.tsx']) return files;
+  try {
+    const root = await fsp.realpath(dir);
+    await Promise.all(
+      ['src/chartPresets.ts', 'src/MatplotlibToolbar.tsx'].map(async (key) => {
+        try {
+          const file = await fsp.realpath(path.join(root, key));
+          if (!file.startsWith(root + path.sep)) return;
+          const stat = await fsp.stat(file);
+          if (stat.isFile() && stat.size <= 256 * 1024) {
+            files[key] = await fsp.readFile(file, 'utf8');
+          }
+        } catch {
+          // Ignore missing sibling
+        }
+      }),
+    );
+  } catch {
+    // Incomplete packages fail verification when opened.
+  }
+  return files;
+}
+
 function normalizeNativeScannedEntries(
   entries: RawScannedExtensionEntry[],
 ): RawScannedExtensionEntry[] {
@@ -61,6 +159,169 @@ function normalizeNativeScannedEntries(
       i18nFiles: entry.i18nFiles ?? legacy.i18NFiles ?? {},
     };
   });
+}
+
+async function scanSingleExtensionFolderAsync(
+  targetDir: string,
+  folderName: string,
+  defaultOrigin: 'system' | 'user',
+): Promise<RawScannedExtensionEntry | null> {
+  const extensionDir = path.join(targetDir, folderName);
+  const manifestCandidate = path.join(extensionDir, 'manifest.json');
+  const legacyCandidate = path.join(extensionDir, 'extension.json');
+
+  const manifestStat = await safeStat(manifestCandidate);
+  const manifestPath = manifestStat?.isFile()
+    ? manifestCandidate
+    : (await safeStat(legacyCandidate))?.isFile()
+      ? legacyCandidate
+      : null;
+
+  if (!manifestPath) return null;
+
+  try {
+    const manifestRaw = await fsp.readFile(manifestPath, 'utf-8');
+    const entryFiles: Record<string, string> = {};
+    const i18nFiles: Record<string, string> = {};
+
+    const parsed = JSON.parse(manifestRaw) as {
+      author?: string;
+      runtime?: string;
+      main?: string;
+      contributes?: { apps?: Array<{ entry?: string }> };
+    };
+
+    const author = typeof parsed.author === 'string' ? parsed.author.trim().toLowerCase() : '';
+    const resolvedOrigin: 'system' | 'user' =
+      author === 'obox' ? 'system' : author ? 'user' : defaultOrigin;
+
+    const resolvedExtDir = path.resolve(extensionDir);
+    const readTasks: Promise<void>[] = [];
+
+    for (const appDef of parsed?.contributes?.apps ?? []) {
+      if (typeof appDef.entry === 'string' && appDef.entry.trim()) {
+        const cleanedEntry = appDef.entry
+          .trim()
+          .split(/[?#]/)[0]
+          .replace(/^\.\//, '')
+          .replace(/\/+$/, '');
+        if (!cleanedEntry) continue;
+        const resolvedEntry = path.resolve(resolvedExtDir, cleanedEntry);
+        if (!resolvedEntry.startsWith(`${resolvedExtDir}${path.sep}`)) continue;
+        readTasks.push(
+          (async () => {
+            const st = await safeStat(resolvedEntry);
+            if (!st) return;
+            if (st.isFile()) {
+              entryFiles[cleanedEntry] = await fsp.readFile(resolvedEntry, 'utf-8');
+            } else if (st.isDirectory()) {
+              const dirIndex = path.join(resolvedEntry, 'index.html');
+              const idxStat = await safeStat(dirIndex);
+              if (idxStat?.isFile()) {
+                entryFiles[`${cleanedEntry}/index.html`] = await fsp.readFile(dirIndex, 'utf-8');
+              }
+            }
+          })(),
+        );
+      }
+    }
+
+    const defaultDistIndex = path.join(resolvedExtDir, 'dist', 'index.html');
+    readTasks.push(
+      (async () => {
+        if (entryFiles['dist/index.html']) return;
+        const st = await safeStat(defaultDistIndex);
+        if (st?.isFile()) {
+          entryFiles['dist/index.html'] = await fsp.readFile(defaultDistIndex, 'utf-8');
+        }
+      })(),
+    );
+
+    const defaultIndex = path.join(resolvedExtDir, 'index.html');
+    readTasks.push(
+      (async () => {
+        if (entryFiles['index.html']) return;
+        const st = await safeStat(defaultIndex);
+        if (st?.isFile()) {
+          entryFiles['index.html'] = await fsp.readFile(defaultIndex, 'utf-8');
+        }
+      })(),
+    );
+
+    const runtime = typeof parsed.runtime === 'string' ? parsed.runtime.trim().toLowerCase() : '';
+    if (runtime !== 'rust' && runtime !== 'python') {
+      const jsCandidates: string[] = [];
+      if (typeof parsed.main === 'string' && parsed.main.trim()) {
+        const cleanedMain = parsed.main.trim().replace(/^\.\//, '');
+        if (/\.(js|cjs|mjs)$/i.test(cleanedMain)) {
+          jsCandidates.push(cleanedMain);
+        }
+      }
+      jsCandidates.push('extensions.js', 'extension.js');
+      const uniqueJs = Array.from(new Set(jsCandidates));
+      for (const relJs of uniqueJs) {
+        const resolvedJs = path.resolve(resolvedExtDir, relJs);
+        if (!resolvedJs.startsWith(`${resolvedExtDir}${path.sep}`)) continue;
+        readTasks.push(
+          (async () => {
+            if (entryFiles[relJs]) return;
+            const st = await safeStat(resolvedJs);
+            if (st?.isFile()) {
+              entryFiles[relJs] = await fsp.readFile(resolvedJs, 'utf-8');
+            }
+          })(),
+        );
+      }
+    }
+
+    const i18nDir = path.join(extensionDir, 'i18n');
+    readTasks.push(
+      (async () => {
+        let langFiles: string[];
+        try {
+          langFiles = await fsp.readdir(i18nDir);
+        } catch {
+          return;
+        }
+        await Promise.all(
+          langFiles
+            .filter((f) => f.endsWith('.json'))
+            .map(async (langFile) => {
+              const localeKey = langFile.replace(/\.json$/i, '');
+              try {
+                i18nFiles[localeKey] = await fsp.readFile(path.join(i18nDir, langFile), 'utf-8');
+              } catch {
+                // Ignore unreadable locale file
+              }
+            }),
+        );
+      })(),
+    );
+
+    await Promise.all(readTasks);
+    await withLegacyImportsAsync(extensionDir, entryFiles);
+
+    return {
+      folderName,
+      extensionDir,
+      manifestPath,
+      manifestRaw,
+      entryFiles,
+      i18nFiles,
+      origin: resolvedOrigin,
+    };
+  } catch (err) {
+    return {
+      folderName,
+      extensionDir,
+      manifestPath,
+      manifestRaw: '',
+      entryFiles: {},
+      i18nFiles: {},
+      origin: defaultOrigin,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 export function scanExtensionsDirectoryOnDisk(
@@ -210,23 +471,78 @@ export function scanExtensionsDirectoryOnDisk(
 }
 
 /**
- * Non-blocking extension directory scanner using Rust NAPI `AsyncTask` + Rayon when available.
+ * Non-blocking, mtime-cached, deduplicated extension directory scanner.
+ * Uses Rust NAPI `AsyncTask` + Rayon when available, and parallel `fs.promises` otherwise.
  */
 export async function scanExtensionsDirectoryOnDiskAsync(
   targetDir: string,
   defaultOrigin: 'system' | 'user' = 'system',
+  options?: { bypassCache?: boolean },
 ): Promise<RawScannedExtensionEntry[]> {
-  const native = getOboxNativeAddon();
-  if (native && typeof native.scanExtensionsDirAsync === 'function') {
+  const resolvedDir = path.resolve(targetDir);
+  const cacheKey = `${resolvedDir}::${defaultOrigin}`;
+
+  const inFlight = !options?.bypassCache ? inFlightDirectoryScans.get(cacheKey) : undefined;
+  if (inFlight) return inFlight;
+
+  const task = (async (): Promise<RawScannedExtensionEntry[]> => {
+    const signature = await computeDirectoryScanSignatureAsync(resolvedDir);
+    if (!options?.bypassCache && signature !== 'missing') {
+      const cached = directoryScanCache.get(cacheKey);
+      if (cached && cached.signature === signature) {
+        return cached.entries;
+      }
+    }
+
+    const native = getOboxNativeAddon();
+    if (native && typeof native.scanExtensionsDirAsync === 'function') {
+      try {
+        const nativeEntries = normalizeNativeScannedEntries(
+          await native.scanExtensionsDirAsync(resolvedDir, defaultOrigin),
+        );
+        directoryScanCache.set(cacheKey, { signature, entries: nativeEntries });
+        return nativeEntries;
+      } catch {
+        // Fall back to async JS scanner on unexpected native error
+      }
+    }
+
+    let dirents: fs.Dirent[];
     try {
-      return normalizeNativeScannedEntries(
-        await native.scanExtensionsDirAsync(targetDir, defaultOrigin),
-      );
+      dirents = await fsp.readdir(resolvedDir, { withFileTypes: true });
     } catch {
-      // Fall back to sync/JS scanner on unexpected native error
+      try {
+        await fsp.mkdir(resolvedDir, { recursive: true });
+      } catch {
+        // Ignore mkdir error
+      }
+      directoryScanCache.set(cacheKey, { signature: 'empty', entries: [] });
+      return [];
+    }
+
+    const folders = dirents
+      .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+      .map((d) => d.name);
+
+    const scanned = await Promise.all(
+      folders.map((folderName) =>
+        scanSingleExtensionFolderAsync(resolvedDir, folderName, defaultOrigin),
+      ),
+    );
+    const entries = scanned.filter((item): item is RawScannedExtensionEntry => item !== null);
+    const finalSig = signature === 'missing' ? await computeDirectoryScanSignatureAsync(resolvedDir) : signature;
+    directoryScanCache.set(cacheKey, { signature: finalSig, entries });
+    return entries;
+  })();
+
+  inFlightDirectoryScans.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    if (inFlightDirectoryScans.get(cacheKey) === task) {
+      inFlightDirectoryScans.delete(cacheKey);
     }
   }
-  return scanExtensionsDirectoryOnDisk(targetDir, defaultOrigin);
 }
 
 export function installUserExtensionToDisk(
@@ -301,5 +617,6 @@ export function installUserExtensionToDisk(
     }
   }
 
+  invalidateExtensionScanCache(userExtensionsDir);
   return { ok: true, installedDir: targetDir, folderName: installedFolderName };
 }

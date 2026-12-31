@@ -28,6 +28,7 @@
   --wb-success: #22c55e;
   --wb-warning: #f59e0b;
   --wb-font-size: 14px;
+  --wb-font-family: 'HarmonyOS Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 }
 
 html,
@@ -39,8 +40,12 @@ body,
   padding: 0;
   background-color: var(--wb-bg);
   color: var(--wb-text);
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--wb-font-family);
   font-size: var(--wb-font-size);
+}
+
+.font-sans {
+  font-family: var(--wb-font-family);
 }
 
 html.launcher-window,

@@ -116,6 +116,7 @@ export interface NativeChildWindowOptions {
   themeId?: string;
   glassTint?: string;
   locale?: string;
+  fontFamily?: 'harmonyos' | 'system';
   fontSize?: number;
   iconDataUrl?: string;
 }

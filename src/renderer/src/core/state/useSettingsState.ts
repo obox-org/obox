@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   'workbench.locale': 'zh-CN',
   'workbench.colorTheme': 'obsidian-slate',
   'workbench.glassTint': 'auto',
+  'workbench.fontFamily': 'harmonyos',
   'workbench.fontSize': 14,
   'workbench.statusBar.visible': true,
   'workbench.activityBar.tooltipDelay': 150,
@@ -48,11 +49,16 @@ function loadStoredSettings(): WorkbenchSettings {
     base = { ...DEFAULT_SETTINGS };
   }
 
+  if (base['workbench.fontFamily'] !== 'harmonyos' && base['workbench.fontFamily'] !== 'system') {
+    base['workbench.fontFamily'] = 'harmonyos';
+  }
+
   if (typeof window !== 'undefined' && window.location.hash.startsWith('#window?')) {
     const params = new URLSearchParams(window.location.hash.slice('#window?'.length));
     const theme = params.get('theme');
     const glassTint = params.get('glassTint');
     const locale = params.get('locale');
+    const fontFamily = params.get('fontFamily');
     const fontSize = Number(params.get('fontSize'));
     if (theme) base['workbench.colorTheme'] = theme;
     if (
@@ -68,6 +74,9 @@ function loadStoredSettings(): WorkbenchSettings {
     }
     if (locale === 'zh-CN' || locale === 'en-US' || locale === 'ja-JP') {
       base['workbench.locale'] = locale;
+    }
+    if (fontFamily === 'harmonyos' || fontFamily === 'system') {
+      base['workbench.fontFamily'] = fontFamily;
     }
     if (!Number.isNaN(fontSize) && fontSize >= 11 && fontSize <= 22) {
       base['workbench.fontSize'] = fontSize;

@@ -4,17 +4,38 @@ import { ExtensionContextProvider } from './api/context/ExtensionReactContext';
 import { ActivityBar } from './components/ActivityBar';
 
 const ExtensionDebugPanel = lazy(() => import('./components/ExtensionDebugPanel'));
-import { CommandPalette } from './components/CommandPalette';
-import { NotificationCenterWindow } from './components/NotificationCenterWindow';
-import { OboxApiOverlays } from './components/OboxApiOverlays';
-import { QuickLauncherBar } from './components/QuickLauncherBar';
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+);
+const NotificationCenterWindow = lazy(() =>
+  import('./components/NotificationCenterWindow').then((m) => ({
+    default: m.NotificationCenterWindow,
+  })),
+);
+const OboxApiOverlays = lazy(() =>
+  import('./components/OboxApiOverlays').then((m) => ({ default: m.OboxApiOverlays })),
+);
+const QuickLauncherBar = lazy(() =>
+  import('./components/QuickLauncherBar').then((m) => ({ default: m.QuickLauncherBar })),
+);
+const RecordingFrameWindow = lazy(() =>
+  import('./components/ScreenOverlayWindow').then((m) => ({ default: m.RecordingFrameWindow })),
+);
+const ScreenOverlayWindow = lazy(() =>
+  import('./components/ScreenOverlayWindow').then((m) => ({ default: m.ScreenOverlayWindow })),
+);
+const SystemTrayDock = lazy(() =>
+  import('./components/SystemTrayDock').then((m) => ({ default: m.SystemTrayDock })),
+);
+const TrayContextMenuWindow = lazy(() =>
+  import('./components/TrayContextMenuWindow').then((m) => ({ default: m.TrayContextMenuWindow })),
+);
+const WindowManager = lazy(() =>
+  import('./components/WindowManager').then((m) => ({ default: m.WindowManager })),
+);
 import { SandboxMicroApp } from './components/SandboxMicroApp';
-import { RecordingFrameWindow, ScreenOverlayWindow } from './components/ScreenOverlayWindow';
 import { StatusBar } from './components/StatusBar';
-import { SystemTrayDock } from './components/SystemTrayDock';
 import { TitleBar } from './components/TitleBar';
-import { TrayContextMenuWindow } from './components/TrayContextMenuWindow';
-import { WindowManager } from './components/WindowManager';
 import { WorkbenchProvider, useWorkbench } from './core/ExtensionHost';
 import { usePaletteActions } from './core/hooks/usePaletteActions';
 import { WorkbenchIcon } from './core/iconRegistry';
@@ -44,9 +65,16 @@ function ChildAppWindowShell({
     locale,
     electronBridge,
     getExtensionContext,
+    quickPickRequest,
+    inputBoxRequest,
+    remotePickerRequest,
+    progressItems,
     rt,
     t,
   } = useWorkbench();
+  const hasActiveApiOverlays = Boolean(
+    quickPickRequest || inputBoxRequest || remotePickerRequest || progressItems.length > 0,
+  );
   const entry = registeredApps.find((item) => item.app.id === appId);
   const app = entry?.app;
   const parentExt = entry
@@ -227,7 +255,11 @@ function ChildAppWindowShell({
           </div>
         )}
       </main>
-      {!transparent && <OboxApiOverlays />}
+      {!transparent && hasActiveApiOverlays && (
+        <Suspense fallback={null}>
+          <OboxApiOverlays />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -238,11 +270,22 @@ function OboxWorkbenchShell() {
     registeredViews,
     getExtensionContext,
     debugPanelOpen,
+    commandPaletteOpen,
+    openWindows,
+    customWindows,
+    quickPickRequest,
+    inputBoxRequest,
+    remotePickerRequest,
+    progressItems,
     settings,
     electronBridge,
     toasts,
     dismissToast,
   } = useWorkbench();
+  const hasOpenWindows = openWindows.length > 0 || customWindows.length > 0;
+  const hasActiveApiOverlays = Boolean(
+    quickPickRequest || inputBoxRequest || remotePickerRequest || progressItems.length > 0,
+  );
   const { executePayload } = usePaletteActions();
 
   const [compactPreview, setCompactPreview] = useState(false);
@@ -296,23 +339,43 @@ function OboxWorkbenchShell() {
   }, [electronBridge, executePayload, routeMode.type]);
 
   if (routeMode.type === 'launcher') {
-    return <QuickLauncherBar standalone />;
+    return (
+      <Suspense fallback={null}>
+        <QuickLauncherBar standalone />
+      </Suspense>
+    );
   }
 
   if (routeMode.type === 'notification') {
-    return <NotificationCenterWindow mode="window" />;
+    return (
+      <Suspense fallback={null}>
+        <NotificationCenterWindow mode="window" />
+      </Suspense>
+    );
   }
 
   if (routeMode.type === 'tray-menu') {
-    return <TrayContextMenuWindow />;
+    return (
+      <Suspense fallback={null}>
+        <TrayContextMenuWindow />
+      </Suspense>
+    );
   }
 
   if (routeMode.type === 'screen-overlay') {
-    return <ScreenOverlayWindow />;
+    return (
+      <Suspense fallback={null}>
+        <ScreenOverlayWindow />
+      </Suspense>
+    );
   }
 
   if (routeMode.type === 'record-frame') {
-    return <RecordingFrameWindow />;
+    return (
+      <Suspense fallback={null}>
+        <RecordingFrameWindow />
+      </Suspense>
+    );
   }
 
   if (routeMode.type === 'child') {
@@ -332,24 +395,26 @@ function OboxWorkbenchShell() {
     const showQuickLauncher = Boolean(settings['window.quickLauncher.enabled']) && launcherBarVisible;
     return (
       <div className="h-screen w-screen relative overflow-hidden bg-[var(--wb-bg)] text-[var(--wb-text)] flex flex-col items-center pt-[16vh] px-4">
-        {showQuickLauncher && (
-          <QuickLauncherBar
-            key={launcherFocusKey}
-            standalone={false}
-            onRestoreMain={() => setLauncherOnlyMode(false)}
-            onCloseLauncher={() => setLauncherBarVisible(false)}
-          />
-        )}
+        <Suspense fallback={null}>
+          {showQuickLauncher && (
+            <QuickLauncherBar
+              key={launcherFocusKey}
+              standalone={false}
+              onRestoreMain={() => setLauncherOnlyMode(false)}
+              onCloseLauncher={() => setLauncherBarVisible(false)}
+            />
+          )}
 
-        <SystemTrayDock
-          isMainVisible={false}
-          showQuickLauncherAction={Boolean(settings['window.quickLauncher.enabled'])}
-          onOpenMain={() => setLauncherOnlyMode(false)}
-          onFocusLauncher={() => {
-            setLauncherBarVisible(true);
-            setLauncherFocusKey((k) => k + 1);
-          }}
-        />
+          <SystemTrayDock
+            isMainVisible={false}
+            showQuickLauncherAction={Boolean(settings['window.quickLauncher.enabled'])}
+            onOpenMain={() => setLauncherOnlyMode(false)}
+            onFocusLauncher={() => {
+              setLauncherBarVisible(true);
+              setLauncherFocusKey((k) => k + 1);
+            }}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -415,10 +480,18 @@ function OboxWorkbenchShell() {
       </div>
 
       {/* Independent Floating Windows, Modal Dialogs, and `obox.window.openWindow` Windows */}
-      <WindowManager />
+      {hasOpenWindows && (
+        <Suspense fallback={null}>
+          <WindowManager />
+        </Suspense>
+      )}
 
       {/* Quick Command Palette (Ctrl+K) */}
-      <CommandPalette />
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
+      )}
 
       {/* On-demand Extension Debugger (Ctrl+Shift+D) */}
       {debugPanelOpen && (
@@ -428,7 +501,11 @@ function OboxWorkbenchShell() {
       )}
 
       {/* Interactive API Overlays (QuickPick, InputBox, Progress) */}
-      <OboxApiOverlays />
+      {hasActiveApiOverlays && (
+        <Suspense fallback={null}>
+          <OboxApiOverlays />
+        </Suspense>
+      )}
 
       {/* Workbench Toasts & Actionable Notifications (`obox.window.show*Message`) */}
       {toasts.length > 0 && (
@@ -469,7 +546,11 @@ function OboxWorkbenchShell() {
       )}
 
       {/* Web preview bottom-right desktop notifications overlay */}
-      {!electronBridge.isElectron && <NotificationCenterWindow mode="overlay" />}
+      {!electronBridge.isElectron && (
+        <Suspense fallback={null}>
+          <NotificationCenterWindow mode="overlay" />
+        </Suspense>
+      )}
     </div>
   );
 }

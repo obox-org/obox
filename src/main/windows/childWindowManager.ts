@@ -703,6 +703,9 @@ export function createChildWindowManager(deps: {
         if (opts.themeId) qs.set('theme', opts.themeId);
         if (opts.glassTint) qs.set('glassTint', opts.glassTint);
         if (opts.locale) qs.set('locale', opts.locale);
+        if (opts.fontFamily === 'harmonyos' || opts.fontFamily === 'system') {
+          qs.set('fontFamily', opts.fontFamily);
+        }
         if (typeof opts.fontSize === 'number') qs.set('fontSize', String(opts.fontSize));
         if (opts.transparent) qs.set('transparent', '1');
         if (opts.transparent || opts.frame === false) qs.set('frameless', '1');

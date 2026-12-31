@@ -1,4 +1,34 @@
-import type { GlassTintPreset, LocalizedText, ThemeContribution, ThemeTokens } from './types';
+import type {
+  FontFamilyPreset,
+  GlassTintPreset,
+  LocalizedText,
+  ThemeContribution,
+  ThemeTokens,
+} from './types';
+
+export const HARMONYOS_FONT_STACK =
+  "'HarmonyOS Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif";
+
+export const SYSTEM_FONT_STACK =
+  "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
+
+export interface FontFamilyPresetInfo {
+  id: FontFamilyPreset;
+  css: string;
+}
+
+export const FONT_FAMILY_PRESETS: FontFamilyPresetInfo[] = [
+  { id: 'harmonyos', css: HARMONYOS_FONT_STACK },
+  { id: 'system', css: SYSTEM_FONT_STACK },
+];
+
+export function normalizeFontFamilyPreset(raw: unknown): FontFamilyPreset {
+  return raw === 'system' ? 'system' : 'harmonyos';
+}
+
+export function resolveFontFamilyCss(preset?: FontFamilyPreset): string {
+  return preset === 'system' ? SYSTEM_FONT_STACK : HARMONYOS_FONT_STACK;
+}
 
 export const FALLBACK_THEME: ThemeContribution = {
   id: 'obsidian-slate',
@@ -166,6 +196,7 @@ function resolveAmbientAutoPreset(): Exclude<GlassTintPreset, 'auto'> {
 export interface ApplyThemeOptions {
   glassTint?: GlassTintPreset;
   prefersDark?: boolean;
+  fontFamily?: FontFamilyPreset;
 }
 
 export function resolveEffectiveTheme(
@@ -332,6 +363,9 @@ export function applyThemeToDocument(
   root.style.setProperty('--wb-accent-soft', t.accentSoft);
   root.style.setProperty('--wb-input-bg', t.inputBg);
   root.style.setProperty('--wb-font-size', `${fontSize}px`);
+  const fontPreset = normalizeFontFamilyPreset(options?.fontFamily);
+  root.style.setProperty('--wb-font-family', resolveFontFamilyCss(fontPreset));
+  root.dataset.fontFamily = fontPreset;
 
   root.dataset.themeGlass = payload.glass ? 'true' : 'false';
   root.dataset.themeGlassDynamic = payload.glassDynamic ? 'true' : 'false';

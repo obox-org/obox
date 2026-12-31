@@ -15,6 +15,7 @@ import { resolveAppIcons, type ResolvedAppIcons } from './assets/iconResolver';
 import { createExtensionSqliteManager } from './db/sqliteManager';
 import { createNativeExtensionManager } from './extensions/nativeExtManager';
 import {
+  invalidateExtensionScanCache,
   resolveSystemExtensionsDir,
   scanExtensionsDirectoryOnDiskAsync,
 } from './extensions/scanner';
@@ -177,9 +178,13 @@ function applyLowMemorySwitches(
   cmd.appendSwitch('autoplay-policy', 'no-user-gesture-required');
   if (!enableHardwareAcceleration) {
     cmd.appendSwitch('disable-gpu-shader-disk-cache');
+    cmd.appendSwitch('disable-gpu-program-cache');
     cmd.appendSwitch('disable-webgl');
     cmd.appendSwitch('disable-webgl2');
     cmd.appendSwitch('disable-3d-apis');
+  }
+  if (process.platform === 'linux') {
+    cmd.appendSwitch('disable-dev-shm-usage');
   }
   cmd.appendSwitch('disable-extensions');
   cmd.appendSwitch('disable-background-networking');
@@ -216,7 +221,10 @@ interface MemoryReclaimController {
   dispose: () => void;
 }
 
-function createMemoryReclaimController(electron: ElectronModule): MemoryReclaimController {
+function createMemoryReclaimController(
+  electron: ElectronModule,
+  getMainWindow?: () => ElectronBrowserWindow | null,
+): MemoryReclaimController {
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
   let periodicTimer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
@@ -233,6 +241,25 @@ function createMemoryReclaimController(electron: ElectronModule): MemoryReclaimC
       }
     } catch {
       // Ignore session cache errors during shutdown
+    }
+    try {
+      const mainWin = getMainWindow?.();
+      if (mainWin && !mainWin.isDestroyed() && !mainWin.isVisible()) {
+        const wc = mainWin.webContents as { clearHistory?: () => void };
+        if (typeof wc.clearHistory === 'function') {
+          wc.clearHistory();
+        }
+      }
+    } catch {
+      // Ignore hidden webContents history trim failure
+    }
+    try {
+      const maybeGc = (globalThis as { gc?: () => void }).gc;
+      if (typeof maybeGc === 'function') {
+        maybeGc();
+      }
+    } catch {
+      // Ignore optional V8 gc trigger failure
     }
     try {
       const addon = getOboxNativeAddon();
@@ -459,10 +486,41 @@ async function scanAllExtensionDirs(
   // System directory must strictly yield system extensions (author === "obox");
   // user extensions (e.g. file-search) only load after being installed into ~/obox/extensions.
   const webBaseUrl = getExtensionWebBaseUrl();
-  const attachBaseUrl = <T extends { origin: 'system' | 'user'; folderName: string }>(entry: T) =>
-    webBaseUrl
-      ? { ...entry, entryBaseUrl: `${webBaseUrl}/${entry.origin}/${encodeURIComponent(entry.folderName)}` }
-      : entry;
+  const attachBaseUrl = <
+    T extends {
+      origin: 'system' | 'user';
+      folderName: string;
+      entryFiles?: Record<string, string>;
+    },
+  >(
+    entry: T,
+  ) => {
+    if (!webBaseUrl) return entry;
+    // When served via loopback HTTP, keep only lightweight presence markers ('') for HTML entries
+    // so multi-megabyte HTML bundles are never serialized over IPC or retained in renderer RAM.
+    let compactedEntryFiles = entry.entryFiles;
+    if (entry.entryFiles) {
+      let hasHtml = false;
+      for (const rel of Object.keys(entry.entryFiles)) {
+        if (/\.html?$/i.test(rel)) {
+          hasHtml = true;
+          break;
+        }
+      }
+      if (hasHtml) {
+        const nextFiles: Record<string, string> = {};
+        for (const [rel, content] of Object.entries(entry.entryFiles)) {
+          nextFiles[rel] = /\.html?$/i.test(rel) ? '' : content;
+        }
+        compactedEntryFiles = nextFiles;
+      }
+    }
+    return {
+      ...entry,
+      entryFiles: compactedEntryFiles,
+      entryBaseUrl: `${webBaseUrl}/${entry.origin}/${encodeURIComponent(entry.folderName)}`,
+    };
+  };
   const systemEntries = rawSystemEntries
     .filter((entry) => entry.origin === 'system')
     .map(attachBaseUrl);
@@ -1107,12 +1165,23 @@ export async function bootstrapOboxMain(): Promise<void> {
   });
 
   await app.whenReady();
-  await startInternalHostBridge(app);
 
   let windowPreferences = initialWindowPreferences;
   const systemExtensionsDir = resolveSystemExtensionsDir(app);
   let activeOboxHomeDir = resolveOboxHomeDir(app);
   let activeUserExtensionsDir = path.join(activeOboxHomeDir, 'extensions');
+
+  // Parallelize loopback HTTP host bridge startup with initial extension disk scan warm-up
+  // so scanned extension metadata is already cached in memory before the renderer requests it.
+  const sameStartupExtDir =
+    path.resolve(activeUserExtensionsDir) === path.resolve(systemExtensionsDir);
+  await Promise.all([
+    startInternalHostBridge(app),
+    scanExtensionsDirectoryOnDiskAsync(systemExtensionsDir, 'system').catch(() => []),
+    sameStartupExtDir
+      ? Promise.resolve([])
+      : scanExtensionsDirectoryOnDiskAsync(activeUserExtensionsDir, 'user').catch(() => []),
+  ]);
   let mainBroadcastRef: (channel: string, payload?: unknown) => void = () => {};
   const permissionManager = createPermissionManager({
     dialog,
@@ -1138,7 +1207,7 @@ export async function bootstrapOboxMain(): Promise<void> {
   const collectAllExtensions = () =>
     scanAllExtensionDirs(systemExtensionsDir, activeUserExtensionsDir);
 
-  const memoryReclaim = createMemoryReclaimController(electron);
+  const memoryReclaim = createMemoryReclaimController(electron, () => mainWindow);
 
   const launcherManager = createLauncherWindowManager({
     app,
@@ -1340,9 +1409,15 @@ export async function bootstrapOboxMain(): Promise<void> {
     onMemoryReclaimHint: () => memoryReclaim.schedule(500),
   });
 
+  let deferredWatcherTimer: ReturnType<typeof setTimeout> | null = null;
   const watchExtensionsDir = (dir: string) => {
+    if (deferredWatcherTimer) {
+      clearTimeout(deferredWatcherTimer);
+      deferredWatcherTimer = null;
+    }
     activeWatcher?.close();
     activeWatcher = createDirectoryWatcher(dir, () => {
+      invalidateExtensionScanCache(dir);
       void collectAllExtensions().then((payload) => {
         broadcastToAllWindows('extensions:changed', payload);
       });
@@ -1371,6 +1446,10 @@ export async function bootstrapOboxMain(): Promise<void> {
     disposeInternalHostBridge();
     launcherManager.destroy();
     trayManager.destroy();
+    if (deferredWatcherTimer) {
+      clearTimeout(deferredWatcherTimer);
+      deferredWatcherTimer = null;
+    }
     activeWatcher?.close();
     activeWatcher = null;
   };
@@ -1451,7 +1530,6 @@ export async function bootstrapOboxMain(): Promise<void> {
     });
     mainWindow.on('minimize', () => memoryReclaim.schedule(1000));
     mainWindow.on('hide', () => memoryReclaim.schedule(1000));
-    watchExtensionsDir(activeUserExtensionsDir);
   };
 
   const showMainWindow = () => {
@@ -1639,17 +1717,33 @@ export async function bootstrapOboxMain(): Promise<void> {
     onOpenProtocolUrl: handleIncomingProtocolUrl,
   });
 
-  if (process.platform === 'darwin' && icons.appIconImage && app.dock) {
-    app.dock.setIcon(icons.appIconImage);
-  }
-  try {
-    trayManager.init();
-  } catch (err) {
-    console.error('[obox:tray] Failed to initialize system tray:', err);
-  }
+  // Create & load the main window FIRST to minimize time-to-first-frame, then defer
+  // non-critical background initialization (tray, dock icon, fs watcher, memory sweeper).
   openMainWindow();
-  memoryReclaim.schedule(8000);
-  memoryReclaim.startPeriodicSweep();
+
+  setImmediate(() => {
+    if (isQuitting) return;
+    if (process.platform === 'darwin' && icons.appIconImage && app.dock) {
+      app.dock.setIcon(icons.appIconImage);
+    }
+    try {
+      trayManager.init();
+    } catch (err) {
+      console.error('[obox:tray] Failed to initialize system tray:', err);
+    }
+    memoryReclaim.schedule(8000);
+    memoryReclaim.startPeriodicSweep();
+  });
+
+  deferredWatcherTimer = setTimeout(() => {
+    deferredWatcherTimer = null;
+    if (!isQuitting && !activeWatcher) {
+      watchExtensionsDir(activeUserExtensionsDir);
+    }
+  }, 600);
+  if (typeof (deferredWatcherTimer as { unref?: () => void }).unref === 'function') {
+    (deferredWatcherTimer as { unref: () => void }).unref();
+  }
 
   app.on('second-instance', (_event, rawCommandLine) => {
     if (isQuitting) return;

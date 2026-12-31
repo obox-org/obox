@@ -187,6 +187,7 @@ export function useWindowState(deps: {
               themeId: settings['workbench.colorTheme'],
               glassTint: settings['workbench.glassTint'],
               locale: settings['workbench.locale'],
+              fontFamily: settings['workbench.fontFamily'],
               fontSize: settings['workbench.fontSize'],
               iconDataUrl,
             })

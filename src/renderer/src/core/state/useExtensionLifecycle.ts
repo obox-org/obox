@@ -822,6 +822,7 @@ export function useExtensionLifecycle(deps: {
 }) {
   const { enabledExtensions, electronBridge, settings, oboxRuntime, oboxApi, notify } = deps;
   const activatedRef = useRef(new Map<string, ActivatedExtensionRecord>());
+  const syncedPermissionsRef = useRef(new Map<string, string>());
   const [activatedIds, setActivatedIds] = useState<ReadonlySet<string>>(() => new Set());
   const enabledRef = useRef(enabledExtensions);
   enabledRef.current = enabledExtensions;
@@ -833,6 +834,25 @@ export function useExtensionLifecycle(deps: {
       if (prev.has(extId)) return prev;
       const next = new Set(prev);
       next.add(extId);
+      return next;
+    });
+  }, []);
+
+  const markActivatedBatch = useCallback((extIds: string[]) => {
+    if (extIds.length === 0) return;
+    setActivatedIds((prev) => {
+      let changed = false;
+      for (const id of extIds) {
+        if (!prev.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set(prev);
+      for (const id of extIds) {
+        next.add(id);
+      }
       return next;
     });
   }, []);
@@ -879,7 +899,11 @@ export function useExtensionLifecycle(deps: {
   );
 
   const activateOne = useCallback(
-    async (rec: ExtensionRecord): Promise<boolean> => {
+    async (
+      rec: ExtensionRecord,
+      options?: { deferCommit?: boolean },
+    ): Promise<boolean> => {
+      const deferCommit = Boolean(options?.deferCommit);
       const extId = rec.manifest.id;
       const startedAt = performance.now();
       const existing = activatedRef.current.get(extId);
@@ -918,18 +942,24 @@ export function useExtensionLifecycle(deps: {
         typeof rec.manifest.name === 'string'
           ? rec.manifest.name
           : (rec.manifest.name?.['zh-CN'] ?? rec.manifest.name?.['en-US'] ?? extId);
-      try {
-        await electronBridge.permissionsSyncManifest({
-          extensionId: extId,
-          extensionName: displayExtName,
-          runtime: manifestRuntime,
-          permissions: Array.isArray(rec.manifest.permissions) ? rec.manifest.permissions : [],
-          customPermissions: Array.isArray(rec.manifest.customPermissions)
-            ? rec.manifest.customPermissions
-            : [],
-        });
-      } catch {
-        // Non-fatal in preview mode
+      const manifestPerms = Array.isArray(rec.manifest.permissions) ? rec.manifest.permissions : [];
+      const manifestCustomPerms = Array.isArray(rec.manifest.customPermissions)
+        ? rec.manifest.customPermissions
+        : [];
+      const permFingerprint = `${rec.manifest.version}:${manifestRuntime}:${manifestPerms.join(',')}:${manifestCustomPerms.map((p) => p.id).join(',')}`;
+      if (syncedPermissionsRef.current.get(extId) !== permFingerprint) {
+        try {
+          await electronBridge.permissionsSyncManifest({
+            extensionId: extId,
+            extensionName: displayExtName,
+            runtime: manifestRuntime,
+            permissions: manifestPerms,
+            customPermissions: manifestCustomPerms,
+          });
+          syncedPermissionsRef.current.set(extId, permFingerprint);
+        } catch {
+          // Non-fatal in preview mode
+        }
       }
 
       const runtime = rec.manifest.runtime;
@@ -1022,7 +1052,9 @@ export function useExtensionLifecycle(deps: {
           record.activated = true;
           record.activationMs = Number((performance.now() - startedAt).toFixed(2));
           record.lastError = undefined;
-          markActivated(extId);
+          if (!deferCommit) {
+            markActivated(extId);
+          }
           oboxApi.debug.log(
             extId,
             'info',
@@ -1033,7 +1065,9 @@ export function useExtensionLifecycle(deps: {
             },
             record.activationMs,
           );
-          oboxRuntime.fireExtensionsChanged();
+          if (!deferCommit) {
+            oboxRuntime.fireExtensionsChanged();
+          }
           return true;
         } catch (err) {
           return failActivation(
@@ -1087,7 +1121,9 @@ export function useExtensionLifecycle(deps: {
           record.activated = true;
           record.activationMs = Number((performance.now() - startedAt).toFixed(2));
           record.lastError = undefined;
-          markActivated(extId);
+          if (!deferCommit) {
+            markActivated(extId);
+          }
           oboxApi.debug.log(
             extId,
             'info',
@@ -1095,7 +1131,9 @@ export function useExtensionLifecycle(deps: {
             { commands: outcome.registeredCommands?.length ?? 0 },
             record.activationMs,
           );
-          oboxRuntime.fireExtensionsChanged();
+          if (!deferCommit) {
+            oboxRuntime.fireExtensionsChanged();
+          }
           return true;
         } catch (err) {
           return failActivation(
@@ -1190,7 +1228,9 @@ export function useExtensionLifecycle(deps: {
         record.activated = true;
         record.activationMs = Number((performance.now() - startedAt).toFixed(2));
         record.lastError = undefined;
-        markActivated(extId);
+        if (!deferCommit) {
+          markActivated(extId);
+        }
         oboxApi.debug.log(
           extId,
           'info',
@@ -1198,7 +1238,9 @@ export function useExtensionLifecycle(deps: {
           { subscriptions: ctx.subscriptions.length },
           record.activationMs,
         );
-        oboxRuntime.fireExtensionsChanged();
+        if (!deferCommit) {
+          oboxRuntime.fireExtensionsChanged();
+        }
         return true;
       } catch (err) {
         return failActivation(
@@ -1214,15 +1256,61 @@ export function useExtensionLifecycle(deps: {
 
     for (const extId of Array.from(activatedRef.current.keys())) {
       if (!enabledIds.has(extId)) {
+        syncedPermissionsRef.current.delete(extId);
         void deactivateOne(extId);
       }
     }
 
-    for (const rec of enabledExtensions) {
-      if (activatedRef.current.get(rec.manifest.id)?.attempted) continue;
-      void activateOne(rec);
-    }
-  }, [activateOne, deactivateOne, enabledExtensions]);
+    const pending = enabledExtensions.filter(
+      (rec) => !activatedRef.current.get(rec.manifest.id)?.attempted,
+    );
+    if (pending.length === 0) return;
+
+    const systemPending = pending.filter((rec) => Boolean(rec.manifest.locked || rec.manifest.system));
+    const userPending = pending.filter((rec) => !rec.manifest.locked && !rec.manifest.system);
+    let cancelled = false;
+
+    const activateBatch = async (batch: ExtensionRecord[]) => {
+      if (batch.length === 0) return;
+      const results = await Promise.all(
+        batch.map(async (rec) => {
+          const ok = await activateOne(rec, { deferCommit: true });
+          return ok ? rec.manifest.id : null;
+        }),
+      );
+      const succeeded = results.filter((id): id is string => id !== null);
+      if (succeeded.length > 0) {
+        markActivatedBatch(succeeded);
+        oboxRuntime.fireExtensionsChanged();
+      }
+    };
+
+    void (async () => {
+      // Phase 1: Prioritize locked/system extensions so the workbench shell & built-in views paint first.
+      if (systemPending.length > 0) {
+        await activateBatch(systemPending);
+      }
+      if (cancelled || userPending.length === 0) return;
+
+      // Yield one macrotask so Phase 1 UI commits cleanly before user extensions start activating.
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      if (cancelled) return;
+
+      // Phase 2: Activate user extensions in bounded batches (concurrency = 3) to avoid CPU/IPC spikes.
+      const USER_ACTIVATION_BATCH_SIZE = 3;
+      for (let i = 0; i < userPending.length; i += USER_ACTIVATION_BATCH_SIZE) {
+        if (cancelled) return;
+        const chunk = userPending.slice(i, i + USER_ACTIVATION_BATCH_SIZE);
+        await activateBatch(chunk);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activateOne, deactivateOne, enabledExtensions, markActivatedBatch, oboxRuntime]);
 
   useEffect(() => {
     return () => {

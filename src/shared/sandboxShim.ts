@@ -85,6 +85,12 @@ export const SANDBOX_OBOX_SHIM = `<script>
         root.style.colorScheme = msg.themeType;
       }
     }
+    if (typeof msg.fontFamilyCss === 'string' && msg.fontFamilyCss) {
+      root.style.setProperty('--wb-font-family', msg.fontFamilyCss);
+    }
+    if (typeof msg.fontSize === 'number' && isFinite(msg.fontSize)) {
+      root.style.setProperty('--wb-font-size', msg.fontSize + 'px');
+    }
     if (msg.themeId) root.setAttribute('data-theme-id', String(msg.themeId));
     if (msg.glass) root.setAttribute('data-glass', 'true');
     else root.removeAttribute('data-glass');

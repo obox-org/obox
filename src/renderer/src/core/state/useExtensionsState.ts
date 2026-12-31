@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ExtensionScanResponse, OboxElectronAPI } from '../electronBridge';
-import { parseOixBuffer } from '../oixParser';
 import {
   parseExtensionManifest,
   parseScannedExtensions,
@@ -86,8 +85,9 @@ export function useExtensionsState(deps: {
   t: (key: string, params?: Record<string, string | number>) => string;
   rt: (value: LocalizedText) => string;
   notify: (message: string, tone?: WorkbenchToast['tone']) => void;
+  skipScan?: boolean;
 }) {
-  const { electronBridge, locale, t, rt, notify } = deps;
+  const { electronBridge, locale, t, rt, notify, skipScan = false } = deps;
   const [extFlags, setExtFlags] = useState<PersistedExtFlags>(loadStoredExtFlags);
   const [oixManifests, setOixManifests] = useState<ExtensionManifest[]>(() =>
     electronBridge.isElectron ? [] : loadStoredOixManifests(),
@@ -152,42 +152,54 @@ export function useExtensionsState(deps: {
       if (response.userDirectory) setUserExtensionsDirectory(response.userDirectory);
       const { manifests: rawManifests, diagnostics } = parseScannedExtensions(response.entries);
 
-      // In a dedicated micro-app window (#window?appId=...), drop inlineHtml and lifecycleScript
-      // for unrelated extensions so each child window only keeps its own micro-app payload in RAM.
+      // Trim extension payloads in auxiliary windows so each renderer retains only what it needs:
+      // - #notification / #tray-menu only need installed themes (drop scripts, apps, commands, etc.)
+      // - #window?appId=... only keeps the target micro-app + themes.
       const hash = typeof window === 'undefined' ? '' : window.location.hash;
+      const isThemeOnlyWindow = hash === '#notification' || hash === '#tray-menu';
       const targetAppId = hash.startsWith('#window?')
         ? new URLSearchParams(hash.slice('#window?'.length)).get('appId')
         : null;
-      const manifests = targetAppId
-        ? rawManifests.map((manifest) => {
-            const matchesApp = Boolean(
-              manifest.contributes?.apps?.some((app) => app.id === targetAppId),
-            );
-            const hasThemes = Boolean(manifest.contributes?.themes?.length);
-            if (matchesApp || hasThemes) {
-              if (!matchesApp && manifest.contributes?.apps?.length) {
-                return {
-                  ...manifest,
-                  contributes: {
-                    ...manifest.contributes,
-                    apps: manifest.contributes.apps.map(({ inlineHtml: _h, ...rest }) => rest),
-                  },
-                };
-              }
-              return manifest;
-            }
-            return {
+      const manifests = isThemeOnlyWindow
+        ? rawManifests
+            .filter((manifest) => Boolean(manifest.contributes?.themes?.length))
+            .map((manifest) => ({
               ...manifest,
               lifecycleScript: undefined,
-              contributes: manifest.contributes?.apps?.length
-                ? {
-                    ...manifest.contributes,
-                    apps: manifest.contributes.apps.map(({ inlineHtml: _h, ...rest }) => rest),
-                  }
-                : manifest.contributes,
-            };
-          })
-        : rawManifests;
+              contributes: {
+                themes: manifest.contributes?.themes,
+              },
+            }))
+        : targetAppId
+          ? rawManifests.map((manifest) => {
+              const matchesApp = Boolean(
+                manifest.contributes?.apps?.some((app) => app.id === targetAppId),
+              );
+              const hasThemes = Boolean(manifest.contributes?.themes?.length);
+              if (matchesApp || hasThemes) {
+                if (!matchesApp && manifest.contributes?.apps?.length) {
+                  return {
+                    ...manifest,
+                    contributes: {
+                      ...manifest.contributes,
+                      apps: manifest.contributes.apps.map(({ inlineHtml: _h, ...rest }) => rest),
+                    },
+                  };
+                }
+                return manifest;
+              }
+              return {
+                ...manifest,
+                lifecycleScript: undefined,
+                contributes: manifest.contributes?.apps?.length
+                  ? {
+                      ...manifest.contributes,
+                      apps: manifest.contributes.apps.map(({ inlineHtml: _h, ...rest }) => rest),
+                    }
+                  : manifest.contributes,
+              };
+            })
+          : rawManifests;
 
       setScannedExtensions(manifests);
       setExtensionDiagnostics(diagnostics);
@@ -233,6 +245,7 @@ export function useExtensionsState(deps: {
   );
 
   useEffect(() => {
+    if (skipScan) return;
     let active = true;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const runInitialScan = (attempt: number) => {
@@ -255,7 +268,7 @@ export function useExtensionsState(deps: {
       unsub();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [electronBridge]);
+  }, [electronBridge, skipScan]);
 
   const extensions = useMemo(
     () => buildExtensionRecords(oixManifests, scannedExtensions, extFlags),
@@ -341,6 +354,7 @@ export function useExtensionsState(deps: {
     async (file: File): Promise<OixInstallActionResult> => {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
+        const { parseOixBuffer } = await import('../oixParser');
         const check = parseOixBuffer(file.name, bytes);
         if (!check.ok) {
           notify(check.error, 'error');

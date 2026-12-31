@@ -42,6 +42,7 @@ export function postSandboxHostContext(
   theme: ThemeContribution,
   locale: LocaleCode,
   transparent = false,
+  fontOptions?: { fontFamilyCss?: string; fontSize?: number },
 ): void {
   if (!targetWindow) return;
 
@@ -54,6 +55,8 @@ export function postSandboxHostContext(
       transparent: Boolean(transparent),
       tokens: theme.tokens,
       locale,
+      fontFamilyCss: fontOptions?.fontFamilyCss,
+      fontSize: fontOptions?.fontSize,
     },
     '*',
   );

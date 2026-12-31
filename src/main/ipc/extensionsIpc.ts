@@ -6,7 +6,10 @@ import {
   peekOixExtensionIdFromFile,
   uninstallUserExtensionFromDisk,
 } from '../extensions/oixInstaller';
-import { installUserExtensionToDisk } from '../extensions/scanner';
+import {
+  installUserExtensionToDisk,
+  invalidateExtensionScanCache,
+} from '../extensions/scanner';
 import {
   getDefaultOboxHomeDir,
   moveOboxDirectorySafely,
@@ -27,6 +30,7 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
   const { ipcMain, dialog } = deps;
 
   const notifyExtensionsChanged = async () => {
+    invalidateExtensionScanCache();
     deps.broadcastToAllWindows('extensions:changed', await deps.collectAllExtensions());
   };
 

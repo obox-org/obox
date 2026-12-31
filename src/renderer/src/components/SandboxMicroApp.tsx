@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useWorkbench } from '../core/ExtensionHost';
+import { resolveFontFamilyCss } from '../core/themes';
 import type { AppContribution, LocaleCode, ThemeContribution } from '../core/types';
 import { dispatchSandboxRpc, injectOboxShim, postSandboxHostContext } from './sandboxRpc';
 
@@ -14,8 +15,10 @@ export function SandboxMicroApp({
   locale: LocaleCode;
   transparent?: boolean;
 }) {
-  const { oboxApi: obox, electronBridge } = useWorkbench();
+  const { oboxApi: obox, electronBridge, settings } = useWorkbench();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const fontFamilyCss = resolveFontFamilyCss(settings['workbench.fontFamily']);
+  const fontSize = settings['workbench.fontSize'];
 
   const enhancedHtml = useMemo(
     () => (app.inlineHtml ? injectOboxShim(app.inlineHtml) : undefined),
@@ -23,8 +26,11 @@ export function SandboxMicroApp({
   );
 
   const syncHostContext = useCallback(() => {
-    postSandboxHostContext(iframeRef.current?.contentWindow, app, theme, locale, transparent);
-  }, [app, locale, theme, transparent]);
+    postSandboxHostContext(iframeRef.current?.contentWindow, app, theme, locale, transparent, {
+      fontFamilyCss,
+      fontSize,
+    });
+  }, [app, fontFamilyCss, fontSize, locale, theme, transparent]);
 
   useEffect(() => {
     syncHostContext();

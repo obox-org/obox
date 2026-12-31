@@ -17,10 +17,13 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_SETTINGS,
+  FONT_FAMILY_PRESETS,
   GLASS_TINT_PRESETS,
   SUPPORTED_LOCALES,
+  resolveFontFamilyCss,
   useWorkbench,
   type AppLaunchMode,
+  type FontFamilyPreset,
   type GlassTintPreset,
   type LocaleCode,
   type SearchIndexStatus,
@@ -410,6 +413,13 @@ const SETTING_DESCRIPTORS: SettingDescriptor[] = [
     categories: ['common', 'windows'],
     titleKey: 'setting.launchMode.title',
     descKey: 'setting.launchMode.desc',
+  },
+  {
+    key: 'workbench.fontFamily',
+    namespace: 'Workbench · Appearance · Typography · 字体 · 鸿蒙',
+    categories: ['common', 'appearance'],
+    titleKey: 'setting.fontFamily.title',
+    descKey: 'setting.fontFamily.desc',
   },
   {
     key: 'workbench.fontSize',
@@ -1228,6 +1238,57 @@ export default function SettingsView() {
             <option value="embedded">{t('setting.launchMode.embedded')}</option>
           </select>
         );
+
+      case 'workbench.fontFamily': {
+        const currentFont: FontFamilyPreset =
+          settings['workbench.fontFamily'] === 'system' ? 'system' : 'harmonyos';
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-2xl">
+            {FONT_FAMILY_PRESETS.map((preset) => {
+              const selected = currentFont === preset.id;
+              const titleKey =
+                preset.id === 'harmonyos'
+                  ? 'setting.fontFamily.harmonyos'
+                  : 'setting.fontFamily.system';
+              const descKey =
+                preset.id === 'harmonyos'
+                  ? 'setting.fontFamily.harmonyosDesc'
+                  : 'setting.fontFamily.systemDesc';
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => updateSetting('workbench.fontFamily', preset.id)}
+                  className={`p-3 rounded-lg border text-left transition-colors flex flex-col gap-1.5 cursor-pointer ${
+                    selected
+                      ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)]'
+                      : 'border-[var(--wb-border)] bg-[var(--wb-surface)] hover:border-[var(--wb-border-strong)] hover:bg-[var(--wb-surface-hover)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-xs font-semibold text-[var(--wb-text)]"
+                      style={{ fontFamily: resolveFontFamilyCss(preset.id) }}
+                    >
+                      {t(titleKey)}
+                    </span>
+                    {selected && <Check className="w-3.5 h-3.5 text-[var(--wb-accent)] shrink-0" />}
+                  </div>
+                  <p className="text-[11px] text-[var(--wb-text-secondary)] leading-relaxed">
+                    {t(descKey)}
+                  </p>
+                  <div
+                    className="mt-1 px-2.5 py-1.5 rounded border border-[var(--wb-border)] bg-[var(--wb-bg)] text-xs text-[var(--wb-text)] truncate"
+                    style={{ fontFamily: resolveFontFamilyCss(preset.id) }}
+                  >
+                    {t('setting.fontFamily.preview')}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        );
+      }
 
       case 'workbench.fontSize':
         return (

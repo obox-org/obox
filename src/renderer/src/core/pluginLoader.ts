@@ -315,14 +315,8 @@ export function parseExtensionManifest(
               : `${entryClean}/index.html`
             : undefined;
 
-          const resolvedHtml =
-            !isReactModule
-              ? (normalizedHtmlEntry && entryFiles[normalizedHtmlEntry]) ||
-                (entryClean && entryFiles[entryClean]) ||
-                (typeof item.inlineHtml === 'string' ? item.inlineHtml : undefined) ||
-                entryFiles['dist/index.html'] ||
-                entryFiles['index.html']
-              : undefined;
+          const hasEntryFile = (rel: string | undefined): boolean =>
+            Boolean(rel && Object.prototype.hasOwnProperty.call(entryFiles, rel));
 
           // Resolve localBundleUrl when running in Electron with the loopback extension asset server.
           // Vite-compiled bundles (e.g. `dist/index.html` with `<script type="module" src="./assets/...">`
@@ -331,13 +325,13 @@ export function parseExtensionManifest(
           let localBundleUrl: string | undefined;
           if (!isReactModule && !remoteUrl && entryBaseUrl) {
             const candidateEntry =
-              normalizedHtmlEntry && entryFiles[normalizedHtmlEntry]
+              normalizedHtmlEntry && hasEntryFile(normalizedHtmlEntry)
                 ? normalizedHtmlEntry
                 : normalizedHtmlEntry && entryClean
                   ? normalizedHtmlEntry
-                  : entryFiles['dist/index.html']
+                  : hasEntryFile('dist/index.html')
                     ? 'dist/index.html'
-                    : entryFiles['index.html']
+                    : hasEntryFile('index.html')
                       ? 'index.html'
                       : undefined;
             if (candidateEntry) {
@@ -348,6 +342,16 @@ export function parseExtensionManifest(
               localBundleUrl = `${entryBaseUrl.replace(/\/+$/, '')}/${encodedRel}${entrySuffix}`;
             }
           }
+
+          // When served via loopback `localBundleUrl`, omit duplicate inlineHtml from renderer RAM
+          const resolvedHtml =
+            !isReactModule && !localBundleUrl
+              ? (normalizedHtmlEntry && entryFiles[normalizedHtmlEntry]) ||
+                (entryClean && entryFiles[entryClean]) ||
+                (typeof item.inlineHtml === 'string' ? item.inlineHtml : undefined) ||
+                entryFiles['dist/index.html'] ||
+                entryFiles['index.html']
+              : undefined;
 
           return {
             id: typeof item.id === 'string' ? item.id : `${id}.app.${idx}`,
@@ -372,7 +376,7 @@ export function parseExtensionManifest(
             component,
             remoteUrl,
             localBundleUrl,
-            inlineHtml: resolvedHtml,
+            inlineHtml: resolvedHtml || undefined,
             i18nBundles: Object.keys(i18nBundles).length > 0 ? i18nBundles : undefined,
             extensionId: id,
             hidden: Boolean(item.hidden),

@@ -344,6 +344,7 @@ export interface ChildWindowOpenOptions {
   themeId?: string;
   glassTint?: string;
   locale?: string;
+  fontFamily?: 'harmonyos' | 'system';
   fontSize?: number;
   iconDataUrl?: string;
 }

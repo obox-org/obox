@@ -173,6 +173,21 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [debugPanelOpen, setDebugPanelOpen] = useState(false);
   const [debugTargetExtId, setDebugTargetExtId] = useState<string | null>(null);
 
+  const [windowHash, setWindowHash] = useState<string>(() =>
+    typeof window === 'undefined' ? '' : window.location.hash,
+  );
+  useEffect(() => {
+    const onHashChange = () => setWindowHash(window.location.hash);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const isOverlayUtilityWindow =
+    windowHash === '#screen-overlay' ||
+    windowHash.startsWith('#screen-overlay?') ||
+    windowHash === '#record-frame' ||
+    windowHash.startsWith('#record-frame?');
+
   const settingsState = useSettingsState();
   const overlays = useOverlaysState();
   const extState = useExtensionsState({
@@ -181,6 +196,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     t: settingsState.t,
     rt: settingsState.rt,
     notify: overlays.notify,
+    skipScan: isOverlayUtilityWindow,
   });
 
   // Live ref bridge so singleton OboxRuntime always reads fresh React state
@@ -309,18 +325,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const oboxRuntime = runtimeRef.current;
   const oboxApi = oboxRuntime.api;
 
-  const [windowHash, setWindowHash] = useState<string>(() =>
-    typeof window === 'undefined' ? '' : window.location.hash,
-  );
-  useEffect(() => {
-    const onHashChange = () => setWindowHash(window.location.hash);
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
-
   // Only the workbench and launcher need all command providers. A floating app
   // needs its own activation and the installed themes, even in standalone mode.
   const windowExtensions = useMemo(() => {
+    if (isOverlayUtilityWindow) {
+      return [];
+    }
     if (windowHash === '#notification' || windowHash === '#tray-menu') {
       return extState.enabledExtensions.filter(({ manifest }) =>
         Boolean(manifest.contributes?.themes?.length),
@@ -334,7 +344,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       manifest.contributes?.apps?.some((app) => app.id === appId) ||
       Boolean(manifest.contributes?.themes?.length),
     );
-  }, [extState.enabledExtensions, windowHash]);
+  }, [extState.enabledExtensions, isOverlayUtilityWindow, windowHash]);
 
   const lifecycle = useExtensionLifecycle({
     enabledExtensions: windowExtensions,
@@ -388,10 +398,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     applyThemeToDocument(activeTheme, settingsState.settings['workbench.fontSize'], {
       glassTint: settingsState.settings['workbench.glassTint'],
       prefersDark: systemPrefersDark,
+      fontFamily: settingsState.settings['workbench.fontFamily'],
     });
   }, [
     activeTheme,
     settingsState.settings['workbench.fontSize'],
+    settingsState.settings['workbench.fontFamily'],
     settingsState.settings['workbench.glassTint'],
     systemPrefersDark,
   ]);
@@ -423,7 +435,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       windowHash !== '#notification' &&
       windowHash !== '#tray-menu' &&
       !windowHash.startsWith('#window?') &&
-      !windowHash.startsWith('#screen-overlay'));
+      !isOverlayUtilityWindow);
 
   useProtocolDeepLink({
     enabled: isMainWorkbenchWindow,
@@ -476,132 +488,137 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     settingsState.settings['window.hardwareAcceleration.extensions'],
   ]);
 
-  // Authoritative bidirectional Web Server sync (theme + Liquid Glass + locale + i18n + settings)
+  // Authoritative bidirectional Web Server sync (theme + Liquid Glass + locale + i18n + settings),
+  // debounced so burst startup extension activations coalesce into a single IPC payload.
   useEffect(() => {
     if (!isMainWorkbenchWindow) return;
-    const resolvedTheme = buildResolvedThemePayload(activeTheme, {
-      glassTint: settingsState.settings['workbench.glassTint'],
-      prefersDark: systemPrefersDark,
-    });
-    const safeSettings: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(settingsState.settings)) {
-      const low = k.toLowerCase();
-      if (k === 'ai.apiKey' || k === 'web.apiToken' || low.includes('apikey') || low.includes('apitoken')) {
-        continue;
-      }
-      safeSettings[k] = v;
-    }
-    const themes = contributions.registeredThemes.map((th) => {
-      const thResolved = buildResolvedThemePayload(th, {
+    let cancelled = false;
+    const syncTimer = setTimeout(() => {
+      if (cancelled) return;
+      const resolvedTheme = buildResolvedThemePayload(activeTheme, {
         glassTint: settingsState.settings['workbench.glassTint'],
         prefersDark: systemPrefersDark,
       });
-      return {
-        id: th.id,
-        label: settingsState.rt(th.label),
-        description: th.description ? settingsState.rt(th.description) : undefined,
-        type: th.type,
-        glass: Boolean(th.glass),
-        glassDynamic: th.glassDynamic !== false,
-        glassAdaptive: Boolean(th.glassAdaptive),
-        tokens: thResolved.tokens,
-      };
-    });
-    const glassTintPresets = GLASS_TINT_PRESETS.map((preset) => ({
-      id: preset.id,
-      label: settingsState.rt(preset.label),
-      swatch: preset.swatch,
-    }));
-    const extensionSettingSchemas = contributions.extensionSettingSchemas.map((schema) => ({
-      key: schema.key,
-      section: schema.section,
-      title: settingsState.rt(schema.title),
-      description: settingsState.rt(schema.description),
-      type: schema.type,
-      defaultValue: schema.defaultValue,
-      options: schema.options?.map((opt) => ({
-        value: opt.value,
-        label: settingsState.rt(opt.label),
-      })),
-      min: schema.min,
-      max: schema.max,
-      step: schema.step,
-      placeholder: schema.placeholder ? settingsState.rt(schema.placeholder) : undefined,
-      readOnly: schema.readOnly,
-      extensionId: schema.extensionId,
-      extensionName: schema.extensionName ? settingsState.rt(schema.extensionName) : undefined,
-    }));
-    const extSummaries = extState.extensions
-      .filter((rec) => rec.installed)
-      .map((rec) => ({
-        id: rec.manifest.id,
-        name: settingsState.rt(rec.manifest.name),
-        version: rec.manifest.version,
-        author: rec.manifest.author,
-        system: Boolean(rec.manifest.system),
-        enabled: rec.enabled,
-      }));
-    const cmdExtMap = new Map<string, string>();
-    for (const rec of extState.extensions) {
-      if (!rec.installed || !rec.enabled) continue;
-      const manifestCmds = rec.manifest.contributes?.commands ?? [];
-      for (const mc of manifestCmds) {
-        if (mc.command) cmdExtMap.set(mc.command, rec.manifest.id);
-      }
-    }
-    const contribCmdMap = new Map<string, { title?: string; category?: string }>();
-    for (const cc of contributions.registeredCommands) {
-      contribCmdMap.set(cc.command, {
-        title: settingsState.rt(cc.title),
-        category: cc.category ? settingsState.rt(cc.category) : undefined,
-      });
-    }
-    let cancelled = false;
-    void oboxApi.commands
-      .getCommands(true)
-      .catch(() => [] as string[])
-      .then((liveIds) => {
-        if (cancelled) return;
-        const mergedIds = new Set<string>(liveIds);
-        for (const cc of contributions.registeredCommands) {
-          if (cc.command && !cc.command.startsWith('_')) {
-            mergedIds.add(cc.command);
-          }
+      const safeSettings: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(settingsState.settings)) {
+        const low = k.toLowerCase();
+        if (k === 'ai.apiKey' || k === 'web.apiToken' || low.includes('apikey') || low.includes('apitoken')) {
+          continue;
         }
-        const commands = Array.from(mergedIds)
-          .sort()
-          .map((cmdId) => {
-            const meta = contribCmdMap.get(cmdId);
-            const extId = cmdExtMap.get(cmdId);
-            return {
-              command: cmdId,
-              title: meta?.title,
-              category: meta?.category,
-              extensionId: extId,
-              source: (extId ? 'extension' : 'builtin') as 'builtin' | 'extension',
-            };
-          });
-        return electronBridge.webServerSyncState({
-          locale: settingsState.locale,
-          fontSize: settingsState.settings['workbench.fontSize'],
+        safeSettings[k] = v;
+      }
+      const themes = contributions.registeredThemes.map((th) => {
+        const thResolved = buildResolvedThemePayload(th, {
           glassTint: settingsState.settings['workbench.glassTint'],
-          hardwareAccelerationActive: hwAccelActive,
-          theme: resolvedTheme,
-          themes,
-          glassTintPresets,
-          i18n: getLocaleMessages(settingsState.locale),
-          extensionSettingSchemas,
-          extensions: extSummaries,
-          commands,
-          disabledExtensionIds: extState.extensions
-            .filter((ext) => !ext.enabled)
-            .map((ext) => ext.manifest.id),
-          settings: safeSettings,
+          prefersDark: systemPrefersDark,
         });
-      })
-      .catch(() => {});
+        return {
+          id: th.id,
+          label: settingsState.rt(th.label),
+          description: th.description ? settingsState.rt(th.description) : undefined,
+          type: th.type,
+          glass: Boolean(th.glass),
+          glassDynamic: th.glassDynamic !== false,
+          glassAdaptive: Boolean(th.glassAdaptive),
+          tokens: thResolved.tokens,
+        };
+      });
+      const glassTintPresets = GLASS_TINT_PRESETS.map((preset) => ({
+        id: preset.id,
+        label: settingsState.rt(preset.label),
+        swatch: preset.swatch,
+      }));
+      const extensionSettingSchemas = contributions.extensionSettingSchemas.map((schema) => ({
+        key: schema.key,
+        section: schema.section,
+        title: settingsState.rt(schema.title),
+        description: settingsState.rt(schema.description),
+        type: schema.type,
+        defaultValue: schema.defaultValue,
+        options: schema.options?.map((opt) => ({
+          value: opt.value,
+          label: settingsState.rt(opt.label),
+        })),
+        min: schema.min,
+        max: schema.max,
+        step: schema.step,
+        placeholder: schema.placeholder ? settingsState.rt(schema.placeholder) : undefined,
+        readOnly: schema.readOnly,
+        extensionId: schema.extensionId,
+        extensionName: schema.extensionName ? settingsState.rt(schema.extensionName) : undefined,
+      }));
+      const extSummaries = extState.extensions
+        .filter((rec) => rec.installed)
+        .map((rec) => ({
+          id: rec.manifest.id,
+          name: settingsState.rt(rec.manifest.name),
+          version: rec.manifest.version,
+          author: rec.manifest.author,
+          system: Boolean(rec.manifest.system),
+          enabled: rec.enabled,
+        }));
+      const cmdExtMap = new Map<string, string>();
+      for (const rec of extState.extensions) {
+        if (!rec.installed || !rec.enabled) continue;
+        const manifestCmds = rec.manifest.contributes?.commands ?? [];
+        for (const mc of manifestCmds) {
+          if (mc.command) cmdExtMap.set(mc.command, rec.manifest.id);
+        }
+      }
+      const contribCmdMap = new Map<string, { title?: string; category?: string }>();
+      for (const cc of contributions.registeredCommands) {
+        contribCmdMap.set(cc.command, {
+          title: settingsState.rt(cc.title),
+          category: cc.category ? settingsState.rt(cc.category) : undefined,
+        });
+      }
+      void oboxApi.commands
+        .getCommands(true)
+        .catch(() => [] as string[])
+        .then((liveIds) => {
+          if (cancelled) return;
+          const mergedIds = new Set<string>(liveIds);
+          for (const cc of contributions.registeredCommands) {
+            if (cc.command && !cc.command.startsWith('_')) {
+              mergedIds.add(cc.command);
+            }
+          }
+          const commands = Array.from(mergedIds)
+            .sort()
+            .map((cmdId) => {
+              const meta = contribCmdMap.get(cmdId);
+              const extId = cmdExtMap.get(cmdId);
+              return {
+                command: cmdId,
+                title: meta?.title,
+                category: meta?.category,
+                extensionId: extId,
+                source: (extId ? 'extension' : 'builtin') as 'builtin' | 'extension',
+              };
+            });
+          return electronBridge.webServerSyncState({
+            locale: settingsState.locale,
+            fontSize: settingsState.settings['workbench.fontSize'],
+            glassTint: settingsState.settings['workbench.glassTint'],
+            hardwareAccelerationActive: hwAccelActive,
+            theme: resolvedTheme,
+            themes,
+            glassTintPresets,
+            i18n: getLocaleMessages(settingsState.locale),
+            extensionSettingSchemas,
+            extensions: extSummaries,
+            commands,
+            disabledExtensionIds: extState.extensions
+              .filter((ext) => !ext.enabled)
+              .map((ext) => ext.manifest.id),
+            settings: safeSettings,
+          });
+        })
+        .catch(() => {});
+    }, 180);
     return () => {
       cancelled = true;
+      clearTimeout(syncTimer);
     };
   }, [
     activeTheme,
@@ -673,15 +690,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   ]);
 
   useEffect(() => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.hash === '#launcher' ||
-        window.location.hash === '#notification' ||
-        window.location.hash === '#tray-menu' ||
-        window.location.hash.startsWith('#window?'))
-    ) {
-      return;
-    }
+    if (!isMainWorkbenchWindow) return;
     void electronBridge
       .setProxyConfig({
         enabled: Boolean(settingsState.settings['proxy.enabled']),
@@ -692,6 +701,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, [
     electronBridge,
+    isMainWorkbenchWindow,
     settingsState.settings['proxy.enabled'],
     settingsState.settings['proxy.url'],
     settingsState.settings['proxy.strictSSL'],
@@ -699,15 +709,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   ]);
 
   useEffect(() => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.hash === '#launcher' ||
-        window.location.hash === '#notification' ||
-        window.location.hash === '#tray-menu' ||
-        window.location.hash.startsWith('#window?'))
-    ) {
-      return;
-    }
+    if (!isMainWorkbenchWindow) return;
     void electronBridge
       .setAiConfig({
         provider: settingsState.settings['ai.provider'] === 'anthropic' ? 'anthropic' : 'openai',
@@ -722,6 +724,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, [
     electronBridge,
+    isMainWorkbenchWindow,
     settingsState.settings['ai.provider'],
     settingsState.settings['ai.baseUrl'],
     settingsState.settings['ai.apiKey'],

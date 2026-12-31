@@ -380,10 +380,13 @@ export interface ExtensionRecord {
 
 export type WindowCloseAction = 'tray' | 'quit';
 
+export type FontFamilyPreset = 'harmonyos' | 'system';
+
 export interface WorkbenchSettings {
   'workbench.locale': LocaleCode;
   'workbench.colorTheme': string;
   'workbench.glassTint': GlassTintPreset;
+  'workbench.fontFamily': FontFamilyPreset;
   'workbench.fontSize': number;
   'workbench.statusBar.visible': boolean;
   'workbench.activityBar.tooltipDelay': number;

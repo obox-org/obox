@@ -91,10 +91,10 @@ export async function renderIconToPngDataUrl(
   const cached = ICON_PNG_CACHE.get(cacheKey);
   if (cached) return cached;
 
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
 
@@ -159,5 +159,8 @@ export async function renderIconToPngDataUrl(
     return putIconCache(cacheKey, canvas.toDataURL('image/png'));
   } catch {
     return undefined;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
 }

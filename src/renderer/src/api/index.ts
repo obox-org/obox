@@ -272,7 +272,13 @@ export {
 } from '../components/ui';
 export { WorkbenchIcon } from '../core/iconRegistry';
 export { SUPPORTED_LOCALES } from '../core/i18n';
-export { GLASS_TINT_PRESETS, type GlassTintPresetInfo } from '../core/themes';
+export {
+  FONT_FAMILY_PRESETS,
+  GLASS_TINT_PRESETS,
+  resolveFontFamilyCss,
+  type FontFamilyPresetInfo,
+  type GlassTintPresetInfo,
+} from '../core/themes';
 export {
   formatKeybindingParts,
   keyEventToAccelerator,
@@ -286,6 +292,7 @@ export type {
   ExtensionManifest,
   ExtensionRecord,
   ExtensionRuntime,
+  FontFamilyPreset,
   GlassTintPreset,
   KeybindingConflictInfo,
   KeybindingContribution,
