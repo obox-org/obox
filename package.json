@@ -9,6 +9,7 @@
     "build": "vite build",
     "build:obox": "python3 scripts/build_obox.py",
     "build:ext": "python3 scripts/build_ext.py",
+    "patch:electron": "python3 scripts/patch_electron.py",
     "preview": "vite preview",
     "stage:extensions": "node scripts/stage-extensions.mjs",
     "install:user-extensions": "node scripts/stage-extensions.mjs --install-user",

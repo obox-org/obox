@@ -1374,6 +1374,45 @@ mod win_mem {
     }
 }
 
+#[napi(object)]
+pub struct JsResolvedStaticFile {
+    pub status: u32,
+    pub real_path: Option<String>,
+    pub content_type: String,
+    pub is_html: bool,
+    pub size: f64,
+}
+
+#[napi]
+pub fn resolve_confined_static_file(
+    base_root: String,
+    folder_name: String,
+    rel_segments: Vec<String>,
+) -> JsResolvedStaticFile {
+    let res = obox_fs::resolve_confined_static_file(
+        Path::new(&base_root),
+        &folder_name,
+        &rel_segments,
+    );
+    JsResolvedStaticFile {
+        status: res.status as u32,
+        real_path: res.real_path,
+        content_type: res.content_type,
+        is_html: res.is_html,
+        size: res.size as f64,
+    }
+}
+
+#[napi]
+pub fn compute_extensions_dir_signature(dir: String) -> String {
+    obox_fs::compute_extensions_dir_signature(Path::new(&dir))
+}
+
+#[napi]
+pub fn rewrite_vite_html_assets(html: String) -> String {
+    obox_fs::rewrite_vite_html_assets(&html)
+}
+
 #[napi]
 pub fn trim_process_memory(pids: Option<Vec<u32>>) -> u32 {
     let _ = obox_sqlite::sqlite_shrink_memory();
@@ -1382,11 +1421,37 @@ pub fn trim_process_memory(pids: Option<Vec<u32>>) -> u32 {
         let list = pids.unwrap_or_default();
         return win_mem::trim_current_and_children(&list);
     }
-    #[cfg(not(windows))]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let _ = pids;
+        unsafe {
+            extern "C" {
+                fn malloc_trim(pad: usize) -> i32;
+            }
+            return if malloc_trim(0) != 0 { 1 } else { 0 };
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = pids;
+        unsafe {
+            extern "C" {
+                fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+            }
+            let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+        return 1;
+    }
+    #[cfg(not(any(
+        windows,
+        all(target_os = "linux", target_env = "gnu"),
+        target_os = "macos"
+    )))]
     {
         let _ = pids;
         0
     }
 }
+
 
 

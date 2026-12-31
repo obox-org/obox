@@ -368,3 +368,232 @@ pub fn canonicalize_with_tail(raw_path: &Path) -> Result<String, String> {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ResolvedStaticFile {
+    pub status: u16,
+    pub real_path: Option<String>,
+    pub content_type: String,
+    pub is_html: bool,
+    pub size: u64,
+}
+
+pub fn mime_for_path(path: &Path) -> (&'static str, bool) {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("html") | Some("htm") => ("text/html; charset=utf-8", true),
+        Some("js") | Some("mjs") | Some("cjs") => ("application/javascript; charset=utf-8", false),
+        Some("css") => ("text/css; charset=utf-8", false),
+        Some("json") | Some("map") => ("application/json; charset=utf-8", false),
+        Some("svg") => ("image/svg+xml", false),
+        Some("png") => ("image/png", false),
+        Some("jpg") | Some("jpeg") => ("image/jpeg", false),
+        Some("gif") => ("image/gif", false),
+        Some("webp") => ("image/webp", false),
+        Some("ico") => ("image/x-icon", false),
+        Some("woff") => ("font/woff", false),
+        Some("woff2") => ("font/woff2", false),
+        Some("ttf") => ("font/ttf", false),
+        Some("otf") => ("font/otf", false),
+        Some("wasm") => ("application/wasm", false),
+        Some("txt") => ("text/plain; charset=utf-8", false),
+        _ => ("application/octet-stream", false),
+    }
+}
+
+/// Strictly confines a static extension HTTP asset request under `<base_root>/<folder_name>/...`,
+/// rejecting path traversal (`..`), null bytes, symlinks escaping `extDir`, and `data/` / `storage/`.
+pub fn resolve_confined_static_file(
+    base_root: &Path,
+    folder_name: &str,
+    rel_segments: &[String],
+) -> ResolvedStaticFile {
+    let forbidden = || ResolvedStaticFile {
+        status: 403,
+        real_path: None,
+        content_type: "text/plain; charset=utf-8".to_string(),
+        is_html: false,
+        size: 0,
+    };
+    let not_found = || ResolvedStaticFile {
+        status: 404,
+        real_path: None,
+        content_type: "text/plain; charset=utf-8".to_string(),
+        is_html: false,
+        size: 0,
+    };
+
+    if folder_name.is_empty()
+        || folder_name.contains("..")
+        || folder_name.contains('/')
+        || folder_name.contains('\\')
+        || folder_name.contains('\0')
+    {
+        return forbidden();
+    }
+
+    let segs: Vec<String> = if rel_segments.is_empty() {
+        vec!["index.html".to_string()]
+    } else {
+        rel_segments
+            .iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect()
+    };
+    if segs.is_empty() {
+        return forbidden();
+    }
+
+    let first = segs[0].to_ascii_lowercase();
+    if first == "data"
+        || first == "storage"
+        || segs
+            .iter()
+            .any(|s| s == ".." || s == "." || s.contains('\0') || s.contains('\\'))
+    {
+        return forbidden();
+    }
+
+    let real_base = match fs::canonicalize(base_root) {
+        Ok(p) => p,
+        Err(_) => return not_found(),
+    };
+    let real_ext_dir = match fs::canonicalize(base_root.join(folder_name)) {
+        Ok(p) => p,
+        Err(_) => return not_found(),
+    };
+    if real_ext_dir == real_base || !real_ext_dir.starts_with(&real_base) {
+        return forbidden();
+    }
+
+    let mut candidate = real_ext_dir.clone();
+    for seg in &segs {
+        candidate.push(seg);
+    }
+
+    let mut meta = match fs::metadata(&candidate) {
+        Ok(m) => m,
+        Err(_) => return not_found(),
+    };
+    if meta.is_dir() {
+        candidate.push("index.html");
+        meta = match fs::metadata(&candidate) {
+            Ok(m) if m.is_file() => m,
+            _ => return not_found(),
+        };
+    }
+    if !meta.is_file() {
+        return not_found();
+    }
+
+    let real_file = match fs::canonicalize(&candidate) {
+        Ok(p) => p,
+        Err(_) => return not_found(),
+    };
+    if !real_file.starts_with(&real_ext_dir) {
+        return forbidden();
+    }
+
+    let (mime, is_html) = mime_for_path(&real_file);
+    let mut path_str = real_file.to_string_lossy().to_string();
+    #[cfg(windows)]
+    if let Some(stripped) = path_str.strip_prefix(r"\\?\") {
+        path_str = stripped.to_string();
+    }
+
+    ResolvedStaticFile {
+        status: 200,
+        real_path: Some(path_str),
+        content_type: mime.to_string(),
+        is_html,
+        size: meta.len(),
+    }
+}
+
+/// Computes a deterministic mtime/size signature for an extensions directory in native Rust.
+pub fn compute_extensions_dir_signature(dir: &Path) -> String {
+    let rd = match fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return String::new(),
+    };
+    let mut parts = Vec::new();
+    for entry in rd.flatten() {
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        if !is_dir {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let manifest_path = entry.path().join("manifest.json");
+        match fs::metadata(&manifest_path) {
+            Ok(st) => {
+                let mtime_ms = st
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                parts.push(format!("{name}:{mtime_ms}:{}", st.len()));
+            }
+            Err(_) => parts.push(format!("{name}:none")),
+        }
+    }
+    parts.sort();
+    parts.join("|")
+}
+
+/// Single-pass zero-regex HTML asset rewriter converting root-relative `src="/..."` & `href="/..."`
+/// (excluding `//...` and `/ext-web/...`) into `./...`.
+pub fn rewrite_vite_html_assets(html: &str) -> String {
+    let bytes = html.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len + 64);
+    let mut i = 0usize;
+
+    while i < len {
+        let prev_is_word = i > 0
+            && (bytes[i - 1].is_ascii_alphanumeric()
+                || bytes[i - 1] == b'_'
+                || bytes[i - 1] == b'-');
+
+        if !prev_is_word {
+            let attr_len = if i + 4 <= len && bytes[i..i + 4].eq_ignore_ascii_case(b"src=") {
+                Some(4)
+            } else if i + 5 <= len && bytes[i..i + 5].eq_ignore_ascii_case(b"href=") {
+                Some(5)
+            } else {
+                None
+            };
+
+            if let Some(alen) = attr_len {
+                let qpos = i + alen;
+                if qpos + 1 < len {
+                    let quote = bytes[qpos];
+                    if (quote == b'"' || quote == b'\'') && bytes[qpos + 1] == b'/' {
+                        let rest = &bytes[qpos + 1..];
+                        let is_proto_rel = rest.len() >= 2 && rest[1] == b'/';
+                        let is_ext_web =
+                            rest.len() >= 9 && rest[..9].eq_ignore_ascii_case(b"/ext-web/");
+                        if !is_proto_rel && !is_ext_web {
+                            out.push_str(&html[i..qpos + 1]);
+                            out.push('.');
+                            out.push('/');
+                            i = qpos + 2;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        let ch = html[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+

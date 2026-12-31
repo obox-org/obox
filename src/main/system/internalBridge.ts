@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { injectOboxShim } from '../../shared/sandboxShim';
+import { getOboxNativeAddon } from '../native/oboxNative';
 import {
   callPythonFileFunction,
   compilePythonToPyd,
@@ -156,6 +157,14 @@ function isAuthorized(req: http.IncomingMessage): boolean {
  * CSS, and media assets cleanly regardless of whether `base: './'` was set in `vite.config`.
  */
 function rewriteViteHtmlAssets(html: string): string {
+  const addon = getOboxNativeAddon();
+  if (addon?.rewriteViteHtmlAssets) {
+    try {
+      return addon.rewriteViteHtmlAssets(html);
+    } catch {
+      // Fall back to JS implementation
+    }
+  }
   return html.replace(
     /\b(src|href)=(["'])\/(?!\/|ext-web\/)([^"']*)\2/gi,
     (_match, attr: string, quote: string, target: string) => `${attr}=${quote}./${target}${quote}`,
@@ -239,57 +248,76 @@ function handleExtensionWebAsset(
     return true;
   }
 
-  const resolvedBase = path.resolve(baseRoot);
-  const extDir = path.resolve(resolvedBase, folderName);
-  if (extDir === resolvedBase || !extDir.startsWith(`${resolvedBase}${path.sep}`)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Forbidden');
-    return true;
-  }
-
-  let filePath = path.resolve(extDir, ...relSegments);
-  if (filePath !== extDir && !filePath.startsWith(`${extDir}${path.sep}`)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Forbidden');
-    return true;
-  }
-
   try {
-    if (!fs.existsSync(filePath)) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
-      return true;
-    }
-    let st = fs.statSync(filePath);
-    if (st.isDirectory()) {
-      const dirIndex = path.join(filePath, 'index.html');
-      if (!fs.existsSync(dirIndex) || !fs.statSync(dirIndex).isFile()) {
+    let realFilePath = '';
+    let contentType = 'application/octet-stream';
+    let isHtml = false;
+
+    const addon = getOboxNativeAddon();
+    if (addon?.resolveConfinedStaticFile) {
+      const resolved = addon.resolveConfinedStaticFile(baseRoot, folderName, relSegments);
+      if (resolved.status !== 200 || !resolved.realPath) {
+        const statusText = resolved.status === 403 ? 'Forbidden' : 'Not Found';
+        res.writeHead(resolved.status || 404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(statusText);
+        return true;
+      }
+      realFilePath = resolved.realPath;
+      contentType = resolved.contentType;
+      isHtml = resolved.isHtml;
+    } else {
+      const resolvedBase = path.resolve(baseRoot);
+      const extDir = path.resolve(resolvedBase, folderName);
+      if (extDir === resolvedBase || !extDir.startsWith(`${resolvedBase}${path.sep}`)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return true;
+      }
+
+      let filePath = path.resolve(extDir, ...relSegments);
+      if (filePath !== extDir && !filePath.startsWith(`${extDir}${path.sep}`)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return true;
+      }
+
+      if (!fs.existsSync(filePath)) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not Found');
         return true;
       }
-      filePath = dirIndex;
-      st = fs.statSync(filePath);
-    }
-    if (!st.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
-      return true;
+      let st = fs.statSync(filePath);
+      if (st.isDirectory()) {
+        const dirIndex = path.join(filePath, 'index.html');
+        if (!fs.existsSync(dirIndex) || !fs.statSync(dirIndex).isFile()) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return true;
+        }
+        filePath = dirIndex;
+        st = fs.statSync(filePath);
+      }
+      if (!st.isFile()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return true;
+      }
+
+      // Verify canonical path does not escape via symlinks
+      const realExtDir = fs.realpathSync(extDir);
+      realFilePath = fs.realpathSync(filePath);
+      if (!realFilePath.startsWith(`${realExtDir}${path.sep}`)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return true;
+      }
+
+      const ext = path.extname(realFilePath).toLowerCase();
+      contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+      isHtml = ext === '.html' || ext === '.htm';
     }
 
-    // Verify canonical path does not escape via symlinks
-    const realExtDir = fs.realpathSync(extDir);
-    const realFilePath = fs.realpathSync(filePath);
-    if (!realFilePath.startsWith(`${realExtDir}${path.sep}`)) {
-      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Forbidden');
-      return true;
-    }
-
-    const ext = path.extname(realFilePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-
-    if (ext === '.html' || ext === '.htm') {
+    if (isHtml) {
       const rawHtml = fs.readFileSync(realFilePath, 'utf-8');
       const finalHtml = injectOboxShim(rewriteViteHtmlAssets(rawHtml));
       const body = Buffer.from(finalHtml, 'utf-8');

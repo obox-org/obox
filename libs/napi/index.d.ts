@@ -262,6 +262,22 @@ export interface OboxNativeAddon {
   pyRuntimeInfoPydAsync?(embedDir: string, pydPath: string): Promise<string>;
   pyWebaggPydAsync?(embedDir: string, pydPath: string, cmdJson: string): Promise<string>;
 
-  // OS Working-Set & SQLite Memory Reclamation
+  // OS Working-Set & SQLite Memory Reclamation (Windows / Linux / macOS)
   trimProcessMemory?(pids?: number[]): number;
+
+  // Rust Fast-Path Replacements (static confinement, dir signature, HTML asset rewriter)
+  resolveConfinedStaticFile?(
+    baseRoot: string,
+    folderName: string,
+    relSegments: string[],
+  ): {
+    status: number;
+    realPath?: string;
+    contentType: string;
+    isHtml: boolean;
+    size: number;
+  };
+  computeExtensionsDirSignature?(dir: string): string;
+  rewriteViteHtmlAssets?(html: string): string;
 }
+

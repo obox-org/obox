@@ -425,6 +425,14 @@ interface DirectoryWatcherHandle {
 }
 
 function computeExtensionsDirSignature(dir: string): string {
+  const addon = getOboxNativeAddon();
+  if (addon?.computeExtensionsDirSignature) {
+    try {
+      return addon.computeExtensionsDirSignature(dir);
+    } catch {
+      // Fall back to pure Node.js directory scan
+    }
+  }
   try {
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     const parts: string[] = [];

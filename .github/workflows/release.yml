@@ -105,8 +105,16 @@ jobs:
       - name: Install Node.js dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Resolve custom obox-electron release mirror (if published)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/patch_electron.py mirror-env --github-env
+
       - name: Ensure Electron & NSIS packaging toolchain
         run: npm install --no-save --legacy-peer-deps electron electron-vite electron-builder
+
+      - name: Apply obox Electron binary & locale optimizations
+        run: python3 scripts/patch_electron.py patch-installed --optional
 
       - name: Generate Windows multi-resolution ICO for NSIS
         if: matrix.platform == 'win32'

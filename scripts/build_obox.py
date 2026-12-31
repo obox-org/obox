@@ -82,6 +82,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Skip TypeScript typecheck (tsc --noEmit).",
     )
+    parser.add_argument(
+        "--patch-electron",
+        action="store_true",
+        help="Run scripts/patch_electron.py patch-installed before building/packaging.",
+    )
     return parser.parse_args(argv)
 
 
@@ -242,6 +247,11 @@ def main(argv: list[str] | None = None) -> int:
             run_typecheck()
 
         effective_target = resolve_effective_target(args.target)
+        if args.patch_electron or effective_target == "package":
+            run_cmd(
+                [sys.executable, str(ROOT_DIR / "scripts" / "patch_electron.py"), "patch-installed", "--optional"],
+                tag=TAG,
+            )
         output_dir = compile_obox_app(effective_target, args.platform, args.arch)
         print_summary(effective_target, output_dir, system_exts, user_exts)
         return 0
