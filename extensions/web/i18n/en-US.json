@@ -6,8 +6,13 @@
   "cmd.start": "Start Web Server",
   "cmd.stop": "Stop Web Server",
   "cmd.openBrowser": "Open Web Portal in Browser",
+  "cmd.copyApiToken": "Copy Command API Bearer Token",
+  "cmd.rotateApiToken": "Rotate Command API Bearer Token",
+  "cmd.copyCommandCurl": "Copy HTTP POST Command Example (curl)",
   "setting.host.title": "Bind Host",
   "setting.host.desc": "Network interface address for the Web server. Defaults to 127.0.0.1 (loopback only); set to 0.0.0.0 for LAN access. Takes effect on next start.",
   "setting.port.title": "Bind Port",
-  "setting.port.desc": "TCP port number (1–65535) for the Web server. Defaults to 18080. Takes effect on next start."
+  "setting.port.desc": "TCP port number (1–65535) for the Web server. Defaults to 18080. Takes effect on next start.",
+  "setting.commandApiEnabled.title": "Enable HTTP POST Command Execution API",
+  "setting.commandApiEnabled.desc": "Allow authenticated callers with a Bearer token to execute obox and extension commands via POST /api/commands/execute or POST /api/commands/<command>."
 }

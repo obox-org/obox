@@ -76,6 +76,13 @@ export interface RegisterIpcDeps {
   permissionManager?: PermissionManager;
   nodeSandbox?: NodeExtensionSandbox;
   webServerManager?: WebServerManager;
+  replyWebServerCommandResult?: (payload: {
+    requestId: string;
+    ok: boolean;
+    found: boolean;
+    result?: unknown;
+    error?: string;
+  }) => boolean;
   onConsumePendingProtocolUrls?: () => string[];
   onOpenProtocolUrl?: (rawUrl: string) => void;
 }

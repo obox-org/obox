@@ -46,6 +46,7 @@ import {
 } from './aiService';
 import { launchWindowsMstsc, type MstscLaunchOptions } from './mstscLauncher';
 import { getProxyConfig, proxiedFetch, type NetFetchOptions } from './netProxy';
+import type { NodeExtensionSandbox } from '../sandbox/nodeExtensionSandbox';
 import { renderWebPortalHtml } from './webPortalHtml';
 
 export type WebServerState = 'stopped' | 'starting' | 'running' | 'stopping' | 'error';
@@ -57,12 +58,31 @@ export interface WebServerStatus {
   port: number;
   url: string | null;
   startedAt: number | null;
+  commandApiEnabled: boolean;
+  apiToken: string | null;
+  commandEndpoint: string | null;
   error?: string;
 }
 
 export interface WebServerStartOptions {
   host?: string;
   port?: number;
+  commandApiEnabled?: boolean;
+}
+
+export interface WebServerCommandItem {
+  command: string;
+  title?: string;
+  category?: string;
+  extensionId?: string;
+  source: 'builtin' | 'extension';
+}
+
+export interface WebServerCommandDispatchResult {
+  ok: boolean;
+  found: boolean;
+  result?: unknown;
+  error?: string;
 }
 
 export interface WebServerThemePresetItem {
@@ -134,6 +154,7 @@ export interface WebServerSyncedState {
   i18n?: Record<string, string>;
   extensionSettingSchemas?: WebServerExtensionSettingSchema[];
   extensions?: WebServerExtensionSummary[];
+  commands?: WebServerCommandItem[];
   disabledExtensionIds?: string[];
   settings?: Record<string, unknown>;
 }
@@ -145,7 +166,13 @@ export interface WebServerManagerDeps {
   systemExtensionsDir: string;
   getUserExtensionsDir: () => string;
   nativeExtManager: ReturnType<typeof createNativeExtensionManager>;
+  nodeSandbox?: NodeExtensionSandbox;
   sqliteManager: ExtensionSqliteManager;
+  onExecuteCommand?: (
+    command: string,
+    args: unknown[],
+    timeoutMs: number,
+  ) => Promise<WebServerCommandDispatchResult>;
   onShowNotification: (options: Record<string, unknown>) => Promise<{ ok: boolean; id: string }>;
   onCloseNotification: (id: string) => boolean;
   onStatusChanged: (status: WebServerStatus) => void;
@@ -156,7 +183,12 @@ export interface WebServerManagerDeps {
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 18080;
 const MAX_RPC_BODY_BYTES = 16 * 1024 * 1024;
-const BLOCKED_SETTING_KEYS = new Set(['ai.apiKey', 'ai.apikey']);
+const MAX_COMMAND_ARGS = 16;
+const MIN_COMMAND_TIMEOUT_MS = 1_000;
+const MAX_COMMAND_TIMEOUT_MS = 60_000;
+const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+const VALID_COMMAND_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/;
+const BLOCKED_SETTING_KEYS = new Set(['ai.apiKey', 'ai.apikey', 'web.apiToken', 'web.apitoken']);
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -315,7 +347,13 @@ function sanitizeSettingsMap(raw: Record<string, unknown> | undefined): Record<s
   const clean: Record<string, unknown> = {};
   if (!raw) return clean;
   for (const [key, val] of Object.entries(raw)) {
-    if (BLOCKED_SETTING_KEYS.has(key) || key.toLowerCase().includes('apikey') || key.toLowerCase().includes('secret')) {
+    const lower = key.toLowerCase();
+    if (
+      BLOCKED_SETTING_KEYS.has(key) ||
+      lower.includes('apikey') ||
+      lower.includes('secret') ||
+      lower.includes('apitoken')
+    ) {
       continue;
     }
     clean[key] = val;
@@ -371,6 +409,8 @@ interface WebCatalogPayload {
 export function createWebServerManager(deps: WebServerManagerDeps) {
   let server: http.Server | null = null;
   let csrfToken: string | null = null;
+  let commandApiToken: string | null = null;
+  let commandApiEnabled = true;
   const activeSockets = new Set<net.Socket>();
   const sseClients = new Set<http.ServerResponse>();
 
@@ -381,6 +421,9 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
     port: DEFAULT_PORT,
     url: null,
     startedAt: null,
+    commandApiEnabled: true,
+    apiToken: null,
+    commandEndpoint: null,
   };
 
   let syncedState: WebServerSyncedState = {
@@ -402,8 +445,17 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
     i18n: {},
     extensionSettingSchemas: [],
     extensions: [],
+    commands: [],
     disabledExtensionIds: [],
     settings: {},
+  };
+
+  const resolveInitialCommandApiToken = (): string => {
+    const envToken = typeof process.env.OBOX_WEB_API_TOKEN === 'string'
+      ? process.env.OBOX_WEB_API_TOKEN.trim()
+      : '';
+    if (envToken.length >= 16) return envToken;
+    return crypto.randomBytes(24).toString('hex');
   };
 
   const emitStatus = (next: WebServerStatus) => {
@@ -463,11 +515,32 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
         ? patch.extensionSettingSchemas
         : syncedState.extensionSettingSchemas,
       extensions: Array.isArray(patch.extensions) ? patch.extensions : syncedState.extensions,
+      commands: Array.isArray(patch.commands) ? patch.commands : syncedState.commands,
       disabledExtensionIds: Array.isArray(patch.disabledExtensionIds)
         ? patch.disabledExtensionIds.map(String)
         : syncedState.disabledExtensionIds,
       settings: patch.settings ? sanitizeSettingsMap(patch.settings) : syncedState.settings,
     };
+    if (typeof syncedState.settings?.['web.commandApiEnabled'] === 'boolean') {
+      const nextEnabled = syncedState.settings['web.commandApiEnabled'];
+      if (nextEnabled !== commandApiEnabled) {
+        commandApiEnabled = nextEnabled;
+        if (status.running) {
+          commandApiToken = commandApiEnabled
+            ? commandApiToken || resolveInitialCommandApiToken()
+            : null;
+          emitStatus({
+            ...status,
+            commandApiEnabled,
+            apiToken: commandApiEnabled ? commandApiToken : null,
+            commandEndpoint:
+              commandApiEnabled && status.url ? `${status.url}/api/commands/execute` : null,
+          });
+        } else {
+          status = { ...status, commandApiEnabled, apiToken: null, commandEndpoint: null };
+        }
+      }
+    }
     broadcastStateToSse();
   };
 
@@ -820,8 +893,15 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
 
     // 3. Proxy-aware Network, Single-Turn AI, Commands, Notifications, Environment & Config
     switch (method) {
-      case 'commands.executeCommand':
-        return ensureNativeCommandReady(String(args[0] ?? ''), args.slice(1), extensionId);
+      case 'commands.executeCommand': {
+        const cmdId = String(args[0] ?? '').trim();
+        const cmdArgs = args.slice(1);
+        const execOutcome = await executeRegisteredCommand(cmdId, cmdArgs, DEFAULT_COMMAND_TIMEOUT_MS, extensionId);
+        if (!execOutcome.ok) {
+          throw new Error(execOutcome.error || `Command "${cmdId}" failed`);
+        }
+        return execOutcome.result;
+      }
       case 'net.fetch':
         return proxiedFetch(String(args[0] ?? ''), (args[1] ?? {}) as NetFetchOptions);
       case 'net.getProxyConfig':
@@ -912,12 +992,17 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
     }
   };
 
-  const isAuthorizedApiRequest = (req: http.IncomingMessage): boolean => {
-    if (!csrfToken) return false;
+  const extractProvidedAuthToken = (req: http.IncomingMessage): string => {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.trim()) {
+      const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+      if (match && match[1]) return match[1].trim();
+    }
     const headerToken = req.headers['x-obox-web-token'];
-    const provided = typeof headerToken === 'string' ? headerToken : '';
-    if (!safeTimingEqual(provided, csrfToken)) return false;
+    return typeof headerToken === 'string' ? headerToken.trim() : '';
+  };
 
+  const hasValidOriginHeader = (req: http.IncomingMessage): boolean => {
     // Verify Origin matches Host when present (prevents cross-site browser CSRF)
     const origin = req.headers.origin;
     const host = req.headers.host;
@@ -930,6 +1015,156 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
       }
     }
     return true;
+  };
+
+  const isAuthorizedApiRequest = (req: http.IncomingMessage): boolean => {
+    if (!csrfToken) return false;
+    const headerToken = req.headers['x-obox-web-token'];
+    const provided = typeof headerToken === 'string' ? headerToken.trim() : '';
+    if (!provided || !safeTimingEqual(provided, csrfToken)) return false;
+    return hasValidOriginHeader(req);
+  };
+
+  const isAuthorizedCommandApiRequest = (req: http.IncomingMessage): boolean => {
+    const provided = extractProvidedAuthToken(req);
+    if (!provided) return false;
+    const matchesApiToken = Boolean(commandApiToken && safeTimingEqual(provided, commandApiToken));
+    const matchesCsrfToken = Boolean(csrfToken && safeTimingEqual(provided, csrfToken));
+    if (!matchesApiToken && !matchesCsrfToken) return false;
+    return hasValidOriginHeader(req);
+  };
+
+  const listAvailableCommands = async (): Promise<WebServerCommandItem[]> => {
+    const merged = new Map<string, WebServerCommandItem>();
+    for (const item of syncedState.commands ?? []) {
+      if (item && typeof item.command === 'string' && item.command.trim()) {
+        merged.set(item.command.trim(), item);
+      }
+    }
+
+    // Include commands registered in active Node.js sandboxed extensions
+    if (deps.nodeSandbox) {
+      for (const active of deps.nodeSandbox.listActive()) {
+        for (const cmd of active.registeredCommands) {
+          if (!merged.has(cmd)) {
+            merged.set(cmd, {
+              command: cmd,
+              extensionId: active.extensionId,
+              source: 'extension',
+            });
+          }
+        }
+      }
+    }
+
+    // Include manifest-declared commands from enabled extensions (for lazy-activated native/JS extensions)
+    const disabled = new Set(syncedState.disabledExtensionIds ?? []);
+    const locale = syncedState.locale || 'zh-CN';
+    try {
+      const entries = await scanEntriesOnDemand();
+      for (const entry of entries) {
+        if (!entry.manifestRaw) continue;
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(entry.manifestRaw) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        const extId = typeof parsed.id === 'string' ? parsed.id.trim() : '';
+        if (!extId || disabled.has(extId)) continue;
+        const bundles = parseI18nBundles(entry.i18nFiles);
+        const extName = resolveLocalized(parsed.name, bundles, locale, extId);
+        const contributes = parsed.contributes as
+          | { commands?: Array<{ command?: string; title?: unknown; category?: unknown }> }
+          | undefined;
+        if (!Array.isArray(contributes?.commands)) continue;
+        for (const c of contributes.commands) {
+          const cmdId = typeof c?.command === 'string' ? c.command.trim() : '';
+          if (!cmdId || merged.has(cmdId)) continue;
+          merged.set(cmdId, {
+            command: cmdId,
+            title: resolveLocalized(c.title, bundles, locale, cmdId),
+            category: resolveLocalized(c.category, bundles, locale, extName),
+            extensionId: extId,
+            source: 'extension',
+          });
+        }
+      }
+    } catch {
+      // Fall back to synced command list if disk scan fails
+    }
+
+    return Array.from(merged.values()).sort((a, b) => a.command.localeCompare(b.command));
+  };
+
+  const executeRegisteredCommand = async (
+    command: string,
+    args: unknown[],
+    timeoutMs: number,
+    callerExtensionId = '',
+  ): Promise<{ ok: boolean; status: number; result?: unknown; error?: string }> => {
+    const cleanCmd = command.trim();
+    if (!cleanCmd || !VALID_COMMAND_ID_RE.test(cleanCmd)) {
+      return { ok: false, status: 400, error: `Invalid command identifier: "${command}"` };
+    }
+
+    // Special handling for web.stop so the HTTP caller receives a clean 200 JSON response before sockets close
+    if (cleanCmd === 'web.stop') {
+      setImmediate(() => {
+        void stop().catch(() => {});
+      });
+      return { ok: true, status: 200, result: { stopping: true } };
+    }
+
+    // 1. Primary dispatch to Electron main workbench (`obox.commands.executeCommand`),
+    //    which covers all built-in obox commands, system extension commands, and activated JS/Rust/Python commands.
+    if (deps.onExecuteCommand) {
+      try {
+        const hostOutcome = await deps.onExecuteCommand(cleanCmd, args, timeoutMs);
+        if (hostOutcome.found) {
+          if (hostOutcome.ok) {
+            return { ok: true, status: 200, result: hostOutcome.result };
+          }
+          const errMsg = hostOutcome.error || `Command "${cleanCmd}" failed`;
+          const isTimeout = /timed?\s*out/i.test(errMsg);
+          return { ok: false, status: isTimeout ? 504 : 500, error: errMsg };
+        }
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        const isTimeout = /timed?\s*out/i.test(errMsg);
+        return { ok: false, status: isTimeout ? 504 : 500, error: errMsg };
+      }
+    }
+
+    // 2. Fallback to active main-process Node.js sandboxed extensions (works even if main window is hidden/closed)
+    if (deps.nodeSandbox) {
+      const owner = deps.nodeSandbox
+        .listActive()
+        .find((item) => item.registeredCommands.includes(cleanCmd));
+      if (owner) {
+        const sandboxOutcome = await deps.nodeSandbox.invokeCommand(owner.extensionId, cleanCmd, args);
+        if (sandboxOutcome.ok) {
+          return { ok: true, status: 200, result: sandboxOutcome.result };
+        }
+        const errMsg = sandboxOutcome.error || `Command "${cleanCmd}" failed`;
+        const isTimeout = /timed?\s*out/i.test(errMsg);
+        return { ok: false, status: isTimeout ? 504 : 500, error: errMsg };
+      }
+    }
+
+    // 3. Fallback to native Rust / Python extensions (with lazy activation by manifest command declaration)
+    try {
+      const nativeResult = await ensureNativeCommandReady(cleanCmd, args, callerExtensionId);
+      return { ok: true, status: 200, result: nativeResult };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const notFound = /is not registered/i.test(msg);
+      return {
+        ok: false,
+        status: notFound ? 404 : 500,
+        error: msg,
+      };
+    }
   };
 
   const handleStaticAppAsset = (
@@ -1274,6 +1509,121 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
         return;
       }
 
+      if (pathname === '/api/commands' && method === 'GET') {
+        if (!commandApiEnabled) {
+          sendJson(res, 403, { ok: false, error: 'HTTP Command API is disabled in obox Settings -> Web.' });
+          return;
+        }
+        if (!isAuthorizedCommandApiRequest(req)) {
+          sendJson(res, 401, { ok: false, error: 'Unauthorized: provide Authorization: Bearer <token> or X-Obox-Web-Token' });
+          return;
+        }
+        try {
+          const commands = await listAvailableCommands();
+          sendJson(res, 200, { ok: true, count: commands.length, commands });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (
+        (pathname === '/api/commands/execute' || pathname.startsWith('/api/commands/')) &&
+        method === 'POST'
+      ) {
+        if (!commandApiEnabled) {
+          sendJson(res, 403, { ok: false, error: 'HTTP Command API is disabled in obox Settings -> Web.' });
+          return;
+        }
+        if (!isAuthorizedCommandApiRequest(req)) {
+          sendJson(res, 401, { ok: false, error: 'Unauthorized: provide Authorization: Bearer <token> or X-Obox-Web-Token' });
+          return;
+        }
+        const startedAt = Date.now();
+        try {
+          const body = await readJsonBody(req);
+          const isPathForm = pathname !== '/api/commands/execute';
+          let commandId = '';
+          if (isPathForm) {
+            try {
+              commandId = decodeURIComponent(pathname.slice('/api/commands/'.length)).trim();
+            } catch {
+              sendJson(res, 400, { ok: false, error: 'Malformed command path encoding' });
+              return;
+            }
+          } else {
+            commandId = typeof body.command === 'string' ? body.command.trim() : '';
+          }
+
+          if (!commandId || !VALID_COMMAND_ID_RE.test(commandId)) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'Missing or invalid "command" identifier',
+            });
+            return;
+          }
+
+          let args: unknown[] = [];
+          if (body.args !== undefined) {
+            if (!Array.isArray(body.args)) {
+              sendJson(res, 400, { ok: false, command: commandId, error: '"args" must be a JSON array' });
+              return;
+            }
+            if (body.args.length > MAX_COMMAND_ARGS) {
+              sendJson(res, 400, {
+                ok: false,
+                command: commandId,
+                error: `"args" exceeds maximum length of ${MAX_COMMAND_ARGS}`,
+              });
+              return;
+            }
+            args = body.args;
+          } else if ('arg' in body) {
+            args = [body.arg];
+          } else if (isPathForm) {
+            // Allow passing a direct JSON object payload to POST /api/commands/:command
+            const restEntries = Object.entries(body).filter(([k]) => k !== 'timeoutMs');
+            if (restEntries.length > 0) {
+              args = [Object.fromEntries(restEntries)];
+            }
+          }
+
+          const rawTimeout = typeof body.timeoutMs === 'number' && Number.isFinite(body.timeoutMs)
+            ? Math.trunc(body.timeoutMs)
+            : DEFAULT_COMMAND_TIMEOUT_MS;
+          const timeoutMs = Math.max(MIN_COMMAND_TIMEOUT_MS, Math.min(MAX_COMMAND_TIMEOUT_MS, rawTimeout));
+
+          const outcome = await executeRegisteredCommand(commandId, args, timeoutMs);
+          const durationMs = Date.now() - startedAt;
+          if (!res.writableEnded && !res.destroyed) {
+            if (outcome.ok) {
+              sendJson(res, outcome.status, {
+                ok: true,
+                command: commandId,
+                result: outcome.result,
+                durationMs,
+              });
+            } else {
+              sendJson(res, outcome.status, {
+                ok: false,
+                command: commandId,
+                error: outcome.error || 'Command execution failed',
+                durationMs,
+              });
+            }
+          }
+        } catch (err) {
+          if (!res.writableEnded && !res.destroyed) {
+            sendJson(res, 400, {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+              durationMs: Date.now() - startedAt,
+            });
+          }
+        }
+        return;
+      }
+
       if (pathname === '/api/rpc' && method === 'POST') {
         if (!isAuthorizedApiRequest(req)) {
           sendJson(res, 403, { ok: false, error: 'Forbidden' });
@@ -1311,6 +1661,9 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
         port: prevPort,
         url: null,
         startedAt: null,
+        commandApiEnabled,
+        apiToken: null,
+        commandEndpoint: null,
       };
       emitStatus(next);
       return next;
@@ -1319,10 +1672,13 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
     const closingServer = server;
     server = null;
     csrfToken = null;
+    commandApiToken = null;
     emitStatus({
       ...status,
       state: 'stopping',
       running: false,
+      apiToken: null,
+      commandEndpoint: null,
       error: undefined,
     });
 
@@ -1360,6 +1716,9 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
       port: prevPort,
       url: null,
       startedAt: null,
+      commandApiEnabled,
+      apiToken: null,
+      commandEndpoint: null,
     };
     emitStatus(stoppedStatus);
     deps.onMemoryReclaimHint?.();
@@ -1367,6 +1726,9 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
   };
 
   const start = async (options?: WebServerStartOptions): Promise<WebServerStatus> => {
+    if (typeof options?.commandApiEnabled === 'boolean') {
+      commandApiEnabled = options.commandApiEnabled;
+    }
     let host: string;
     let port: number;
     try {
@@ -1380,6 +1742,9 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
         port: Number(options?.port ?? status.port) || DEFAULT_PORT,
         url: null,
         startedAt: null,
+        commandApiEnabled,
+        apiToken: null,
+        commandEndpoint: null,
         error: err instanceof Error ? err.message : String(err),
       };
       emitStatus(errStatus);
@@ -1387,6 +1752,18 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
     }
 
     if (server && status.running && status.host === host && status.port === port) {
+      if (status.commandApiEnabled !== commandApiEnabled) {
+        commandApiToken = commandApiEnabled
+          ? commandApiToken || resolveInitialCommandApiToken()
+          : null;
+        emitStatus({
+          ...status,
+          commandApiEnabled,
+          apiToken: commandApiEnabled ? commandApiToken : null,
+          commandEndpoint:
+            commandApiEnabled && status.url ? `${status.url}/api/commands/execute` : null,
+        });
+      }
       return getStatus();
     }
     if (server) {
@@ -1400,6 +1777,9 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
       port,
       url: null,
       startedAt: null,
+      commandApiEnabled,
+      apiToken: null,
+      commandEndpoint: null,
     });
 
     const nextServer = http.createServer(handleRequest);
@@ -1414,7 +1794,8 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
       });
     });
 
-    const nextToken = crypto.randomBytes(24).toString('hex');
+    const nextCsrfToken = crypto.randomBytes(24).toString('hex');
+    const nextApiToken = commandApiEnabled ? resolveInitialCommandApiToken() : null;
 
     return new Promise<WebServerStatus>((resolve) => {
       const onError = (err: NodeJS.ErrnoException) => {
@@ -1436,6 +1817,9 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
           port,
           url: null,
           startedAt: null,
+          commandApiEnabled,
+          apiToken: null,
+          commandEndpoint: null,
           error: message,
         };
         emitStatus(errStatus);
@@ -1447,7 +1831,8 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
         nextServer.removeListener('error', onError);
         nextServer.unref();
         server = nextServer;
-        csrfToken = nextToken;
+        csrfToken = nextCsrfToken;
+        commandApiToken = nextApiToken;
         const url = formatServerUrl(host, port);
         const runningStatus: WebServerStatus = {
           state: 'running',
@@ -1456,11 +1841,28 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
           port,
           url,
           startedAt: Date.now(),
+          commandApiEnabled,
+          apiToken: nextApiToken,
+          commandEndpoint: commandApiEnabled ? `${url}/api/commands/execute` : null,
         };
         emitStatus(runningStatus);
         resolve(runningStatus);
       });
     });
+  };
+
+  const rotateApiToken = (): WebServerStatus => {
+    if (!server || !status.running || !commandApiEnabled) {
+      return getStatus();
+    }
+    const nextApiToken = crypto.randomBytes(24).toString('hex');
+    commandApiToken = nextApiToken;
+    const nextStatus: WebServerStatus = {
+      ...status,
+      apiToken: nextApiToken,
+    };
+    emitStatus(nextStatus);
+    return nextStatus;
   };
 
   const toggle = async (options?: WebServerStartOptions): Promise<WebServerStatus> => {
@@ -1495,6 +1897,7 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
       }
       server = null;
       csrfToken = null;
+      commandApiToken = null;
     }
   };
 
@@ -1503,6 +1906,7 @@ export function createWebServerManager(deps: WebServerManagerDeps) {
     start,
     stop,
     toggle,
+    rotateApiToken,
     updateSyncedState,
     dispose,
   };

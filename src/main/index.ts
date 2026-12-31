@@ -32,7 +32,10 @@ import { createExtensionFsGuard } from './system/fsGuard';
 import { resolveOboxHomeDir } from './system/oboxHome';
 import { createPermissionManager } from './system/permissionManager';
 import { createGlobalShortcutManager } from './system/shortcutManager';
-import { createWebServerManager } from './system/webServer';
+import {
+  createWebServerManager,
+  type WebServerCommandDispatchResult,
+} from './system/webServer';
 import { createTrayManager } from './tray/trayManager';
 import type {
   DesktopNotificationOptions,
@@ -1251,6 +1254,73 @@ export async function bootstrapOboxMain(): Promise<void> {
     onAuthorizeFsAccess: (req) => fsGuard.authorize(req),
   });
 
+  let webServerCmdSeq = 0;
+  const webServerPendingCmds = new Map<
+    string,
+    {
+      resolve: (res: WebServerCommandDispatchResult) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  const dispatchWebServerCommand = (
+    command: string,
+    args: unknown[],
+    timeoutMs: number,
+  ): Promise<WebServerCommandDispatchResult> => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return Promise.resolve({ ok: false, found: false });
+    }
+    const requestId = `ws_cmd_${Date.now()}_${++webServerCmdSeq}`;
+    const boundedTimeout = Math.max(1000, Math.min(60000, Math.floor(timeoutMs) || 30000));
+    return new Promise<WebServerCommandDispatchResult>((resolve) => {
+      const timer = setTimeout(() => {
+        webServerPendingCmds.delete(requestId);
+        resolve({
+          ok: false,
+          found: true,
+          error: `Command '${command}' timed out after ${boundedTimeout}ms`,
+        });
+      }, boundedTimeout);
+      webServerPendingCmds.set(requestId, { resolve, timer });
+      try {
+        mainWindow!.webContents.send('web-server:exec-command', {
+          requestId,
+          command,
+          args,
+        });
+      } catch (err) {
+        clearTimeout(timer);
+        webServerPendingCmds.delete(requestId);
+        resolve({
+          ok: false,
+          found: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    });
+  };
+
+  const replyWebServerCommandResult = (payload: {
+    requestId: string;
+    ok: boolean;
+    found: boolean;
+    result?: unknown;
+    error?: string;
+  }): boolean => {
+    const pending = webServerPendingCmds.get(payload.requestId);
+    if (!pending) return false;
+    clearTimeout(pending.timer);
+    webServerPendingCmds.delete(payload.requestId);
+    pending.resolve({
+      ok: payload.ok,
+      found: payload.found,
+      result: payload.result,
+      error: payload.error,
+    });
+    return true;
+  };
+
   const webServerManager = createWebServerManager({
     app,
     shell,
@@ -1259,6 +1329,8 @@ export async function bootstrapOboxMain(): Promise<void> {
     getUserExtensionsDir: () => activeUserExtensionsDir,
     nativeExtManager,
     sqliteManager,
+    nodeSandbox,
+    onExecuteCommand: dispatchWebServerCommand,
     onShowNotification: (opts) =>
       notificationManager.show(opts as unknown as DesktopNotificationOptions),
     onCloseNotification: (id) => notificationManager.close(id),
@@ -1281,6 +1353,11 @@ export async function bootstrapOboxMain(): Promise<void> {
   const cleanupResources = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    for (const [reqId, pending] of webServerPendingCmds.entries()) {
+      clearTimeout(pending.timer);
+      pending.resolve({ ok: false, found: true, error: 'obox is shutting down' });
+      webServerPendingCmds.delete(reqId);
+    }
     memoryReclaim.dispose();
     shortcutManager.dispose();
     webServerManager.dispose();
@@ -1557,6 +1634,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     permissionManager,
     nodeSandbox,
     webServerManager,
+    replyWebServerCommandResult,
     onConsumePendingProtocolUrls: consumePendingProtocolUrls,
     onOpenProtocolUrl: handleIncomingProtocolUrl,
   });

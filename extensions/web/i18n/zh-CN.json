@@ -6,8 +6,13 @@
   "cmd.start": "启动 Web 服务",
   "cmd.stop": "关闭 Web 服务",
   "cmd.openBrowser": "在浏览器中打开 Web 门户",
+  "cmd.copyApiToken": "复制命令 API 访问令牌 (Bearer Token)",
+  "cmd.rotateApiToken": "重置命令 API 访问令牌",
+  "cmd.copyCommandCurl": "复制 HTTP POST 命令调用示例 (curl)",
   "setting.host.title": "监听主机地址 (Host)",
   "setting.host.desc": "Web 服务绑定的网络地址，默认 127.0.0.1（仅本机访问）；设为 0.0.0.0 可允许局域网访问。重启服务后生效。",
   "setting.port.title": "监听端口 (Port)",
-  "setting.port.desc": "Web 服务监听的 TCP 端口号（1–65535），默认 18080。修改后重新启动 Web 服务生效。"
+  "setting.port.desc": "Web 服务监听的 TCP 端口号（1–65535），默认 18080。修改后重新启动 Web 服务生效。",
+  "setting.commandApiEnabled.title": "启用 HTTP POST 命令执行接口",
+  "setting.commandApiEnabled.desc": "允许外部脚本或自动化工具使用 Bearer Token 通过 POST /api/commands/execute 或 POST /api/commands/<command> 调用 obox 与已安装扩展注册的命令。"
 }

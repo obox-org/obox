@@ -242,6 +242,39 @@ obox://{extensionName}.{author}/{command}[?key=value&...]
 - **冷启动与参数透传**：若调用链接时 obox 尚未启动，主进程会先暂存协议 URL，待扩展扫描与激活完成后自动执行；查询参数会合并为首参对象 `{ ...params, __oboxProtocol: { url, extensionId, command, params } }` 传递给命令处理器。
 - **已打开微前端实时跳转**：当命令调用 `obox.apps.open(appId)` 聚焦一个已打开的微前端窗口时，宿主会向其 iframe 派发 `{ type: 'obox:app-activated', appId }` 消息，微前端可据此无刷新切换到对应子页面。
 
+### 2.10 `web.obox` HTTP POST 命令执行接口
+
+启用内置 `web.obox` Web 服务后（可在 **设置 → Web** 中配置 `web.host`、`web.port` 与 `web.commandApiEnabled`），外部自动化脚本、快捷键工具或第三方程序可通过 HTTP 接口查询并执行 obox 内置命令及已安装扩展（JS/TS 沙箱、系统扩展、原生 Rust/Python）注册的命令：
+
+| 接口 | 方法 | 说明 |
+| :--- | :--- | :--- |
+| `/api/commands` | `GET` | 列出当前已注册的 obox 内置命令与扩展命令清单。 |
+| `/api/commands/execute` | `POST` | 执行指定命令。请求体：`{ "command": string, "args"?: unknown[], "arg"?: unknown, "timeoutMs"?: number }`。 |
+| `/api/commands/:command` | `POST` | REST 快捷形式，路径参数 `:command` 为命令 ID（URL 编码）。请求体支持 `{ "args": [...] }`、`{ "arg": ... }`、空对象 `{}`，或直接传任意 JSON 对象作为首个参数 `[payload]`。 |
+
+**鉴权与安全约束**：
+- 每次启动 Web 服务时主进程在内存中生成高熵 192-bit 随机令牌（也可通过环境变量 `OBOX_WEB_API_TOKEN` 指定不少于 16 位固定令牌）；令牌不会写入 `localStorage` 或暴露给公开 Web 页面。
+- 请求必须携带 `Authorization: Bearer <token>` 或 `X-Obox-Web-Token: <token>`，支持在状态栏悬停菜单或命令面板中一键复制/重置（`web.copyApiToken`、`web.copyCommandCurl`、`web.rotateApiToken`）。
+- 仅允许同源或无 `Origin` 头的非浏览器客户端访问，拦截跨站浏览器 CSRF 请求。
+
+```bash
+# 1. 查询已注册命令列表
+curl "http://127.0.0.1:18080/api/commands" \
+  -H "Authorization: Bearer <YOUR_TOKEN>"
+
+# 2. 通过统一端点执行命令
+curl -X POST "http://127.0.0.1:18080/api/commands/execute" \
+  -H "Authorization: Bearer <YOUR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"command": "obox.openSettings", "args": ["appearance"]}'
+
+# 3. 通过 REST 路径快捷调用扩展命令
+curl -X POST "http://127.0.0.1:18080/api/commands/wordMemory.study" \
+  -H "Authorization: Bearer <YOUR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
 ---
 
 ## 3. 沙箱 HTML / Vite 微前端的 `window.obox` RPC 桥

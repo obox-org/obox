@@ -6,8 +6,13 @@
   "cmd.start": "Web サービスを起動",
   "cmd.stop": "Web サービスを停止",
   "cmd.openBrowser": "ブラウザで Web ポータルを開く",
+  "cmd.copyApiToken": "コマンド API Bearer トークンをコピー",
+  "cmd.rotateApiToken": "コマンド API トークンを再生成",
+  "cmd.copyCommandCurl": "HTTP POST コマンド実行例 (curl) をコピー",
   "setting.host.title": "待受ホスト (Host)",
   "setting.host.desc": "Web サービスがバインドするアドレス。既定値は 127.0.0.1（ローカル限定）、0.0.0.0 で LAN 公開が可能です。次回起動時に反映されます。",
   "setting.port.title": "待受ポート (Port)",
-  "setting.port.desc": "Web サービスの TCP ポート番号（1〜65535）。既定値は 18080 です。次回起動時に反映されます。"
+  "setting.port.desc": "Web サービスの TCP ポート番号（1〜65535）。既定値は 18080 です。次回起動時に反映されます。",
+  "setting.commandApiEnabled.title": "HTTP POST コマンド実行 API を有効にする",
+  "setting.commandApiEnabled.desc": "Bearer トークン認証済みの外部クライアントが POST /api/commands/execute または POST /api/commands/<command> で obox や拡張機能のコマンドを実行できるようにします。"
 }

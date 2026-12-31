@@ -401,11 +401,12 @@ const api = {
 
   // Built-in Web Service System Extension (`web.obox`)
   webServerGetStatus: () => ipcRenderer.invoke('web-server:get-status'),
-  webServerStart: (options?: { host?: string; port?: number }) =>
+  webServerStart: (options?: { host?: string; port?: number; commandApiEnabled?: boolean }) =>
     ipcRenderer.invoke('web-server:start', options ?? {}),
   webServerStop: () => ipcRenderer.invoke('web-server:stop'),
-  webServerToggle: (options?: { host?: string; port?: number }) =>
+  webServerToggle: (options?: { host?: string; port?: number; commandApiEnabled?: boolean }) =>
     ipcRenderer.invoke('web-server:toggle', options ?? {}),
+  webServerRotateToken: () => ipcRenderer.invoke('web-server:rotate-token'),
   webServerSyncState: (state: Record<string, unknown>) =>
     ipcRenderer.invoke('web-server:sync-state', state ?? {}),
   onWebServerStatusChange: (callback: (status: unknown) => void) => {
@@ -436,6 +437,24 @@ const api = {
     ipcRenderer.on('web-server:setting-updated', handler);
     return () => ipcRenderer.removeListener('web-server:setting-updated', handler);
   },
+  onWebServerCommandRequest: (
+    callback: (payload: { requestId: string; command: string; args: unknown[] }) => void,
+  ) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      if (payload && typeof payload === 'object') {
+        callback(payload as { requestId: string; command: string; args: unknown[] });
+      }
+    };
+    ipcRenderer.on('web-server:exec-command', handler);
+    return () => ipcRenderer.removeListener('web-server:exec-command', handler);
+  },
+  replyWebServerCommandResult: (payload: {
+    requestId: string;
+    ok: boolean;
+    found: boolean;
+    result?: unknown;
+    error?: string;
+  }) => ipcRenderer.invoke('web-server:exec-command-reply', payload),
 
   // Global Shortcuts & Custom-Drawn System Tray Context Menu
   syncGlobalShortcuts: (registrations: Array<Record<string, unknown>>) =>

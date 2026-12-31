@@ -719,6 +719,9 @@ function createWebServerFallback() {
     port: 18080,
     url: null,
     startedAt: null,
+    commandApiEnabled: true,
+    apiToken: null,
+    commandEndpoint: null,
   };
   const listeners = new Set<(next: WebServerStatus) => void>();
   const emit = (next: WebServerStatus) => {
@@ -731,6 +734,10 @@ function createWebServerFallback() {
     webServerStart: async (options?: WebServerStartOptions) => {
       const host = String(options?.host || status.host || '127.0.0.1').trim() || '127.0.0.1';
       const port = Number(options?.port || status.port || 18080);
+      const commandApiEnabled =
+        typeof options?.commandApiEnabled === 'boolean'
+          ? options.commandApiEnabled
+          : status.commandApiEnabled;
       const next: WebServerStatus = {
         state: 'error',
         running: false,
@@ -738,6 +745,9 @@ function createWebServerFallback() {
         port,
         url: null,
         startedAt: null,
+        commandApiEnabled,
+        apiToken: null,
+        commandEndpoint: null,
         error: 'Web 服务需要在 Electron 桌面版 obox 后台进程中启动。',
       };
       emit(next);
@@ -751,6 +761,9 @@ function createWebServerFallback() {
         port: status.port,
         url: null,
         startedAt: null,
+        commandApiEnabled: status.commandApiEnabled,
+        apiToken: null,
+        commandEndpoint: null,
       };
       emit(next);
       return next;
@@ -764,12 +777,19 @@ function createWebServerFallback() {
           port: status.port,
           url: null,
           startedAt: null,
+          commandApiEnabled: status.commandApiEnabled,
+          apiToken: null,
+          commandEndpoint: null,
         };
         emit(next);
         return next;
       }
       const host = String(options?.host || status.host || '127.0.0.1').trim() || '127.0.0.1';
       const port = Number(options?.port || status.port || 18080);
+      const commandApiEnabled =
+        typeof options?.commandApiEnabled === 'boolean'
+          ? options.commandApiEnabled
+          : status.commandApiEnabled;
       const next: WebServerStatus = {
         state: 'error',
         running: false,
@@ -777,17 +797,23 @@ function createWebServerFallback() {
         port,
         url: null,
         startedAt: null,
+        commandApiEnabled,
+        apiToken: null,
+        commandEndpoint: null,
         error: 'Web 服务需要在 Electron 桌面版 obox 后台进程中启动。',
       };
       emit(next);
       return next;
     },
+    webServerRotateToken: async () => ({ ...status }),
     webServerSyncState: async () => true,
     onWebServerStatusChange: (cb: (next: WebServerStatus) => void) => {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
     onWebServerSettingUpdated: () => () => {},
+    onWebServerCommandRequest: () => () => {},
+    replyWebServerCommandResult: async () => false,
   };
 }
 

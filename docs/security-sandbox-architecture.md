@@ -115,3 +115,13 @@
 
 - **远程 SSH/SFTP 选择器**：`obox.window.showRemoteOpenDialog(options)` 与 `obox.window.showRemoteDirectoryDialog(options)` 由 `src/main/system/sftpService.ts`（通过 `spawn(..., { shell: false })` 调用内嵌 Python 3.14t + `paramiko`）驱动，需通过 `obox.permission.SSH_SFTP` 权限校验，并呈现模拟 Windows 资源管理器的对话框（`RemoteFilePickerModal.tsx`），支持地址栏面包屑、前进/后退、上级目录、隐藏文件切换、搜索过滤、排序、新建远程目录以及单选/多选。
 - **个性化窗口定制**：扩展可在 `openWindow(options)`、句柄方法（`setOpacity`、`center`、`flashFrame`、`customize`）以及微前端内的 `obox.window.customizeCurrentWindow(patch)` 中定制窗口透明度、背景材质（`mica` / `acrylic` / `tabbed` / `vibrancy`）、圆角半径、主题强调色、置顶层级、防截屏保护、阴影与鼠标穿透（受 `obox.permission.WINDOW_CUSTOMIZE` 权限控制）。
+
+---
+
+## 7. `web.obox` HTTP POST 命令接口安全边界
+
+内置 Web 服务提供的命令执行接口（`GET /api/commands`、`POST /api/commands/execute`、`POST /api/commands/:command`）默认仅绑定环回地址 `127.0.0.1`，并受以下纵深防护约束：
+1. **常时比对 Bearer 鉴权**：主进程启动时在内存中生成 192-bit 随机令牌（或读取环境变量 `OBOX_WEB_API_TOKEN`），校验采用 `crypto.timingSafeEqual`，且令牌绝不写入 `localStorage`、不通过 `/api/settings` 修改，也不下发至 Web 门户公开 HTML/SSE。
+2. **跨站请求阻断**：携带 `Origin` 头的浏览器请求仅允许与监听 `Host` 严格同源，拒绝跨站页面静默调用本地命令。
+3. **输入边界与沙箱透传**：命令 ID 经严格白名单正则校验、参数数量上限 16 个、超时范围限制在 `1000–60000ms`；命中扩展命令时仍遵循原有 `NodeExtensionSandbox`、`PermissionManager` 与 `ExtensionFsGuard` 边界。
+

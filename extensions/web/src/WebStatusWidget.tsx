@@ -13,12 +13,21 @@ const COPY = {
     running: '运行中',
     stopping: '关闭中...',
     error: '启动异常',
-    clickToStart: '点击启动',
-    clickToStop: '再次点击关闭',
+    clickToStart: '点击图标启动',
+    clickToStop: '再次点击图标关闭',
     addressLabel: '监听地址',
     configLabel: '配置地址',
+    cmdApiLabel: '命令接口',
+    cmdApiDisabled: '已关闭',
+    tokenLabel: '访问令牌',
+    copyToken: '复制令牌',
+    copyCurl: '复制 curl',
+    rotateToken: '重置令牌',
     startedToast: 'Web 服务已启动：',
     stoppedToast: 'Web 服务已关闭',
+    tokenCopied: '已复制命令 API Bearer Token',
+    curlCopied: '已复制 HTTP POST 命令调用示例',
+    tokenRotated: '已重置命令 API 令牌并复制到剪贴板',
   },
   'en-US': {
     name: 'Web Server',
@@ -27,12 +36,21 @@ const COPY = {
     running: 'Running',
     stopping: 'Stopping...',
     error: 'Error',
-    clickToStart: 'Click to start',
-    clickToStop: 'Click again to stop',
+    clickToStart: 'Click icon to start',
+    clickToStop: 'Click icon again to stop',
     addressLabel: 'Listening',
     configLabel: 'Configured',
+    cmdApiLabel: 'Command API',
+    cmdApiDisabled: 'Disabled',
+    tokenLabel: 'Bearer Token',
+    copyToken: 'Copy Token',
+    copyCurl: 'Copy curl',
+    rotateToken: 'Rotate',
     startedToast: 'Web server started: ',
     stoppedToast: 'Web server stopped',
+    tokenCopied: 'Copied Command API Bearer Token',
+    curlCopied: 'Copied HTTP POST curl snippet',
+    tokenRotated: 'Rotated Command API token and copied to clipboard',
   },
   'ja-JP': {
     name: 'Web サービス',
@@ -41,14 +59,35 @@ const COPY = {
     running: '稼働中',
     stopping: '停止処理中...',
     error: 'エラー',
-    clickToStart: 'クリックして起動',
+    clickToStart: 'アイコンをクリックして起動',
     clickToStop: '再クリックで停止',
     addressLabel: '待受アドレス',
     configLabel: '設定アドレス',
+    cmdApiLabel: 'コマンド API',
+    cmdApiDisabled: '無効',
+    tokenLabel: 'トークン',
+    copyToken: 'コピー',
+    copyCurl: 'curl コピー',
+    rotateToken: '再生成',
     startedToast: 'Web サービスを起動しました: ',
     stoppedToast: 'Web サービスを停止しました',
+    tokenCopied: 'コマンド API トークンをコピーしました',
+    curlCopied: 'HTTP POST curl 例をコピーしました',
+    tokenRotated: 'トークンを再生成してコピーしました',
   },
 } as const;
+
+function maskToken(token: string | null): string {
+  if (!token) return '—';
+  if (token.length <= 12) return '••••••••';
+  return `${token.slice(0, 6)}••••${token.slice(-4)}`;
+}
+
+function normalizeReachableUrl(url: string): string {
+  return url
+    .replace(/^http:\/\/0\.0\.0\.0:/i, 'http://127.0.0.1:')
+    .replace(/^http:\/\/\[::\]:/i, 'http://[::1]:');
+}
 
 function getStateColors(state: WebServerStatus['state']): {
   stroke: string;
@@ -97,6 +136,7 @@ export function StatusBarWidget() {
       ? settings['web.host'].trim()
       : DEFAULT_HOST;
   const configuredPort = Number(settings['web.port']) || DEFAULT_PORT;
+  const configuredCommandApiEnabled = settings['web.commandApiEnabled'] !== false;
 
   const [status, setStatus] = useState<WebServerStatus>({
     state: 'stopped',
@@ -105,6 +145,9 @@ export function StatusBarWidget() {
     port: configuredPort,
     url: null,
     startedAt: null,
+    commandApiEnabled: configuredCommandApiEnabled,
+    apiToken: null,
+    commandEndpoint: null,
   });
   const [hovered, setHovered] = useState(false);
 
@@ -135,6 +178,7 @@ export function StatusBarWidget() {
     const next = await electronBridge.webServerToggle({
       host: configuredHost,
       port: configuredPort,
+      commandApiEnabled: configuredCommandApiEnabled,
     });
     setStatus(next);
     if (next.running && next.url) {
@@ -143,6 +187,29 @@ export function StatusBarWidget() {
       notify(text.stoppedToast, 'info');
     } else if (next.state === 'error' && next.error) {
       notify(next.error, 'error');
+    }
+  };
+
+  const handleCopyToken = async () => {
+    if (!status.apiToken) return;
+    await electronBridge.writeClipboardText(status.apiToken);
+    notify(text.tokenCopied, 'success');
+  };
+
+  const handleCopyCurl = async () => {
+    if (!status.url || !status.apiToken) return;
+    const endpoint = `${normalizeReachableUrl(status.url)}/api/commands/execute`;
+    const snippet = `curl -X POST "${endpoint}" -H "Authorization: Bearer ${status.apiToken}" -H "Content-Type: application/json" -d '{"command":"obox.openSettings","args":[]}'`;
+    await electronBridge.writeClipboardText(snippet);
+    notify(text.curlCopied, 'success');
+  };
+
+  const handleRotateToken = async () => {
+    const next = await electronBridge.webServerRotateToken();
+    setStatus(next);
+    if (next.apiToken) {
+      await electronBridge.writeClipboardText(next.apiToken);
+      notify(text.tokenRotated, 'success');
     }
   };
 
@@ -167,6 +234,7 @@ export function StatusBarWidget() {
     status.running && status.url
       ? status.url
       : `http://${formattedConfiguredHost}:${configuredPort}`;
+  const commandApiActive = status.running && status.commandApiEnabled && Boolean(status.apiToken);
 
   return (
     <div
@@ -178,7 +246,6 @@ export function StatusBarWidget() {
         type="button"
         onClick={() => void handleToggle()}
         onFocus={() => setHovered(true)}
-        onBlur={() => setHovered(false)}
         aria-label={`${text.name}: ${stateLabel}`}
         className="inline-flex items-center justify-center px-2 h-full hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer shrink-0"
       >
@@ -204,35 +271,82 @@ export function StatusBarWidget() {
 
       {hovered && (
         <div
-          role="tooltip"
-          className="pointer-events-none absolute bottom-full right-0 mb-1.5 w-60 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] shadow-lg px-2.5 py-2 z-50 flex flex-col gap-1"
+          role="dialog"
+          aria-label={text.name}
+          className="absolute bottom-full right-0 pb-1.5 z-50"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold tracking-tight">{text.name}</span>
-            <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${colors.labelClass}`}>
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: colors.dot }}
-              />
-              {stateLabel}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--wb-text-secondary)]">
-            <span className="text-[var(--wb-text-muted)] shrink-0">
-              {status.running ? text.addressLabel : text.configLabel}
-            </span>
-            <span className="font-mono tabular-nums truncate">{displayEndpoint}</span>
-          </div>
-
-          {status.state === 'error' && status.error && (
-            <div className="text-[11px] text-red-400 break-words leading-snug pt-0.5 border-t border-[var(--wb-border)]">
-              {status.error}
+          <div className="w-72 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] shadow-lg px-2.5 py-2 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold tracking-tight">{text.name}</span>
+              <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${colors.labelClass}`}>
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: colors.dot }}
+                />
+                {stateLabel}
+              </span>
             </div>
-          )}
 
-          <div className="text-[10px] text-[var(--wb-text-muted)] pt-0.5 border-t border-[var(--wb-border)]">
-            {actionHint}
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--wb-text-secondary)]">
+              <span className="text-[var(--wb-text-muted)] shrink-0">
+                {status.running ? text.addressLabel : text.configLabel}
+              </span>
+              <span className="font-mono tabular-nums truncate">{displayEndpoint}</span>
+            </div>
+
+            {status.running && (
+              <div className="flex flex-col gap-1 pt-1 border-t border-[var(--wb-border)]">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--wb-text-secondary)]">
+                  <span className="text-[var(--wb-text-muted)] shrink-0">{text.cmdApiLabel}</span>
+                  <span className="font-mono text-[10px] truncate">
+                    {commandApiActive ? 'POST /api/commands/execute' : text.cmdApiDisabled}
+                  </span>
+                </div>
+                {commandApiActive && (
+                  <>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--wb-text-secondary)]">
+                      <span className="text-[var(--wb-text-muted)] shrink-0">{text.tokenLabel}</span>
+                      <span className="font-mono text-[10px] tabular-nums">
+                        {maskToken(status.apiToken)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyToken()}
+                        className="flex-1 px-1.5 py-1 rounded text-[10px] font-medium border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors cursor-pointer"
+                      >
+                        {text.copyToken}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCurl()}
+                        className="flex-1 px-1.5 py-1 rounded text-[10px] font-medium border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors cursor-pointer"
+                      >
+                        {text.copyCurl}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRotateToken()}
+                        className="px-1.5 py-1 rounded text-[10px] font-medium border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] transition-colors cursor-pointer"
+                      >
+                        {text.rotateToken}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {status.state === 'error' && status.error && (
+              <div className="text-[11px] text-red-400 break-words leading-snug pt-1 border-t border-[var(--wb-border)]">
+                {status.error}
+              </div>
+            )}
+
+            <div className="text-[10px] text-[var(--wb-text-muted)] pt-1 border-t border-[var(--wb-border)]">
+              {actionHint}
+            </div>
           </div>
         </div>
       )}

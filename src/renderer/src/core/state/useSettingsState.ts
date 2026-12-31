@@ -34,6 +34,7 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   'ai.systemPrompt': '',
   'web.host': '127.0.0.1',
   'web.port': 18080,
+  'web.commandApiEnabled': true,
 };
 
 function loadStoredSettings(): WorkbenchSettings {

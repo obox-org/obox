@@ -501,11 +501,16 @@ export interface OboxElectronAPI {
   webServerStart: (options?: WebServerStartOptions) => Promise<WebServerStatus>;
   webServerStop: () => Promise<WebServerStatus>;
   webServerToggle: (options?: WebServerStartOptions) => Promise<WebServerStatus>;
+  webServerRotateToken: () => Promise<WebServerStatus>;
   webServerSyncState: (state: WebServerSyncedState) => Promise<boolean>;
   onWebServerStatusChange: (callback: (status: WebServerStatus) => void) => () => void;
   onWebServerSettingUpdated: (
     callback: (payload: WebServerSettingUpdateEvent) => void,
   ) => () => void;
+  onWebServerCommandRequest: (
+    callback: (payload: WebServerCommandRequestEvent) => void,
+  ) => () => void;
+  replyWebServerCommandResult: (payload: WebServerCommandReplyPayload) => Promise<boolean>;
 
   // Global Shortcuts & Custom-Drawn System Tray Context Menu
   syncGlobalShortcuts: (
@@ -1140,12 +1145,38 @@ export interface WebServerStatus {
   port: number;
   url: string | null;
   startedAt: number | null;
+  commandApiEnabled: boolean;
+  apiToken: string | null;
+  commandEndpoint: string | null;
   error?: string;
 }
 
 export interface WebServerStartOptions {
   host?: string;
   port?: number;
+  commandApiEnabled?: boolean;
+}
+
+export interface WebServerCommandItem {
+  command: string;
+  title?: string;
+  category?: string;
+  extensionId?: string;
+  source?: 'builtin' | 'extension' | 'sandbox' | 'native';
+}
+
+export interface WebServerCommandRequestEvent {
+  requestId: string;
+  command: string;
+  args: unknown[];
+}
+
+export interface WebServerCommandReplyPayload {
+  requestId: string;
+  ok: boolean;
+  found: boolean;
+  result?: unknown;
+  error?: string;
 }
 
 export interface WebServerThemePresetItem {
@@ -1217,6 +1248,7 @@ export interface WebServerSyncedState {
   i18n?: Record<string, string>;
   extensionSettingSchemas?: WebServerExtensionSettingSchema[];
   extensions?: WebServerExtensionSummary[];
+  commands?: WebServerCommandItem[];
   disabledExtensionIds?: string[];
   settings?: Record<string, unknown>;
 }

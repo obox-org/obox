@@ -485,7 +485,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     });
     const safeSettings: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(settingsState.settings)) {
-      if (k === 'ai.apiKey' || k.toLowerCase().includes('apikey')) continue;
+      const low = k.toLowerCase();
+      if (k === 'ai.apiKey' || k === 'web.apiToken' || low.includes('apikey') || low.includes('apitoken')) {
+        continue;
+      }
       safeSettings[k] = v;
     }
     const themes = contributions.registeredThemes.map((th) => {
@@ -538,32 +541,78 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         system: Boolean(rec.manifest.system),
         enabled: rec.enabled,
       }));
-    void electronBridge
-      .webServerSyncState({
-        locale: settingsState.locale,
-        fontSize: settingsState.settings['workbench.fontSize'],
-        glassTint: settingsState.settings['workbench.glassTint'],
-        hardwareAccelerationActive: hwAccelActive,
-        theme: resolvedTheme,
-        themes,
-        glassTintPresets,
-        i18n: getLocaleMessages(settingsState.locale),
-        extensionSettingSchemas,
-        extensions: extSummaries,
-        disabledExtensionIds: extState.extensions
-          .filter((ext) => !ext.enabled)
-          .map((ext) => ext.manifest.id),
-        settings: safeSettings,
+    const cmdExtMap = new Map<string, string>();
+    for (const rec of extState.extensions) {
+      if (!rec.installed || !rec.enabled) continue;
+      const manifestCmds = rec.manifest.contributes?.commands ?? [];
+      for (const mc of manifestCmds) {
+        if (mc.command) cmdExtMap.set(mc.command, rec.manifest.id);
+      }
+    }
+    const contribCmdMap = new Map<string, { title?: string; category?: string }>();
+    for (const cc of contributions.registeredCommands) {
+      contribCmdMap.set(cc.command, {
+        title: settingsState.rt(cc.title),
+        category: cc.category ? settingsState.rt(cc.category) : undefined,
+      });
+    }
+    let cancelled = false;
+    void oboxApi.commands
+      .getCommands(true)
+      .catch(() => [] as string[])
+      .then((liveIds) => {
+        if (cancelled) return;
+        const mergedIds = new Set<string>(liveIds);
+        for (const cc of contributions.registeredCommands) {
+          if (cc.command && !cc.command.startsWith('_')) {
+            mergedIds.add(cc.command);
+          }
+        }
+        const commands = Array.from(mergedIds)
+          .sort()
+          .map((cmdId) => {
+            const meta = contribCmdMap.get(cmdId);
+            const extId = cmdExtMap.get(cmdId);
+            return {
+              command: cmdId,
+              title: meta?.title,
+              category: meta?.category,
+              extensionId: extId,
+              source: (extId ? 'extension' : 'builtin') as 'builtin' | 'extension',
+            };
+          });
+        return electronBridge.webServerSyncState({
+          locale: settingsState.locale,
+          fontSize: settingsState.settings['workbench.fontSize'],
+          glassTint: settingsState.settings['workbench.glassTint'],
+          hardwareAccelerationActive: hwAccelActive,
+          theme: resolvedTheme,
+          themes,
+          glassTintPresets,
+          i18n: getLocaleMessages(settingsState.locale),
+          extensionSettingSchemas,
+          extensions: extSummaries,
+          commands,
+          disabledExtensionIds: extState.extensions
+            .filter((ext) => !ext.enabled)
+            .map((ext) => ext.manifest.id),
+          settings: safeSettings,
+        });
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [
     activeTheme,
     contributions.extensionSettingSchemas,
+    contributions.registeredCommands,
     contributions.registeredThemes,
     electronBridge,
     extState.extensions,
     hwAccelActive,
     isMainWorkbenchWindow,
+    oboxApi,
     settingsState.locale,
     settingsState.rt,
     settingsState.settings,
@@ -572,8 +621,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isMainWorkbenchWindow) return;
-    const isBlockedWebSettingKey = (k: string) =>
-      k === 'ai.apiKey' || k.toLowerCase().includes('apikey');
+    const isBlockedWebSettingKey = (k: string) => {
+      const low = k.toLowerCase();
+      return k === 'ai.apiKey' || k === 'web.apiToken' || low.includes('apikey') || low.includes('apitoken');
+    };
     const unsub = electronBridge.onWebServerSettingUpdated((payload) => {
       if (!payload || typeof payload !== 'object') return;
       if (payload.action === 'resetAll') {
@@ -819,6 +870,36 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
           }),
         );
     });
+    const unsubWebServerCmd = electronBridge.onWebServerCommandRequest((req) => {
+      void (async () => {
+        try {
+          const registered = await oboxApi.commands.getCommands(false);
+          if (!registered.includes(req.command)) {
+            await electronBridge.replyWebServerCommandResult({
+              requestId: req.requestId,
+              ok: false,
+              found: false,
+            });
+            return;
+          }
+          const callArgs = Array.isArray(req.args) ? req.args : [];
+          const result = await oboxApi.commands.executeCommand(req.command, ...callArgs);
+          await electronBridge.replyWebServerCommandResult({
+            requestId: req.requestId,
+            ok: true,
+            found: true,
+            result,
+          });
+        } catch (err) {
+          await electronBridge.replyWebServerCommandResult({
+            requestId: req.requestId,
+            ok: false,
+            found: true,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      })();
+    });
     const unsubNotifAction = electronBridge.onNotificationAction((event) => {
       oboxRuntime.notifyNotificationAction(event);
     });
@@ -826,6 +907,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       disposables.forEach((d) => d.dispose());
       unsubChildClosed();
       unsubFloatingCmd();
+      unsubWebServerCmd();
       unsubNotifAction();
     };
   }, [electronBridge, oboxApi, oboxRuntime]);

@@ -410,6 +410,7 @@ export interface WorkbenchSettings {
   'ai.systemPrompt': string;
   'web.host': string;
   'web.port': number;
+  'web.commandApiEnabled': boolean;
   [customKey: string]: unknown;
 }
 

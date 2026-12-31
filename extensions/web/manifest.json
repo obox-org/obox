@@ -45,6 +45,24 @@
         "title": "%cmd.openBrowser%",
         "category": "%ext.name%",
         "icon": "ExternalLink"
+      },
+      {
+        "command": "web.copyApiToken",
+        "title": "%cmd.copyApiToken%",
+        "category": "%ext.name%",
+        "icon": "Key"
+      },
+      {
+        "command": "web.rotateApiToken",
+        "title": "%cmd.rotateApiToken%",
+        "category": "%ext.name%",
+        "icon": "RefreshCw"
+      },
+      {
+        "command": "web.copyCommandCurl",
+        "title": "%cmd.copyCommandCurl%",
+        "category": "%ext.name%",
+        "icon": "Terminal"
       }
     ],
     "settings": [
@@ -63,6 +81,14 @@
         "description": "%setting.port.desc%",
         "type": "number",
         "defaultValue": 18080
+      },
+      {
+        "key": "web.commandApiEnabled",
+        "section": "web",
+        "title": "%setting.commandApiEnabled.title%",
+        "description": "%setting.commandApiEnabled.desc%",
+        "type": "boolean",
+        "defaultValue": true
       }
     ]
   }
