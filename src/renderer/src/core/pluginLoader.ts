@@ -77,6 +77,182 @@ const VALID_CATEGORIES = new Set<ExtensionCategory>([
   'custom',
 ]);
 
+const CATEGORY_ALIAS_MAP: Record<string, ExtensionCategory> = {
+  developer: 'developer',
+  dev: 'developer',
+  development: 'developer',
+  devtools: 'developer',
+  programming: 'developer',
+  coding: 'developer',
+  code: 'developer',
+  debug: 'developer',
+  api: 'developer',
+  database: 'developer',
+  db: 'developer',
+  network: 'developer',
+  terminal: 'developer',
+  ssh: 'developer',
+  git: 'developer',
+  '开发': 'developer',
+  '开发工具': 'developer',
+  utilities: 'utilities',
+  utility: 'utilities',
+  tool: 'utilities',
+  tools: 'utilities',
+  converter: 'utilities',
+  converters: 'utilities',
+  search: 'utilities',
+  file: 'utilities',
+  files: 'utilities',
+  media: 'utilities',
+  image: 'utilities',
+  pdf: 'utilities',
+  ocr: 'utilities',
+  screenshot: 'utilities',
+  clipboard: 'utilities',
+  calculator: 'utilities',
+  '工具': 'utilities',
+  '实用工具': 'utilities',
+  '实用换算': 'utilities',
+  productivity: 'productivity',
+  office: 'productivity',
+  notes: 'productivity',
+  note: 'productivity',
+  todo: 'productivity',
+  task: 'productivity',
+  tasks: 'productivity',
+  calendar: 'productivity',
+  focus: 'productivity',
+  pomodoro: 'productivity',
+  writing: 'productivity',
+  translate: 'productivity',
+  translation: 'productivity',
+  ai: 'productivity',
+  workflow: 'productivity',
+  '效率': 'productivity',
+  '效率专注': 'productivity',
+  '办公': 'productivity',
+  themes: 'themes',
+  theme: 'themes',
+  appearance: 'themes',
+  skin: 'themes',
+  '主题': 'themes',
+  '外观主题': 'themes',
+  custom: 'custom',
+  other: 'custom',
+  others: 'custom',
+  misc: 'custom',
+  entertainment: 'custom',
+  game: 'custom',
+  games: 'custom',
+  fun: 'custom',
+  pet: 'custom',
+  '其他': 'custom',
+};
+
+const CATEGORY_SIGNAL_KEYWORDS: Record<'developer' | 'utilities' | 'productivity' | 'themes', string[]> = {
+  developer: [
+    'json', 'yaml', 'toml', 'xml', 'regex', 'regexp', 'cron', 'jwt', 'base64', 'hash', 'uuid',
+    'hex', 'diff', 'sql', 'sqlite', 'postgres', 'mysql', 'redis', 'mongo', 'http', 'rest',
+    'graphql', 'api', 'curl', 'postman', 'websocket', 'ssh', 'sftp', 'ftp', 'git', 'docker',
+    'kubernetes', 'k8s', 'terminal', 'shell', 'cli', 'code', 'debug', 'parser', 'lint',
+    'format', 'minify', 'encode', 'decode', 'crypto', 'ssl', 'tls', 'dns', 'cidr', 'proxy',
+    'mock', 'swagger', 'openapi', 'matplotlib', 'jupyter', 'python', 'rust', 'wasm', 'sdk',
+    'benchmark', 'profiler', 'devtool', 'devtools', 'developer', '开发', '代码', '调试',
+    '接口', '数据库', '终端', '编码', '解码', '正则', '加密', '解密', '格式化', '抓包', '代理',
+  ],
+  productivity: [
+    'note', 'notes', 'markdown', 'todo', 'task', 'kanban', 'calendar', 'schedule', 'pomodoro',
+    'focus', 'timer', 'alarm', 'reminder', 'habit', 'journal', 'diary', 'bookmark', 'rss',
+    'memo', 'wiki', 'mindmap', 'whiteboard', 'diagram', 'sheet', 'translate', 'translator',
+    'dictionary', 'dict', 'ai', 'llm', 'chat', 'prompt', 'writer', 'summary', 'meeting',
+    'workflow', 'productivity', 'office', '笔记', '待办', '任务', '日程', '日历', '番茄',
+    '专注', '计时', '提醒', '备忘', '翻译', '词典', '写作', '思维导图', '文档', '看板',
+    '效率', '总结', '办公', '知识库',
+  ],
+  utilities: [
+    'search', 'file', 'folder', 'finder', 'everything', 'launcher', 'clipboard', 'paste',
+    'screenshot', 'capture', 'snip', 'screen', 'ocr', 'qrcode', 'qr', 'barcode', 'color',
+    'picker', 'eyedropper', 'palette', 'image', 'photo', 'compress', 'resize', 'crop', 'svg',
+    'icon', 'pdf', 'convert', 'converter', 'unit', 'calc', 'calculator', 'currency', 'timezone',
+    'clock', 'timestamp', 'weather', 'monitor', 'cpu', 'memory', 'disk', 'battery', 'clean',
+    'rename', 'zip', 'archive', 'download', 'upload', 'backup', 'font', 'audio', 'video',
+    'media', 'ffmpeg', 'utility', 'utilities', 'tool', 'tools', '搜索', '文件', '剪贴板',
+    '截图', '录屏', '取色', '颜色', '二维码', '转换', '换算', '计算', '压缩', '图片',
+    '视频', '音频', '清理', '重命名', '天气', '监控', '时间', '实用', '工具',
+  ],
+  themes: [
+    'theme', 'themes', 'skin', 'glass', 'appearance', 'colorscheme', 'palette', '主题', '皮肤', '外观',
+  ],
+};
+
+function flattenLocalizedText(value: LocalizedText | undefined): string {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  return Object.values(value)
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(' ');
+}
+
+function normalizeExplicitCategory(
+  rawValue: unknown,
+  allowSystem: boolean,
+): ExtensionCategory | undefined {
+  if (typeof rawValue !== 'string') return undefined;
+  const key = rawValue.trim().toLowerCase();
+  if (!key || key === 'dynamic' || key === 'custom' || key === '动态扩展') return undefined;
+  if (key === 'system') return allowSystem ? 'system' : undefined;
+  const mapped = CATEGORY_ALIAS_MAP[key];
+  if (mapped && VALID_CATEGORIES.has(mapped)) return mapped;
+  return undefined;
+}
+
+function inferUserExtensionCategory(signals: {
+  texts: string[];
+  hasThemes: boolean;
+  hasApps: boolean;
+  hasSearchProviders: boolean;
+  hasViews: boolean;
+  preferAppCategory?: boolean;
+}): ExtensionCategory {
+  if (!signals.preferAppCategory && signals.hasThemes && !signals.hasApps && !signals.hasSearchProviders && !signals.hasViews) {
+    return 'themes';
+  }
+  const haystack = signals.texts
+    .join(' ')
+    .toLowerCase();
+  const tokens = new Set(haystack.split(/[^a-z0-9\u4e00-\u9fff]+/).filter(Boolean));
+
+  const scores: Record<'developer' | 'utilities' | 'productivity' | 'themes', number> = {
+    developer: 0,
+    utilities: signals.hasSearchProviders ? 3 : 0,
+    productivity: 0,
+    themes: signals.hasThemes && !signals.preferAppCategory ? 2 : 0,
+  };
+
+  for (const cat of ['developer', 'utilities', 'productivity', 'themes'] as const) {
+    if (signals.preferAppCategory && cat === 'themes') continue;
+    for (const kw of CATEGORY_SIGNAL_KEYWORDS[cat]) {
+      if (/^[a-z0-9]+$/.test(kw)) {
+        if (tokens.has(kw)) scores[cat] += 2;
+        else if (kw.length >= 4 && haystack.includes(kw)) scores[cat] += 1;
+      } else if (haystack.includes(kw)) {
+        scores[cat] += 2;
+      }
+    }
+  }
+
+  let bestCat: ExtensionCategory = 'custom';
+  let bestScore = 0;
+  for (const cat of ['developer', 'productivity', 'utilities', 'themes'] as const) {
+    if (scores[cat] > bestScore) {
+      bestScore = scores[cat];
+      bestCat = cat;
+    }
+  }
+  return bestScore > 0 ? bestCat : 'custom';
+}
+
 type ExtensionI18nBundles = Partial<Record<LocaleCode, Record<string, string>>>;
 
 function parseI18nBundles(i18nFiles?: Record<string, string>): ExtensionI18nBundles {
@@ -203,13 +379,6 @@ export function parseExtensionManifest(
       ? (raw.source as ExtensionSource)
       : defaultSource;
 
-  const category: ExtensionCategory =
-    typeof raw.category === 'string' && VALID_CATEGORIES.has(raw.category as ExtensionCategory)
-      ? (raw.category as ExtensionCategory)
-      : isSystem
-        ? 'system'
-        : 'custom';
-
   const name = resolveNlsValue(raw.name, i18nBundles, id);
   const description = resolveNlsValue(raw.description, i18nBundles, '');
   const resolvedFolder = folderName || extensionName;
@@ -217,6 +386,55 @@ export function parseExtensionManifest(
   const rawContributes = (raw.contributes && typeof raw.contributes === 'object'
     ? raw.contributes
     : {}) as Record<string, unknown>;
+
+  const rawKeywords = Array.isArray(raw.keywords)
+    ? raw.keywords.filter((k): k is string => typeof k === 'string')
+    : Array.isArray(raw.tags)
+      ? raw.tags.filter((k): k is string => typeof k === 'string')
+      : [];
+  const rawFirstCat = Array.isArray(raw.categories) ? raw.categories[0] : undefined;
+  const explicitCategory =
+    normalizeExplicitCategory(raw.category, isSystem) ??
+    normalizeExplicitCategory(rawFirstCat, isSystem);
+
+  const rawAppsList = Array.isArray(rawContributes.apps) ? rawContributes.apps : [];
+  const rawThemesList = Array.isArray(rawContributes.themes) ? rawContributes.themes : [];
+  const rawSearchList = Array.isArray(rawContributes.searchProviders) ? rawContributes.searchProviders : [];
+  const rawViewsList = Array.isArray(rawContributes.views) ? rawContributes.views : [];
+  const rawCmdList = Array.isArray(rawContributes.commands) ? rawContributes.commands : [];
+
+  const manifestSignalTexts = [
+    id,
+    extensionName,
+    typeof raw.icon === 'string' ? raw.icon : '',
+    flattenLocalizedText(name),
+    flattenLocalizedText(description),
+    ...rawKeywords,
+    ...rawCmdList
+      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+      .flatMap((c) => [
+        typeof c.command === 'string' ? c.command : '',
+        flattenLocalizedText(resolveNlsValue(c.title, i18nBundles, '')),
+      ]),
+    ...rawAppsList
+      .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+      .flatMap((a) => [
+        typeof a.id === 'string' ? a.id : '',
+        flattenLocalizedText(resolveNlsValue(a.name, i18nBundles, '')),
+        flattenLocalizedText(resolveNlsValue(a.shortDescription, i18nBundles, '')),
+      ]),
+  ];
+
+  const category: ExtensionCategory = isSystem
+    ? explicitCategory ?? 'system'
+    : explicitCategory ??
+      inferUserExtensionCategory({
+        texts: manifestSignalTexts,
+        hasThemes: rawThemesList.length > 0,
+        hasApps: rawAppsList.length > 0,
+        hasSearchProviders: rawSearchList.length > 0,
+        hasViews: rawViewsList.length > 0,
+      });
 
   // 1. Activity Bar icons
   const activityBar: ActivityBarContribution[] = Array.isArray(rawContributes.activityBar)
@@ -353,12 +571,36 @@ export function parseExtensionManifest(
                 entryFiles['index.html']
               : undefined;
 
+          const appName = resolveNlsValue(item.name, i18nBundles, name);
+          const appShortDesc = resolveNlsValue(item.shortDescription, i18nBundles, description);
+          const explicitAppCategory = normalizeExplicitCategory(item.category, isSystem);
+          const appCategory: ExtensionCategory =
+            explicitAppCategory ??
+            (category === 'developer' || category === 'utilities' || category === 'productivity'
+              ? category
+              : isSystem
+                ? category
+                : inferUserExtensionCategory({
+                    texts: [
+                      typeof item.id === 'string' ? item.id : '',
+                      typeof item.icon === 'string' ? item.icon : '',
+                      flattenLocalizedText(appName),
+                      flattenLocalizedText(appShortDesc),
+                      ...manifestSignalTexts,
+                    ],
+                    hasThemes: false,
+                    hasApps: true,
+                    hasSearchProviders: rawSearchList.length > 0,
+                    hasViews: false,
+                    preferAppCategory: true,
+                  }));
+
           return {
             id: typeof item.id === 'string' ? item.id : `${id}.app.${idx}`,
-            name: resolveNlsValue(item.name, i18nBundles, name),
-            shortDescription: resolveNlsValue(item.shortDescription, i18nBundles, description),
+            name: appName,
+            shortDescription: appShortDesc,
             icon: typeof item.icon === 'string' ? item.icon : typeof raw.icon === 'string' ? raw.icon : 'AppWindow',
-            category,
+            category: appCategory,
             defaultLaunchMode:
               item.defaultLaunchMode === 'window' ||
               item.defaultLaunchMode === 'modal' ||

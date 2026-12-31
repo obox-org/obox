@@ -151,7 +151,19 @@ export default function AppsView() {
   const filteredApps = useMemo(() => {
     const q = query.trim().toLowerCase();
     return visibleApps.filter((item) => {
-      if (category !== 'all' && item.app.category !== category) return false;
+      if (category !== 'all') {
+        if (category === 'custom') {
+          if (
+            item.app.category === 'developer' ||
+            item.app.category === 'utilities' ||
+            item.app.category === 'productivity'
+          ) {
+            return false;
+          }
+        } else if (item.app.category !== category) {
+          return false;
+        }
+      }
       if (!q) return true;
       return (
         rt(item.app.name).toLowerCase().includes(q) ||
@@ -199,44 +211,42 @@ export default function AppsView() {
       <div className="flex flex-col h-full bg-[var(--wb-bg)]">
         <div className="h-11 shrink-0 px-4 flex items-center justify-between gap-3 border-b border-[var(--wb-border)] bg-[var(--wb-surface)]">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
+            <obox-button
+              variant="ghost"
+              size="sm"
               onClick={() => setEmbeddedAppId(null)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               {t('apps.backToHub')}
-            </button>
-            <span className="text-[var(--wb-border-strong)]" aria-hidden="true">
-              |
-            </span>
+            </obox-button>
+            <obox-divider orientation="vertical" />
             <WorkbenchIcon name={app.icon} className="w-4 h-4 text-[var(--wb-accent)] shrink-0" />
             <span className="text-sm font-semibold text-[var(--wb-text)] truncate">{rt(app.name)}</span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
+            <obox-button
+              variant="secondary"
+              size="sm"
               onClick={() => {
                 setEmbeddedAppId(null);
                 openApp(app.id, 'window');
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border border-[var(--wb-border)] bg-[var(--wb-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <AppWindow className="w-3.5 h-3.5" />
               {t('apps.popoutWindow')}
-            </button>
-            <button
-              type="button"
+            </obox-button>
+            <obox-button
+              variant="secondary"
+              size="sm"
               onClick={() => {
                 setEmbeddedAppId(null);
                 openApp(app.id, 'modal');
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border border-[var(--wb-border)] bg-[var(--wb-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <PictureInPicture2 className="w-3.5 h-3.5" />
               {t('apps.switchModal')}
-            </button>
+            </obox-button>
           </div>
         </div>
 
@@ -245,8 +255,8 @@ export default function AppsView() {
             <ExtensionContextProvider value={extContext}>
               <Suspense
                 fallback={
-                  <div className="h-full flex items-center justify-center text-xs text-[var(--wb-text-muted)]">
-                    Loading...
+                  <div className="h-full flex items-center justify-center">
+                    <obox-spin tip="Loading..." />
                   </div>
                 }
               >
@@ -287,24 +297,26 @@ export default function AppsView() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
-            <div className="relative w-64">
-              <Search className="w-3.5 h-3.5 text-[var(--wb-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
+            <div className="w-64">
+              <obox-input
+                allow-clear
+                size="sm"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
                 placeholder={t('apps.searchPlaceholder')}
-                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none focus:border-[var(--wb-accent)]"
-              />
+                onobox-input={(e) => setQuery(String(e.detail?.value ?? ''))}
+                onobox-clear={() => setQuery('')}
+              >
+                <Search slot="prefix" className="w-3.5 h-3.5" />
+              </obox-input>
             </div>
-            <button
-              type="button"
+            <obox-button
+              variant="secondary"
+              size="sm"
               onClick={() => void handleInstallFromOixClick()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <PackagePlus className="w-3.5 h-3.5 text-[var(--wb-accent)]" />
               {t('apps.installOix')}
-            </button>
+            </obox-button>
             <input
               ref={oixInputRef}
               type="file"
@@ -317,30 +329,29 @@ export default function AppsView() {
               }}
             />
             {openWindows.length > 0 && (
-              <span className="text-xs text-[var(--wb-text-secondary)] font-mono tabular-nums whitespace-nowrap">
+              <obox-badge tone="accent">
                 {t('apps.runningCount')}: {openWindows.length}
-              </span>
+              </obox-badge>
             )}
           </div>
         </div>
 
         <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--wb-surface)] border border-[var(--wb-border)]">
+          <obox-tabs
+            value={category}
+            onobox-change={(e) => {
+              const next = String(e.detail?.value ?? 'all') as (typeof CATEGORIES)[number];
+              if ((CATEGORIES as readonly string[]).includes(next)) {
+                setCategory(next);
+              }
+            }}
+          >
             {CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  category === cat
-                    ? 'bg-[var(--wb-accent)] text-[var(--wb-accent-fg)]'
-                    : 'text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)]'
-                }`}
-              >
+              <obox-tab key={cat} value={cat}>
                 {t(`apps.category.${cat}`)}
-              </button>
+              </obox-tab>
             ))}
-          </div>
+          </obox-tabs>
           <span className="text-xs text-[var(--wb-text-muted)] font-mono tabular-nums">
             {filteredApps.length} / {visibleApps.length}
           </span>
@@ -371,17 +382,17 @@ export default function AppsView() {
           </h2>
 
           {filteredApps.length === 0 ? (
-            <div className="rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] p-10 text-center flex flex-col items-center gap-3">
-              <p className="text-sm font-medium text-[var(--wb-text)]">{t('apps.empty')}</p>
-              <p className="text-xs text-[var(--wb-text-muted)] max-w-md">{t('apps.emptyHint')}</p>
-              <button
-                type="button"
-                onClick={() => setActiveView('extensions')}
-                className="mt-1 px-4 py-2 text-xs font-medium rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] transition-colors cursor-pointer"
-              >
-                {t('apps.goExtensions')}
-              </button>
-            </div>
+            <obox-card padding="lg">
+              <obox-empty title={t('apps.empty')} description={t('apps.emptyHint')}>
+                <obox-button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setActiveView('extensions')}
+                >
+                  {t('apps.goExtensions')}
+                </obox-button>
+              </obox-empty>
+            </obox-card>
           ) : filteredApps.length > 24 ? (
             <VirtualList
               items={virtualRows}

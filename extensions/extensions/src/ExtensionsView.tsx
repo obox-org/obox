@@ -6,7 +6,6 @@ import {
   RefreshCw,
   RotateCw,
   Search,
-  ShieldAlert,
   Trash2,
 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
@@ -155,69 +154,55 @@ export default function ExtensionsView() {
               <p className="text-xs text-[var(--wb-text-muted)] mt-0.5">{t('ext.subtitle')}</p>
             </div>
             {restartRequiredExtIds.length > 0 && (
-              <button
-                type="button"
+              <obox-button
+                variant="primary"
+                size="xs"
                 onClick={() => void restartApp()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] transition-colors shrink-0 cursor-pointer"
               >
                 <RotateCw className="w-3 h-3" />
                 {t('ext.restartApp')}
-              </button>
+              </obox-button>
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[var(--wb-bg)] border border-[var(--wb-border)]">
-            {(['installed', 'oix'] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => setTab(item)}
-                className={`py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  tab === item
-                    ? 'bg-[var(--wb-accent)] text-[var(--wb-accent-fg)]'
-                    : 'text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)]'
-                }`}
-              >
-                {t(`ext.tab.${item}`)}
-              </button>
-            ))}
-          </div>
+          <obox-tabs
+            block
+            value={tab}
+            onobox-change={(e) => {
+              const next = String(e.detail?.value ?? 'installed');
+              if (next === 'installed' || next === 'oix') setTab(next);
+            }}
+          >
+            <obox-tab value="installed">{t('ext.tab.installed')}</obox-tab>
+            <obox-tab value="oix">{t('ext.tab.oix')}</obox-tab>
+          </obox-tabs>
 
           {tab === 'installed' && (
             <>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[var(--wb-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t('ext.searchPlaceholder')}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none focus:border-[var(--wb-accent)]"
-                />
-              </div>
+              <obox-input
+                allow-clear
+                size="sm"
+                value={query}
+                placeholder={t('ext.searchPlaceholder')}
+                onobox-input={(e) => setQuery(String(e.detail?.value ?? ''))}
+                onobox-clear={() => setQuery('')}
+              >
+                <Search slot="prefix" className="w-3.5 h-3.5" />
+              </obox-input>
 
-              <div className="flex items-center gap-1 text-[11px]">
-                {(
-                  [
-                    ['all', isZh ? '全部' : 'All'],
-                    ['system', t('ext.systemLabel')],
-                    ['user', t('ext.userLabel')],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setFilter(key)}
-                    className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                      filter === key
-                        ? 'bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] font-medium border border-[var(--wb-border-strong)]'
-                        : 'text-[var(--wb-text-muted)] hover:text-[var(--wb-text)]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <obox-segmented
+                size="sm"
+                value={filter}
+                options={[
+                  { value: 'all', label: isZh ? '全部' : 'All' },
+                  { value: 'system', label: t('ext.systemLabel') },
+                  { value: 'user', label: t('ext.userLabel') },
+                ]}
+                onobox-change={(e) => {
+                  const next = String(e.detail?.value ?? 'all') as ExtensionFilter;
+                  if (next === 'all' || next === 'system' || next === 'user') setFilter(next);
+                }}
+              />
             </>
           )}
         </div>
@@ -248,14 +233,15 @@ export default function ExtensionsView() {
                   {userExtensionsDirectory}
                 </div>
               </div>
-              <button
-                type="button"
+              <obox-button
+                block
+                variant="secondary"
+                size="sm"
                 onClick={() => void rescanLocalExtensions()}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 {isZh ? '重新扫描扩展目录' : 'Rescan Directories'}
-              </button>
+              </obox-button>
             </div>
 
             <div className="flex flex-col gap-2 pt-3 border-t border-[var(--wb-border)]">
@@ -406,14 +392,14 @@ export default function ExtensionsView() {
                 <p className="text-sm font-medium text-[var(--wb-text)]">{t('ext.oix.dropTitle')}</p>
                 <p className="text-xs text-[var(--wb-text-muted)] mt-1">{t('ext.oix.dropHint')}</p>
               </div>
-              <button
-                type="button"
+              <obox-button
+                variant="primary"
+                size="md"
                 onClick={() => void handlePickOixClick()}
-                className="mt-2 inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] transition-colors cursor-pointer"
               >
                 <PackagePlus className="w-4 h-4" />
                 {t('ext.oix.selectBtn')}
-              </button>
+              </obox-button>
               <input
                 ref={oixInputRef}
                 type="file"
@@ -427,70 +413,51 @@ export default function ExtensionsView() {
             </div>
 
             {oixStatus && (
-              <div
-                className={`px-4 py-3 rounded-lg border text-xs flex items-center justify-between gap-3 ${
-                  oixStatus.tone === 'error'
-                    ? 'border-red-500/35 bg-red-500/10 text-red-400'
-                    : oixStatus.tone === 'warning'
-                      ? 'border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)]'
-                      : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {oixStatus.tone === 'error' ? (
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                  ) : oixStatus.tone === 'warning' ? (
-                    <span className="w-7 h-7 rounded-md bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] flex items-center justify-center shrink-0">
-                      <RotateCw className="w-3.5 h-3.5" />
-                    </span>
-                  ) : (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  )}
-                  <span className="break-all leading-relaxed">{oixStatus.message}</span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {oixStatus.requiresRestart && (
-                    <button
-                      type="button"
-                      onClick={() => void restartApp()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] text-xs font-medium transition-colors cursor-pointer"
-                    >
-                      <RotateCw className="w-3.5 h-3.5" />
-                      {t('ext.restartApp')}
-                    </button>
-                  )}
-                  {oixStatus.tone !== 'error' && oixStatus.extensionId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedId(oixStatus.extensionId!);
-                        setTab('installed');
-                      }}
-                      className="px-3 py-1.5 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] text-xs font-medium transition-colors cursor-pointer"
-                    >
-                      {isZh ? '查看扩展' : 'Inspect'}
-                    </button>
-                  )}
-                </div>
-              </div>
+              <obox-alert tone={oixStatus.tone}>
+                <span className="break-all leading-relaxed">{oixStatus.message}</span>
+                {oixStatus.requiresRestart && (
+                  <obox-button
+                    slot="actions"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void restartApp()}
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    {t('ext.restartApp')}
+                  </obox-button>
+                )}
+                {oixStatus.tone !== 'error' && oixStatus.extensionId && (
+                  <obox-button
+                    slot="actions"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedId(oixStatus.extensionId!);
+                      setTab('installed');
+                    }}
+                  >
+                    {isZh ? '查看扩展' : 'Inspect'}
+                  </obox-button>
+                )}
+              </obox-alert>
             )}
 
-            <div className="rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] p-4 flex flex-col gap-2.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--wb-text)]">
-                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>{t('ext.oix.policyTitle')}</span>
-              </div>
-              <ul className="text-xs text-[var(--wb-text-secondary)] space-y-1.5 list-disc pl-5 leading-relaxed">
+            <obox-card title={t('ext.oix.policyTitle')} padding="md">
+              <ul className="text-xs text-[var(--wb-text-secondary)] space-y-1.5 list-disc pl-5 leading-relaxed m-0">
                 <li>{t('ext.oix.policyRule1')}</li>
                 <li>{t('ext.oix.policyRule2')}</li>
                 <li>{t('ext.oix.policyRule3')}</li>
               </ul>
-            </div>
+            </obox-card>
 
-            <div className="rounded-lg border border-[var(--wb-border)] bg-[var(--wb-input-bg)] p-4 flex flex-col gap-2">
-              <div className="text-xs font-semibold text-[var(--wb-text-secondary)]">
-                {isZh ? '.oix 扩展包结构与打包命令 (TS/JS · Python · Rust)' : '.oix Package Layout & CLI (TS/JS · Python · Rust)'}
-              </div>
+            <obox-card
+              title={
+                isZh
+                  ? '.oix 扩展包结构与打包命令 (TS/JS · Python · Rust)'
+                  : '.oix Package Layout & CLI (TS/JS · Python · Rust)'
+              }
+              padding="md"
+            >
               <pre className="font-mono text-[11px] leading-5 text-[var(--wb-text-muted)] overflow-auto m-0 select-text">
 {`# TS / JS 扩展（无需声明 target）：
 my-tool.acme-1.0.0.oix (ZIP)
@@ -508,29 +475,25 @@ python3 scripts/build_ext.py <name> --target win32-x64 --rust-target x86_64-pc-w
 # 打包 TS/JS 用户扩展：
 npm run pack:oix -- <extensionName>`}
               </pre>
-            </div>
+            </obox-card>
           </div>
         ) : selectedRecord ? (
           <div className="max-w-4xl mx-auto p-6 flex flex-col gap-6">
             {restartRequiredExtIds.length > 0 && (
-              <div className="px-4 py-3 rounded-lg border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] text-xs flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-7 h-7 rounded-md bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] flex items-center justify-center shrink-0">
-                    <RotateCw className="w-3.5 h-3.5" />
-                  </span>
-                  <span className="leading-relaxed">
-                    {t('ext.restartBanner', { count: restartRequiredExtIds.length })}
-                  </span>
-                </div>
-                <button
-                  type="button"
+              <obox-alert tone="warning">
+                <span className="leading-relaxed">
+                  {t('ext.restartBanner', { count: restartRequiredExtIds.length })}
+                </span>
+                <obox-button
+                  slot="actions"
+                  variant="primary"
+                  size="sm"
                   onClick={() => void restartApp()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] text-xs font-medium transition-colors shrink-0 cursor-pointer"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   {t('ext.restartApp')}
-                </button>
-              </div>
+                </obox-button>
+              </obox-alert>
             )}
             <div className="flex items-start justify-between gap-4 pb-5 border-b border-[var(--wb-border)] flex-wrap">
               <div className="flex items-start gap-4 min-w-0">
@@ -583,35 +546,30 @@ npm run pack:oix -- <extensionName>`}
 
               <div className="flex items-center gap-2 shrink-0">
                 {restartRequiredExtIds.includes(selectedRecord.manifest.id) && (
-                  <button
-                    type="button"
+                  <obox-button
+                    variant="primary"
+                    size="sm"
                     onClick={() => void restartApp()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] transition-colors cursor-pointer"
                   >
                     <RotateCw className="w-3.5 h-3.5" />
                     {t('ext.restartApp')}
-                  </button>
+                  </obox-button>
                 )}
                 {selectedRecord.manifest.locked ? (
-                  <span className="text-xs text-[var(--wb-text-muted)] px-3 py-1.5 border border-[var(--wb-border)] rounded-md">
-                    {t('ext.coreLocked')}
-                  </span>
+                  <obox-tag tone="neutral">{t('ext.coreLocked')}</obox-tag>
                 ) : (
                   <>
-                    <button
-                      type="button"
+                    <obox-button
+                      variant={selectedRecord.enabled ? 'secondary' : 'primary'}
+                      size="sm"
                       onClick={() => toggleExtensionEnabled(selectedRecord.manifest.id)}
-                      className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                        selectedRecord.enabled
-                          ? 'border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)]'
-                          : 'bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)]'
-                      }`}
                     >
                       {selectedRecord.enabled ? t('ext.disable') : t('ext.enable')}
-                    </button>
+                    </obox-button>
                     {!selectedRecord.manifest.system && (
-                      <button
-                        type="button"
+                      <obox-button
+                        variant="danger"
+                        size="sm"
                         onClick={() =>
                           setPendingUninstall({
                             id: selectedRecord.manifest.id,
@@ -619,41 +577,27 @@ npm run pack:oix -- <extensionName>`}
                             version: selectedRecord.manifest.version,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border)] text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         {t('ext.uninstall')}
-                      </button>
+                      </obox-button>
                     )}
                   </>
                 )}
               </div>
             </div>
 
-            <div className="flex items-center gap-6 border-b border-[var(--wb-border)] text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setDetailTab('overview')}
-                className={`pb-2.5 border-b-2 transition-colors cursor-pointer ${
-                  detailTab === 'overview'
-                    ? 'border-[var(--wb-accent)] text-[var(--wb-text)]'
-                    : 'border-transparent text-[var(--wb-text-muted)] hover:text-[var(--wb-text)]'
-                }`}
-              >
-                {t('ext.contributions')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDetailTab('manifest')}
-                className={`pb-2.5 border-b-2 transition-colors cursor-pointer ${
-                  detailTab === 'manifest'
-                    ? 'border-[var(--wb-accent)] text-[var(--wb-text)]'
-                    : 'border-transparent text-[var(--wb-text-muted)] hover:text-[var(--wb-text)]'
-                }`}
-              >
-                {t('ext.manifestJson')}
-              </button>
-            </div>
+            <obox-tabs
+              variant="line"
+              value={detailTab}
+              onobox-change={(e) => {
+                const next = String(e.detail?.value ?? 'overview');
+                if (next === 'overview' || next === 'manifest') setDetailTab(next);
+              }}
+            >
+              <obox-tab value="overview">{t('ext.contributions')}</obox-tab>
+              <obox-tab value="manifest">{t('ext.manifestJson')}</obox-tab>
+            </obox-tabs>
 
             {detailTab === 'overview' ? (
               <div className="flex flex-col gap-5">
@@ -752,13 +696,13 @@ npm run pack:oix -- <extensionName>`}
                             </div>
                           </div>
                           {selectedRecord.enabled && (
-                            <button
-                              type="button"
+                            <obox-button
+                              variant="secondary"
+                              size="xs"
                               onClick={() => openApp(app.id)}
-                              className="px-3 py-1 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-bg)] hover:bg-[var(--wb-surface-hover)] whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               {t('apps.launchDefault')}
-                            </button>
+                            </obox-button>
                           )}
                         </div>
                       ))}
@@ -793,13 +737,13 @@ npm run pack:oix -- <extensionName>`}
                             </div>
                           </div>
                           {selectedRecord.enabled && (
-                            <button
-                              type="button"
+                            <obox-button
+                              variant="secondary"
+                              size="xs"
                               onClick={() => updateSetting('workbench.colorTheme', th.id)}
-                              className="px-3 py-1 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-bg)] hover:bg-[var(--wb-surface-hover)] whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               {isZh ? '立即应用' : 'Apply Theme'}
-                            </button>
+                            </obox-button>
                           )}
                         </div>
                       ))}
@@ -868,62 +812,48 @@ npm run pack:oix -- <extensionName>`}
         )}
       </main>
 
-      {pendingUninstall && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => {
-            if (!uninstalling) setPendingUninstall(null);
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] shadow-2xl p-5 flex flex-col gap-4"
+      <obox-modal
+        open={Boolean(pendingUninstall)}
+        title={isZh ? '确认卸载扩展' : 'Confirm Extension Uninstall'}
+        width={440}
+        onobox-cancel={() => {
+          if (!uninstalling) setPendingUninstall(null);
+        }}
+      >
+        {pendingUninstall && (
+          <p className="text-xs text-[var(--wb-text-secondary)] leading-relaxed m-0">
+            {isZh
+              ? `确定要卸载「${pendingUninstall.name}」（v${pendingUninstall.version}）吗？卸载后将移除该扩展程序文件，是否继续？`
+              : `Are you sure you want to uninstall "${pendingUninstall.name}" (v${pendingUninstall.version})? Its extension files will be removed. Continue?`}
+          </p>
+        )}
+        <div slot="footer" className="flex items-center justify-end gap-2">
+          <obox-button
+            variant="secondary"
+            size="sm"
+            disabled={uninstalling}
+            onClick={() => setPendingUninstall(null)}
           >
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-lg bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
-                <Trash2 className="w-4 h-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-semibold text-[var(--wb-text)]">
-                  {isZh ? '确认卸载扩展' : 'Confirm Extension Uninstall'}
-                </h3>
-                <p className="text-xs text-[var(--wb-text-secondary)] mt-1.5 leading-relaxed">
-                  {isZh
-                    ? `确定要卸载「${pendingUninstall.name}」（v${pendingUninstall.version}）吗？卸载后将移除该扩展程序文件，是否继续？`
-                    : `Are you sure you want to uninstall "${pendingUninstall.name}" (v${pendingUninstall.version})? Its extension files will be removed. Continue?`}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--wb-border)]">
-              <button
-                type="button"
-                disabled={uninstalling}
-                onClick={() => setPendingUninstall(null)}
-                className="px-3.5 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {isZh ? '取消' : 'Cancel'}
-              </button>
-              <button
-                type="button"
-                disabled={uninstalling}
-                onClick={() => void handleConfirmUninstall()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-red-500 hover:bg-red-600 text-white transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {uninstalling
-                  ? isZh
-                    ? '正在卸载...'
-                    : 'Uninstalling...'
-                  : isZh
-                    ? '继续卸载'
-                    : 'Continue Uninstall'}
-              </button>
-            </div>
-          </div>
+            {isZh ? '取消' : 'Cancel'}
+          </obox-button>
+          <obox-button
+            variant="danger"
+            size="sm"
+            loading={uninstalling}
+            disabled={uninstalling}
+            onClick={() => void handleConfirmUninstall()}
+          >
+            {!uninstalling && <Trash2 className="w-3.5 h-3.5" />}
+            {uninstalling
+              ? isZh
+                ? '正在卸载...'
+                : 'Uninstalling...'
+              : isZh
+                ? '继续卸载'
+                : 'Continue Uninstall'}
+          </obox-button>
         </div>
-      )}
+      </obox-modal>
     </div>
   );
 }

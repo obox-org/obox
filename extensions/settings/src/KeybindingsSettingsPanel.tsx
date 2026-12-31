@@ -1,17 +1,13 @@
 import {
   AlertTriangle,
-  Globe,
   Keyboard,
-  Monitor,
   Pencil,
   RotateCcw,
   Search,
   Trash2,
-  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  OboxSelect,
   formatKeybindingParts,
   keyEventToAccelerator,
   useWorkbench,
@@ -282,10 +278,10 @@ export function KeybindingsSettingsPanel() {
               {t('settings.kb.title')}
             </h2>
             {conflictCount > 0 && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/12 text-amber-400 text-[11px] font-medium tabular-nums">
+              <obox-tag tone="warning">
                 <AlertTriangle className="w-3 h-3 shrink-0" />
                 {t('settings.kb.conflictCount', { count: conflictCount })}
-              </span>
+              </obox-tag>
             )}
           </div>
           <p className="text-xs text-[var(--wb-text-secondary)] mt-1 leading-relaxed">
@@ -293,63 +289,45 @@ export function KeybindingsSettingsPanel() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={resetAllKeybindings}
+        <obox-button
+          variant="secondary"
+          size="sm"
           disabled={modifiedCount === 0}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+          onClick={resetAllKeybindings}
         >
           <RotateCcw className="w-3.5 h-3.5" />
           {t('settings.kb.resetAll')}
-        </button>
+        </obox-button>
       </div>
 
       {/* VS Code-style search + filter bar */}
       <div className="flex flex-col gap-2.5">
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-[var(--wb-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t('settings.kb.searchPlaceholder')}
-            className="w-full pl-9 pr-8 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none focus:border-[var(--wb-accent)]"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label={t('common.clear')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
+        <obox-input
+          size="sm"
+          allow-clear
+          value={query}
+          placeholder={t('settings.kb.searchPlaceholder')}
+          onobox-input={(e) => setQuery(String(e.detail?.value ?? ''))}
+          onobox-clear={() => setQuery('')}
+        >
+          <Search slot="prefix" className="w-3.5 h-3.5" />
+        </obox-input>
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="inline-flex items-center gap-1 flex-wrap">
-            {filterTabs.map((tab) => {
-              const active = filterTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilterTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
-                    active
-                      ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
-                      : 'border-[var(--wb-border)] bg-[var(--wb-surface)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span className="font-mono text-[10px] opacity-75 tabular-nums">
-                    {tab.count ?? 0}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <obox-tabs
+            size="sm"
+            value={filterTab}
+            onobox-change={(e) => setFilterTab((e.detail?.value as FilterTab) || 'all')}
+          >
+            {filterTabs.map((tab) => (
+              <obox-tab key={tab.id} value={tab.id}>
+                <span>{tab.label}</span>
+                <span className="font-mono text-[10px] opacity-75 tabular-nums ml-1">
+                  {tab.count ?? 0}
+                </span>
+              </obox-tab>
+            ))}
+          </obox-tabs>
           <span className="text-[11px] text-[var(--wb-text-muted)]">
             {t('settings.kb.doubleClickHint')}
           </span>
@@ -367,8 +345,8 @@ export function KeybindingsSettingsPanel() {
         </div>
 
         {filteredBindings.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[var(--wb-text-muted)]">
-            {t('settings.kb.empty')}
+          <div className="py-6">
+            <obox-empty title={t('settings.kb.empty')} />
           </div>
         ) : (
           <div className="divide-y divide-[var(--wb-border)]">
@@ -407,22 +385,19 @@ export function KeybindingsSettingsPanel() {
 
                   {/* Scope Switcher */}
                   <div>
-                    <OboxSelect
+                    <obox-select
                       aria-label={t('settings.kb.colScope')}
                       size="sm"
                       value={kb.scope}
-                      onChange={(val) =>
-                        updateKeybindingScope(kb.id, val === 'global' ? 'global' : 'internal')
-                      }
                       options={[
                         { value: 'internal', label: t('settings.kb.scopeInternal') },
                         { value: 'global', label: t('settings.kb.scopeGlobal') },
                       ]}
-                      wrapperClassName="w-full"
-                      className={
-                        kb.scope === 'global'
-                          ? 'border-[var(--wb-accent)]/50 bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
-                          : 'border-[var(--wb-border)] bg-[var(--wb-input-bg)] text-[var(--wb-text-secondary)]'
+                      onobox-change={(e) =>
+                        updateKeybindingScope(
+                          kb.id,
+                          e.detail?.value === 'global' ? 'global' : 'internal',
+                        )
                       }
                     />
                   </div>
@@ -476,31 +451,16 @@ export function KeybindingsSettingsPanel() {
       </div>
 
       {/* VS Code-style Key Combination Recorder Modal */}
-      {editing && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
-          onClick={closeRecorder}
-        >
-          <div
-            className="w-full max-w-md rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] shadow-2xl p-5 flex flex-col gap-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[var(--wb-text)]">
-                  {t('settings.kb.recorderTitle')}
-                </div>
-                <div className="text-[11px] text-[var(--wb-text-secondary)] mt-0.5 truncate">
-                  {editing.title}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={closeRecorder}
-                className="p-1 rounded hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      <obox-modal
+        open={Boolean(editing)}
+        title={t('settings.kb.recorderTitle')}
+        width={440}
+        onobox-cancel={closeRecorder}
+      >
+        {editing && (
+          <div className="flex flex-col gap-4">
+            <div className="text-[11px] text-[var(--wb-text-secondary)] truncate">
+              {editing.title}
             </div>
 
             <div className="min-h-14 rounded-lg border border-[var(--wb-accent)] bg-[var(--wb-input-bg)] px-4 py-3 flex items-center justify-center">
@@ -517,74 +477,51 @@ export function KeybindingsSettingsPanel() {
               <span className="text-xs text-[var(--wb-text-secondary)]">
                 {t('settings.kb.colScope')}
               </span>
-              <div className="inline-flex rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-bg)] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setDraftScope('internal')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded transition-colors cursor-pointer ${
-                    draftScope === 'internal'
-                      ? 'bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] font-medium'
-                      : 'text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)]'
-                  }`}
-                >
-                  <Monitor className="w-3 h-3" />
-                  {t('settings.kb.scopeInternal')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDraftScope('global')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded transition-colors cursor-pointer ${
-                    draftScope === 'global'
-                      ? 'bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] font-medium'
-                      : 'text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)]'
-                  }`}
-                >
-                  <Globe className="w-3 h-3" />
-                  {t('settings.kb.scopeGlobal')}
-                </button>
-              </div>
+              <obox-segmented
+                size="sm"
+                value={draftScope}
+                options={[
+                  { value: 'internal', label: t('settings.kb.scopeInternal') },
+                  { value: 'global', label: t('settings.kb.scopeGlobal') },
+                ]}
+                onobox-change={(e) =>
+                  setDraftScope(e.detail?.value === 'global' ? 'global' : 'internal')
+                }
+              />
             </div>
 
             {draftConflictPreview && (
-              <div className="px-3 py-2 rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-400 text-[11px] flex items-start gap-2 leading-relaxed">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>
-                  {t('settings.kb.recorderWillConflict', {
-                    title: draftConflictPreview.title,
-                    source: draftConflictPreview.sourceName,
-                  })}
-                </span>
-              </div>
+              <obox-alert tone="warning">
+                {t('settings.kb.recorderWillConflict', {
+                  title: draftConflictPreview.title,
+                  source: draftConflictPreview.sourceName,
+                })}
+              </obox-alert>
             )}
 
             <p className="text-[11px] text-[var(--wb-text-muted)]">
               {t('settings.kb.recorderHint')}
             </p>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={closeRecorder}
-                className="px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] cursor-pointer"
-              >
-                {t('settings.kb.cancel')}
-              </button>
-              <button
-                type="button"
-                disabled={!draftKey}
-                onClick={() => {
-                  if (!draftKey) return;
-                  updateKeybinding(editing.id, draftKey, draftScope);
-                  closeRecorder();
-                }}
-                className="px-3.5 py-1.5 text-xs font-medium rounded-md bg-[var(--wb-accent)] hover:bg-[var(--wb-accent-hover)] text-[var(--wb-accent-fg)] disabled:opacity-40 cursor-pointer"
-              >
-                {t('settings.kb.save')}
-              </button>
-            </div>
           </div>
+        )}
+        <div slot="footer" className="flex items-center justify-end gap-2">
+          <obox-button variant="secondary" size="sm" onClick={closeRecorder}>
+            {t('settings.kb.cancel')}
+          </obox-button>
+          <obox-button
+            variant="primary"
+            size="sm"
+            disabled={!draftKey}
+            onClick={() => {
+              if (!editing || !draftKey) return;
+              updateKeybinding(editing.id, draftKey, draftScope);
+              closeRecorder();
+            }}
+          >
+            {t('settings.kb.save')}
+          </obox-button>
         </div>
-      )}
+      </obox-modal>
     </div>
   );
 }

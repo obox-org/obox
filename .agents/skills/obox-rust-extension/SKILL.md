@@ -90,6 +90,8 @@ Platform binary mapping during `.oix` packaging:
 - `darwin-x64`, `darwin-arm64` → `main: "index.dylib"` (from `libindex.dylib`)
 - `linux-x64`, `linux-arm64` → `main: "index.so"` (from `libindex.so`)
 
+Category selection: set `"category"` (and each `contributes.apps[].category`) according to extension type — `"developer"` (开发工具), `"utilities"` (实用工具, e.g. file/app search, system tools), `"productivity"` (效率专注), or `"custom"` (其他, only when none of the above apply).
+
 ## 4. Storage, Latency & Memory Guidelines
 
 - **Persistent Storage (`<extensionDir>/storage/` & `<extensionDir>/data/`)**: Persist user data inside `PathBuf::from(&ctx.extension_path).join("storage")` (atomic temp-file + rename JSON/binary store), `ctx.global_storage_path`, or `obox.db` (`<extensionDir>/data/`). Both `storage/` and `data/` are preserved across `.oix` upgrades, blocked from static HTTP asset serving, and exempt from `workspace.fs` external-path authorization prompts.

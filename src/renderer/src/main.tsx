@@ -1,8 +1,11 @@
 import './fonts/harmonyos-sans-cn.css';
 import './fonts/jetbrains-mono-woff2.css';
 import { createRoot } from 'react-dom/client';
+import { installOboxWebComponents } from '../../shared/oboxWebComponentsCore';
 import App from './App';
 import './index.css';
+
+installOboxWebComponents();
 
 if (typeof window !== 'undefined') {
   const hash = window.location.hash;

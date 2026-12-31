@@ -1,4 +1,4 @@
-import { Download, Loader2, Package, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Download, Package, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWorkbench, type PyPackageEntry } from '@obox/api';
 
@@ -146,176 +146,149 @@ export function PythonPackagesPanel() {
           </p>
         </div>
 
-        <button
-          type="button"
+        <obox-button
+          variant="secondary"
+          size="sm"
+          loading={loading}
           disabled={loading}
           onClick={() => void loadPackages()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] disabled:opacity-60 transition-colors cursor-pointer shrink-0"
         >
-          {loading ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <RefreshCw className="w-3.5 h-3.5" />
-          )}
+          {!loading && <RefreshCw className="w-3.5 h-3.5" />}
           <span>{t('settings.python.refresh')}</span>
-        </button>
+        </obox-button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-        <div className="px-3.5 py-2.5 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)]">
-          <div className="text-[11px] text-[var(--wb-text-muted)]">
-            {t('settings.python.runtimeLabel')}
-          </div>
-          <div className="font-mono font-semibold text-sm text-[var(--wb-text)] mt-0.5 tabular-nums truncate">
-            {pythonVersion ? `Python ${pythonVersion}` : '—'}
-          </div>
-        </div>
-        <div className="px-3.5 py-2.5 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)]">
-          <div className="text-[11px] text-[var(--wb-text-muted)]">
-            {t('settings.python.pipLabel')}
-          </div>
-          <div className="font-mono font-semibold text-sm text-[var(--wb-text)] mt-0.5 tabular-nums truncate">
-            {pipVersion ? `v${pipVersion}` : '—'}
-          </div>
-        </div>
-        <div className="px-3.5 py-2.5 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)]">
-          <div className="text-[11px] text-[var(--wb-text-muted)]">
-            {t('settings.python.pkgCountLabel')}
-          </div>
-          <div className="font-mono font-semibold text-sm text-[var(--wb-text)] mt-0.5 tabular-nums">
-            {packages.length}
-          </div>
-        </div>
+        <obox-statistic
+          title={t('settings.python.runtimeLabel')}
+          value={pythonVersion ? `Python ${pythonVersion}` : '—'}
+        />
+        <obox-statistic
+          title={t('settings.python.pipLabel')}
+          value={pipVersion ? `v${pipVersion}` : '—'}
+        />
+        <obox-statistic
+          title={t('settings.python.pkgCountLabel')}
+          value={packages.length}
+          tone="accent"
+        />
       </div>
 
-      <div className="p-4 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] flex flex-col gap-3">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleInstall();
-          }}
-          className="flex items-center gap-2 flex-wrap"
-        >
-          <input
-            type="text"
-            value={installSpec}
-            onChange={(e) => setInstallSpec(e.target.value)}
-            placeholder={t('settings.python.installPlaceholder')}
-            spellCheck={false}
-            className="flex-1 min-w-[220px] px-3 py-2 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none focus:border-[var(--wb-accent)]"
-          />
-          <button
-            type="submit"
-            disabled={installing || !installSpec.trim()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-[var(--wb-accent)] hover:bg-[var(--wb-accent-hover)] text-[var(--wb-accent-fg)] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+      <obox-card padding="md">
+        <div className="flex flex-col gap-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleInstall();
+            }}
+            className="flex items-center gap-2 flex-wrap"
           >
-            {installing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Download className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {installing ? t('settings.python.installing') : t('settings.python.installBtn')}
-            </span>
-          </button>
-        </form>
-
-        {proxyEnabled && proxyUrl && (
-          <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
-            {t('settings.python.proxyAutoHint', { url: proxyUrl })}
-          </div>
-        )}
-
-        {lastLog && (
-          <div
-            className={`px-3 py-2 rounded-md border text-xs flex flex-col gap-1.5 ${
-              lastLog.ok
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
-                : 'border-red-500/40 bg-red-500/10 text-red-400'
-            }`}
-          >
-            <div className="font-medium">{lastLog.title}</div>
-            {lastLog.output && (
-              <pre className="text-[11px] font-mono whitespace-pre-wrap break-all max-h-36 overflow-auto opacity-90 select-text">
-                {lastLog.output}
-              </pre>
-            )}
-          </div>
-        )}
-
-        {loadError && (
-          <div className="px-3 py-2 rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs">
-            {loadError}
-          </div>
-        )}
-
-        <div className="relative pt-1">
-          <Search className="w-3.5 h-3.5 text-[var(--wb-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={t('settings.python.filterPlaceholder')}
-            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none focus:border-[var(--wb-accent)]"
-          />
-        </div>
-
-        <div className="rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)] overflow-hidden">
-          <div className="grid grid-cols-[1fr_130px_92px] gap-2 px-3 py-2 border-b border-[var(--wb-border)] text-[11px] font-medium text-[var(--wb-text-muted)]">
-            <span>{t('settings.python.colName')}</span>
-            <span>{t('settings.python.colVersion')}</span>
-            <span className="text-right">{t('settings.python.colAction')}</span>
-          </div>
-
-          {loading && packages.length === 0 ? (
-            <div className="py-8 flex items-center justify-center gap-2 text-xs text-[var(--wb-text-muted)]">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>Loading...</span>
+            <div className="flex-1 min-w-[220px]">
+              <obox-input
+                mono
+                value={installSpec}
+                placeholder={t('settings.python.installPlaceholder')}
+                onobox-input={(e) => setInstallSpec(String(e.detail?.value ?? ''))}
+              />
             </div>
-          ) : filteredPackages.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[var(--wb-text-muted)]">
-              {t('settings.python.empty')}
-            </div>
-          ) : (
-            <div className="max-h-80 overflow-auto divide-y divide-[var(--wb-border)]">
-              {filteredPackages.map((pkg) => {
-                const isProtected = pkg.name.toLowerCase() === 'pip';
-                const isRemoving = uninstallingPkg === pkg.name;
-                return (
-                  <div
-                    key={pkg.name}
-                    className="grid grid-cols-[1fr_130px_92px] gap-2 items-center px-3 py-2 text-xs hover:bg-[var(--wb-surface-hover)]/50 transition-colors"
-                  >
-                    <span className="font-mono text-[var(--wb-text)] truncate">{pkg.name}</span>
-                    <span className="font-mono text-[11px] text-[var(--wb-text-secondary)] tabular-nums truncate">
-                      {pkg.version}
-                    </span>
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        disabled={isProtected || Boolean(uninstallingPkg)}
-                        onClick={() => void handleUninstall(pkg.name)}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:border-red-500/50 hover:text-red-400 text-[var(--wb-text-secondary)] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
-                      >
-                        {isRemoving ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-3 h-3" />
-                        )}
-                        <span>
-                          {isRemoving
-                            ? t('settings.python.uninstalling')
-                            : t('settings.python.uninstall')}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+            <obox-button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={installing}
+              disabled={installing || !installSpec.trim()}
+            >
+              {!installing && <Download className="w-3.5 h-3.5" />}
+              <span>
+                {installing ? t('settings.python.installing') : t('settings.python.installBtn')}
+              </span>
+            </obox-button>
+          </form>
+
+          {proxyEnabled && proxyUrl && (
+            <div className="text-[11px] font-mono text-[var(--wb-text-muted)]">
+              {t('settings.python.proxyAutoHint', { url: proxyUrl })}
             </div>
           )}
+
+          {lastLog && (
+            <obox-alert tone={lastLog.ok ? 'success' : 'error'} title={lastLog.title}>
+              {lastLog.output && (
+                <pre className="text-[11px] font-mono whitespace-pre-wrap break-all max-h-36 overflow-auto opacity-90 select-text m-0 mt-1">
+                  {lastLog.output}
+                </pre>
+              )}
+            </obox-alert>
+          )}
+
+          {loadError && <obox-alert tone="warning">{loadError}</obox-alert>}
+
+          <div className="pt-1">
+            <obox-input
+              allow-clear
+              size="sm"
+              value={filter}
+              placeholder={t('settings.python.filterPlaceholder')}
+              onobox-input={(e) => setFilter(String(e.detail?.value ?? ''))}
+              onobox-clear={() => setFilter('')}
+            >
+              <Search slot="prefix" className="w-3.5 h-3.5" />
+            </obox-input>
+          </div>
+
+          <div className="rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)] overflow-hidden">
+            <div className="grid grid-cols-[1fr_130px_104px] gap-2 px-3 py-2 border-b border-[var(--wb-border)] text-[11px] font-medium text-[var(--wb-text-muted)]">
+              <span>{t('settings.python.colName')}</span>
+              <span>{t('settings.python.colVersion')}</span>
+              <span className="text-right">{t('settings.python.colAction')}</span>
+            </div>
+
+            {loading && packages.length === 0 ? (
+              <div className="py-8 flex items-center justify-center">
+                <obox-spin size="sm" tip="Loading..." />
+              </div>
+            ) : filteredPackages.length === 0 ? (
+              <div className="py-6">
+                <obox-empty title={t('settings.python.empty')} />
+              </div>
+            ) : (
+              <div className="max-h-80 overflow-auto divide-y divide-[var(--wb-border)]">
+                {filteredPackages.map((pkg) => {
+                  const isProtected = pkg.name.toLowerCase() === 'pip';
+                  const isRemoving = uninstallingPkg === pkg.name;
+                  return (
+                    <div
+                      key={pkg.name}
+                      className="grid grid-cols-[1fr_130px_104px] gap-2 items-center px-3 py-2 text-xs hover:bg-[var(--wb-surface-hover)]/50 transition-colors"
+                    >
+                      <span className="font-mono text-[var(--wb-text)] truncate">{pkg.name}</span>
+                      <span className="font-mono text-[11px] text-[var(--wb-text-secondary)] tabular-nums truncate">
+                        {pkg.version}
+                      </span>
+                      <div className="flex justify-end">
+                        <obox-button
+                          size="xs"
+                          variant="danger"
+                          loading={isRemoving}
+                          disabled={isProtected || Boolean(uninstallingPkg)}
+                          onClick={() => void handleUninstall(pkg.name)}
+                        >
+                          {!isRemoving && <Trash2 className="w-3 h-3" />}
+                          <span>
+                            {isRemoving
+                              ? t('settings.python.uninstalling')
+                              : t('settings.python.uninstall')}
+                          </span>
+                        </obox-button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      </obox-card>
     </div>
   );
 }

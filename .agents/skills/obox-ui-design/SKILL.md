@@ -34,9 +34,16 @@ Use this skill alongside `obox-frontend-design` whenever styling React views or 
 6. **No Native Browser Dialogs**:
    - Never call `window.alert()`, `window.confirm()`, `window.prompt()`, or `window.open()`.
 
-## 2. Built-in `<obox-*>` Standard HTML Web Components & Starter Template
+## 2. Built-in `<obox-*>` Standard HTML Web Components (54 AntD-Inspired Tags)
 
-For standalone `ui/index.html` micro-apps (and Vite React/Vue/Svelte apps), obox automatically injects **standard HTML Web Components** (`<obox-button>`, `<obox-input>`, `<obox-select>`, `<obox-switch>`, `<obox-card>`, `<obox-badge>`, `<obox-alert>`, `<obox-tabs>`, `<obox-tab>`, `<obox-divider>`) together with `window.obox` and live `--wb-*` theme & `--wb-font-family` sync. Zero imports or external CSS required:
+For both standalone `ui/index.html` micro-apps and Vite React/Vue/Svelte apps (as well as all 4 core system extensions), obox automatically injects **54 Ant Design-inspired Shadow DOM Web Components** (`window.oboxUI.tags`) plus `window.oboxUI.message`, `window.obox`, global `outline: none`, and live `--wb-*` theme & `--wb-font-family` sync. Zero imports or external CSS required:
+
+- **General**: `<obox-button>`, `<obox-typography>`, `<obox-divider>`
+- **Layout**: `<obox-space>`, `<obox-flex>`, `<obox-row>`, `<obox-col>`
+- **Navigation**: `<obox-tabs>`, `<obox-tab>`, `<obox-breadcrumb>`, `<obox-breadcrumb-item>`, `<obox-dropdown>`, `<obox-menu>`, `<obox-menu-item>`, `<obox-pagination>`, `<obox-steps>`, `<obox-step>`
+- **Data Entry**: `<obox-input>`, `<obox-textarea>`, `<obox-input-number>`, `<obox-select>`, `<obox-checkbox>`, `<obox-radio-group>`, `<obox-radio>`, `<obox-switch>`, `<obox-slider>`, `<obox-rate>`, `<obox-segmented>`, `<obox-form-item>`
+- **Data Display**: `<obox-card>`, `<obox-badge>`, `<obox-tag>`, `<obox-avatar>`, `<obox-collapse>`, `<obox-collapse-panel>`, `<obox-descriptions>`, `<obox-descriptions-item>`, `<obox-empty>`, `<obox-list>`, `<obox-list-item>`, `<obox-popover>`, `<obox-statistic>`, `<obox-table>`, `<obox-timeline>`, `<obox-timeline-item>`, `<obox-tooltip>`
+- **Feedback**: `<obox-alert>`, `<obox-drawer>`, `<obox-modal>`, `<obox-popconfirm>`, `<obox-progress>`, `<obox-result>`, `<obox-skeleton>`, `<obox-spin>`, `window.oboxUI.message`
 
 ```html
 <!doctype html>

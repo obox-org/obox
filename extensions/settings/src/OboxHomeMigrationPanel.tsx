@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, FolderInput, FolderOpen, Loader2, RotateCw } from 'lucide-react';
+import { FolderInput, FolderOpen, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useWorkbench } from '@obox/api';
 
@@ -147,154 +147,108 @@ export function OboxHomeMigrationPanel() {
         </div>
       </div>
 
-      <div className="p-3.5 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="min-w-0 flex-1">
-            <div className="text-[11px] text-[var(--wb-text-muted)]">
-              {t('setting.oboxHome.currentPath')}
+      <obox-card padding="sm">
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] text-[var(--wb-text-muted)]">
+                {t('setting.oboxHome.currentPath')}
+              </div>
+              <div className="text-xs font-mono text-[var(--wb-text)] mt-0.5 break-all">
+                {loading ? '...' : homeInfo?.homeDir || '~/obox'}
+              </div>
             </div>
-            <div className="text-xs font-mono text-[var(--wb-text)] mt-0.5 break-all">
-              {loading ? '...' : homeInfo?.homeDir || '~/obox'}
-            </div>
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {electronBridge.isElectron && homeInfo?.homeDir && (
-              <button
-                type="button"
-                disabled={migrating}
-                onClick={() => void electronBridge.openPath(homeInfo.homeDir)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] disabled:opacity-50 transition-colors cursor-pointer"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-[var(--wb-text-secondary)]" />
-                {t('setting.oboxHome.openFolder')}
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={migrating || loading || !electronBridge.isElectron || homeInfo?.isValidOboxDir === false}
-              onClick={() => void handlePickTarget()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[var(--wb-accent)] hover:bg-[var(--wb-accent-hover)] text-[var(--wb-accent-fg)] disabled:opacity-50 transition-colors cursor-pointer"
-            >
-              {migrating ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <FolderInput className="w-3.5 h-3.5" />
+            <div className="flex items-center gap-2 shrink-0">
+              {electronBridge.isElectron && homeInfo?.homeDir && (
+                <obox-button
+                  variant="secondary"
+                  size="sm"
+                  disabled={migrating}
+                  onClick={() => void electronBridge.openPath(homeInfo.homeDir)}
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[var(--wb-text-secondary)]" />
+                  {t('setting.oboxHome.openFolder')}
+                </obox-button>
               )}
-              {migrating ? t('setting.oboxHome.migrating') : t('setting.oboxHome.migrateBtn')}
-            </button>
-          </div>
-        </div>
 
-        {homeInfo && !homeInfo.isValidOboxDir && (
-          <div className="flex items-start gap-2 px-3 py-2 rounded-md border border-red-500/35 bg-red-500/10 text-xs text-red-400">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
+              <obox-button
+                variant="primary"
+                size="sm"
+                loading={migrating}
+                disabled={
+                  migrating ||
+                  loading ||
+                  !electronBridge.isElectron ||
+                  homeInfo?.isValidOboxDir === false
+                }
+                onClick={() => void handlePickTarget()}
+              >
+                {!migrating && <FolderInput className="w-3.5 h-3.5" />}
+                {migrating ? t('setting.oboxHome.migrating') : t('setting.oboxHome.migrateBtn')}
+              </obox-button>
+            </div>
+          </div>
+
+          {homeInfo && !homeInfo.isValidOboxDir && (
+            <obox-alert tone="error">
               {t('setting.oboxHome.invalidSource')}
               {homeInfo.validationError}
-            </span>
-          </div>
-        )}
+            </obox-alert>
+          )}
 
-        {statusMsg && (
-          <div
-            className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border text-xs ${
-              statusMsg.tone === 'error'
-                ? 'border-red-500/35 bg-red-500/10 text-red-400'
-                : statusMsg.tone === 'warn'
-                  ? 'border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)]'
-                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              {statusMsg.tone === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-              ) : statusMsg.tone === 'warn' ? (
-                <span className="w-7 h-7 rounded-md bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] flex items-center justify-center shrink-0">
-                  <RotateCw className="w-3.5 h-3.5" />
-                </span>
-              ) : (
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-              )}
+          {statusMsg && (
+            <obox-alert
+              tone={
+                statusMsg.tone === 'error'
+                  ? 'error'
+                  : statusMsg.tone === 'warn'
+                    ? 'warning'
+                    : 'success'
+              }
+            >
               <span className="leading-relaxed">{statusMsg.text}</span>
-            </div>
-            {statusMsg.requiresRestart && (
-              <button
-                type="button"
-                onClick={() => void restartApp()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--wb-accent)] hover:bg-[var(--wb-accent-hover)] text-[var(--wb-accent-fg)] font-medium text-xs transition-colors shrink-0 cursor-pointer"
-              >
-                <RotateCw className="w-3.5 h-3.5" />
-                {t('setting.hardwareAcceleration.restartBtn')}
-              </button>
-            )}
+              {statusMsg.requiresRestart && (
+                <obox-button
+                  slot="actions"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void restartApp()}
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  {t('setting.hardwareAcceleration.restartBtn')}
+                </obox-button>
+              )}
+            </obox-alert>
+          )}
+        </div>
+      </obox-card>
+
+      <obox-modal
+        open={Boolean(pendingConfirm)}
+        title={t('setting.oboxHome.confirmTitle')}
+        width={460}
+        ok-text={t('setting.oboxHome.confirmBtn')}
+        cancel-text={t('setting.oboxHome.cancelBtn')}
+        onobox-cancel={() => setPendingConfirm(null)}
+        onobox-ok={() => void handleConfirmMigrate()}
+      >
+        {pendingConfirm && (
+          <div className="flex flex-col gap-3">
+            <p className="text-xs text-[var(--wb-text-secondary)] leading-relaxed m-0">
+              {t('setting.oboxHome.confirmDesc')}
+            </p>
+            <obox-descriptions columns={1} bordered size="sm">
+              <obox-descriptions-item label={t('setting.oboxHome.sourceLabel')} mono>
+                {pendingConfirm.sourceDir}
+              </obox-descriptions-item>
+              <obox-descriptions-item label={t('setting.oboxHome.targetLabel')} mono>
+                {pendingConfirm.targetDir}
+              </obox-descriptions-item>
+            </obox-descriptions>
           </div>
         )}
-      </div>
-
-      {/* Confirmation dialog before deactivating extensions and moving ~/obox */}
-      {pendingConfirm && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
-          onClick={() => setPendingConfirm(null)}
-        >
-          <div
-            className="w-full max-w-md rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] shadow-2xl p-5 flex flex-col gap-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-4.5 h-4.5" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-[var(--wb-text)]">
-                  {t('setting.oboxHome.confirmTitle')}
-                </h3>
-                <p className="text-xs text-[var(--wb-text-secondary)] mt-1 leading-relaxed">
-                  {t('setting.oboxHome.confirmDesc')}
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-[var(--wb-border)] bg-[var(--wb-bg)] p-3 flex flex-col gap-2 text-xs">
-              <div>
-                <div className="text-[11px] text-[var(--wb-text-muted)]">
-                  {t('setting.oboxHome.sourceLabel')}
-                </div>
-                <div className="font-mono text-[var(--wb-text)] break-all mt-0.5">
-                  {pendingConfirm.sourceDir}
-                </div>
-              </div>
-              <div className="border-t border-[var(--wb-border)] pt-2">
-                <div className="text-[11px] text-[var(--wb-text-muted)]">
-                  {t('setting.oboxHome.targetLabel')}
-                </div>
-                <div className="font-mono text-[var(--wb-accent)] break-all mt-0.5">
-                  {pendingConfirm.targetDir}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingConfirm(null)}
-                className="px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] cursor-pointer"
-              >
-                {t('setting.oboxHome.cancelBtn')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmMigrate()}
-                className="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[var(--wb-accent)] hover:bg-[var(--wb-accent-hover)] text-[var(--wb-accent-fg)] cursor-pointer"
-              >
-                {t('setting.oboxHome.confirmBtn')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      </obox-modal>
     </div>
   );
 }

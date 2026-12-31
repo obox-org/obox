@@ -242,25 +242,23 @@ export function useOboxHost(): OboxHostState {
 }
 ```
 
-### Built-in Standard HTML Web Components (`<obox-*>`) — Zero Imports, Auto-Themed
+### Built-in Standard HTML Web Components (`<obox-*>`) — 54 AntD-Inspired Tags, Zero Imports
 
-obox automatically injects a standard set of Shadow DOM HTML Web Components (`window.oboxUI.tags`) plus a global `outline: none` base stylesheet into **every** HTML (`ui/index.html`) and Vite (`dist/index.html`) extension micro-app. You can use these tags directly in **plain HTML, React 19, Vue 3, or Svelte** with zero imports, and they automatically track live Dark, Light, Liquid Glass, `--wb-font-family`, and `--wb-font-size` updates:
+obox automatically registers **54 Ant Design-inspired Shadow DOM HTML Web Components** (`window.oboxUI.tags`), `window.oboxUI.message.{info,success,warning,error,loading}()`, and a global `outline: none` base stylesheet into **both** the main workbench (used by all 4 core system extensions) and **every** HTML (`ui/index.html`) or Vite (`dist/index.html`) extension micro-app. Use them directly in **plain HTML, React 19, Vue 3, or Svelte** with zero imports; they automatically track live Dark, Light, Liquid Glass, `--wb-font-family`, and `--wb-font-size`:
 
-- `<obox-button variant="primary|secondary|ghost|danger" size="xs|sm|md" disabled loading>`
-- `<obox-input label placeholder value type hint error disabled readonly>` (`input` / `change` events with `e.detail.value`)
-- `<obox-select value label placeholder searchable size="sm|md" disabled>` (accepts declarative `<option value="...">Label</option>` children or `.options` array; renders the unified flush-connected dropdown; fires `change` with `e.detail.value`)
-- `<obox-switch checked label description disabled>` (`change` with `e.detail.checked`)
-- `<obox-card title subtitle padding="none|sm|md">` (default slot + `slot="actions"`)
-- `<obox-badge tone="neutral|accent|success|warning|danger">`
-- `<obox-alert tone="info|success|warning|error" title>` (calm elevated banner + `slot="actions"`)
-- `<obox-tabs value="...">` + `<obox-tab value="...">` (`change` with `e.detail.value`)
-- `<obox-divider label orientation="horizontal|vertical">`
+- **General**: `<obox-button>`, `<obox-typography>`, `<obox-divider>`
+- **Layout**: `<obox-space>`, `<obox-flex>`, `<obox-row>`, `<obox-col>`
+- **Navigation**: `<obox-tabs>`, `<obox-tab>`, `<obox-breadcrumb>`, `<obox-breadcrumb-item>`, `<obox-dropdown>`, `<obox-menu>`, `<obox-menu-item>`, `<obox-pagination>`, `<obox-steps>`, `<obox-step>`
+- **Data Entry**: `<obox-input>`, `<obox-textarea>`, `<obox-input-number>`, `<obox-select>`, `<obox-checkbox>`, `<obox-radio-group>`, `<obox-radio>`, `<obox-switch>`, `<obox-slider>`, `<obox-rate>`, `<obox-segmented>`, `<obox-form-item>`
+- **Data Display**: `<obox-card>`, `<obox-badge>`, `<obox-tag>`, `<obox-avatar>`, `<obox-collapse>`, `<obox-collapse-panel>`, `<obox-descriptions>`, `<obox-descriptions-item>`, `<obox-empty>`, `<obox-list>`, `<obox-list-item>`, `<obox-popover>`, `<obox-statistic>`, `<obox-table>`, `<obox-timeline>`, `<obox-timeline-item>`, `<obox-tooltip>`
+- **Feedback**: `<obox-alert>`, `<obox-drawer>`, `<obox-modal>`, `<obox-popconfirm>`, `<obox-progress>`, `<obox-result>`, `<obox-skeleton>`, `<obox-spin>`, plus `window.oboxUI.message`
 
 ```html
-<!-- Works directly in ui/index.html or inside React/Vue/Svelte templates -->
+<!-- Works directly in ui/index.html or inside React 19 / Vue 3 / Svelte templates -->
 <obox-card title="Export Settings" subtitle="Inherits active obox theme & font">
   <obox-button slot="actions" variant="primary" size="sm" id="saveBtn">Save</obox-button>
-  <div style="display:flex;flex-direction:column;gap:12px">
+  <obox-space direction="vertical" size="md" style="width:100%">
+    <obox-segmented id="modeSeg" value="pretty" size="sm"></obox-segmented>
     <obox-select id="formatSelect" label="Output Format" value="json" searchable>
       <option value="json">JSON</option>
       <option value="csv">CSV</option>
@@ -268,12 +266,12 @@ obox automatically injects a standard set of Shadow DOM HTML Web Components (`wi
     </obox-select>
     <obox-switch id="prettySwitch" checked label="Pretty print output"></obox-switch>
     <obox-alert tone="info" title="Ready">Changes apply immediately.</obox-alert>
-  </div>
+  </obox-space>
 </obox-card>
 ```
 
-### Handling `obox://` Deep-Link Re-Focus, Built-in UI Components & New `window.obox` APIs
-- **Built-in `@obox/api` UI Component Library (19 React Components)**: System & React extensions can also import ready-made, DESIGN.md-compliant components directly from `@obox/api`: `OboxButton`, `OboxInput`, `OboxSearchInput`, `OboxSelect` (unified connected dropdown), `OboxSwitch`, `OboxCheckbox`, `OboxModal`, `OboxTabs`, `OboxPanel`, `OboxStatCard`, `OboxEmptyState`, `OboxBanner`, `OboxStatusTag`, `OboxBreadcrumb`, `OboxDataTable`, `OboxTreeView`, `OboxSplitPane`, `OboxToolbar`, and `OboxSpinner`.
+### Handling `obox://` Deep-Link Re-Focus, React Events & New `window.obox` APIs
+- **Prefer `<obox-*>` Web Components First**: Use the 54 built-in `<obox-*>` tags across all HTML, React 19 (`onobox-change`, `onobox-input`, `onobox-clear`, `onobox-ok`, `onobox-cancel`), Vue 3, and Svelte frontends so every extension matches the 4 core system extensions automatically. Legacy React wrappers (`OboxButton`, `OboxDataTable`, `OboxTreeView`, `OboxSplitPane`, `VirtualList`, etc.) remain exported from `@obox/api` for specialized host layouts.
 - **`obox:app-activated` Message**: When an already-open micro-app is re-focused via `obox://{extensionName}.{author}/{command}` or `obox.apps.open(appId)`, obox sends `{ type: 'obox:app-activated', appId }` via `postMessage`. Listen for this event alongside `obox:theme` / `obox:i18n` to consume any pending deep-link route/tab queued by your extension backend without reloading the iframe.
 - **Permissions, Remote SSH/SFTP Pickers & Window Customization**: Sandboxed micro-apps can call `window.obox.permissions.{registerPermission,checkPermission,requestPermission,requestPermissions,getGrantedPermissions}`, `window.obox.window.{showRemoteOpenDialog,showRemoteDirectoryDialog,customizeCurrentWindow}`, and `window.obox.workspace.fs.{readFile,writeFile,stat,readDirectory,createDirectory,copy,move,delete}`. Calls inside your own extension directory (`<extensionDir>`, `storage/`, `data/`) or `~/obox/storage/{extensionId}` succeed silently; external paths and sensitive capabilities follow the iOS/Android permission model. Always handle user denial gracefully with an inline error banner.
 

@@ -211,21 +211,20 @@ Extensions built with **Vite + React / Vue / Svelte** (`entry: "dist/index.html"
 - Injects **Standard HTML Web Components (`<obox-*>`)** and global `outline: none` base styles automatically (zero imports required).
 - Applies all `--wb-*` CSS variables (including `--wb-font-family`, `--wb-font-size`, and Liquid Glass tokens) to `:root` and dispatches `obox:theme` and `obox:i18n` `postMessage` events on load and on every live theme/locale change.
 
-### 6.1 Built-in Standard HTML Web Components (`<obox-*>`)
+### 6.1 Built-in Standard HTML Web Components (`<obox-*>`) — 54 Ant Design-Inspired Tags
 
-Every sandboxed HTML (`ui/index.html`) and Vite micro-frontend (`dist/index.html`, whether plain HTML, React, Vue 3, or Svelte) automatically has standard Shadow DOM Custom Elements registered before scripts run (`window.oboxUI.tags`). Because Shadow DOM inherits CSS Custom Properties from `:root`, all `<obox-*>` tags automatically follow live Dark, Light, Liquid Glass, and custom `.oix` themes as well as the active `--wb-font-family` and `--wb-font-size` with zero boilerplate CSS and zero focus outlines:
+Both the main Electron workbench (used directly by all four core system extensions: `apps`, `extensions`, `settings`, `web`) and every sandboxed HTML (`ui/index.html`) or Vite micro-frontend (`dist/index.html`, whether plain HTML, React 19, Vue 3, or Svelte) automatically register **54 Ant Design-inspired Shadow DOM Custom Elements** (`window.oboxUI.tags`) plus `window.oboxUI.message.{info,success,warning,error,loading}()` before scripts run. Because Shadow DOM inherits CSS Custom Properties from `:root`, every `<obox-*>` tag automatically adapts to Dark, Light, Liquid Glass, and custom `.oix` themes as well as `--wb-font-family`, `--wb-font-size`, and global `outline: none` with zero imports or boilerplate CSS:
 
-| Tag | Key Attributes / Properties | Slots & Events |
+| Category | Built-in Tags (`<obox-*>`) | Highlights & Events |
 | :--- | :--- | :--- |
-| `<obox-button>` | `variant="primary\|secondary\|ghost\|danger"`, `size="xs\|sm\|md"`, `disabled`, `loading`, `block` | Default slot; native `click` |
-| `<obox-input>` | `label`, `type`, `value`, `placeholder`, `hint`, `error`, `size="sm\|md"`, `disabled`, `readonly` | `.value`; `input` & `change` (`detail.value`) |
-| `<obox-select>` | `value`, `label`, `placeholder`, `searchable`, `search-placeholder`, `empty-text`, `size="sm\|md"`, `disabled` | Child `<option>` tags or `.options`; connected flush dropdown; `change` (`detail.value`, `detail.option`) |
-| `<obox-switch>` | `checked`, `label`, `description`, `disabled` | Default slot or `label`; `.checked`; `change` (`detail.checked`) |
-| `<obox-card>` | `title`, `subtitle`, `padding="none\|sm\|md"` | Default slot (body), `slot="actions"` (header right) |
-| `<obox-badge>` | `tone="neutral\|accent\|success\|warning\|danger"` | Default slot |
-| `<obox-alert>` | `tone="info\|success\|warning\|error"`, `title` | Default slot (message), `slot="actions"` (CTA buttons) |
-| `<obox-tabs>` + `<obox-tab>` | `<obox-tabs value="...">`, `<obox-tab value="..." disabled>` | Segmented tab bar; `change` (`detail.value`) |
-| `<obox-divider>` | `label`, `orientation="horizontal\|vertical"` | Structural 1px hairline divider |
+| **General (3)** | `<obox-button>`, `<obox-typography>`, `<obox-divider>` | `variant="primary\|secondary\|dashed\|text\|link\|ghost\|danger"`, `size="xs\|sm\|md\|lg"`, `shape`, `loading`, `copyable` (`obox-copy`) |
+| **Layout (4)** | `<obox-space>`, `<obox-flex>`, `<obox-row>`, `<obox-col>` | 24-column grid (`span`, `offset`, `gutter`), flex & spacing containers |
+| **Navigation (10)** | `<obox-tabs>`, `<obox-tab>`, `<obox-breadcrumb>`, `<obox-breadcrumb-item>`, `<obox-dropdown>`, `<obox-menu>`, `<obox-menu-item>`, `<obox-pagination>`, `<obox-steps>`, `<obox-step>` | `variant="segmented\|line\|card"`, `.items` dropdowns, keyboard/click events (`obox-change`, `obox-select`) |
+| **Data Entry (12)** | `<obox-input>`, `<obox-textarea>`, `<obox-input-number>`, `<obox-select>`, `<obox-checkbox>`, `<obox-radio-group>`, `<obox-radio>`, `<obox-switch>`, `<obox-slider>`, `<obox-rate>`, `<obox-segmented>`, `<obox-form-item>` | `allow-clear`, `mono`, `searchable` flush-connected `<obox-select>` (`.options` or `<option>`), `obox-input` / `obox-change` / `obox-clear` |
+| **Data Display (17)** | `<obox-card>`, `<obox-badge>`, `<obox-tag>`, `<obox-avatar>`, `<obox-collapse>`, `<obox-collapse-panel>`, `<obox-descriptions>`, `<obox-descriptions-item>`, `<obox-empty>`, `<obox-list>`, `<obox-list-item>`, `<obox-popover>`, `<obox-statistic>`, `<obox-table>`, `<obox-timeline>`, `<obox-timeline-item>`, `<obox-tooltip>` | Status dot `<obox-badge status="...">`, `.columns`/`.dataSource` `<obox-table>` (`obox-row-click`), `slot="actions"`, `slot="extra"` |
+| **Feedback (8)** | `<obox-alert>`, `<obox-drawer>`, `<obox-modal>`, `<obox-popconfirm>`, `<obox-progress>`, `<obox-result>`, `<obox-skeleton>`, `<obox-spin>` + `window.oboxUI.message` | Calm elevated `<obox-alert>`, `<obox-modal>` (`obox-ok`, `obox-cancel`), `<obox-popconfirm>` (`obox-confirm`), `line\|circle` `<obox-progress>` |
+
+> **React 19 JSX Event Binding**: In React 19 (including all system extensions and Vite React micro-apps), bind custom element events with lowercase `onobox-*` props (e.g. `onobox-change`, `onobox-input`, `onobox-clear`, `onobox-ok`, `onobox-cancel`, `onobox-select`, `onobox-confirm`, `onobox-close`), reading `e.detail`. In vanilla HTML / Vue / Svelte, both `obox-*` and standard `change` / `input` events are dispatched.
 
 ```ts
 // Recommended React hook inside Vite micro-frontends

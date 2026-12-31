@@ -66,11 +66,24 @@ Use this skill when creating a new obox extension, adding commands/apps/search p
 - `views` — Embedded workbench views
 - `commands` — Command palette & programmatic commands
 - `statusBar` — Bottom status bar items
-- `apps` — Micro-frontend apps (recommended: Vite-compiled `entry: "dist/index.html"` built via `obox-frontend-design`; also supports standalone `entry: "ui/index.html"`). When compiled with Vite (`base: './'`), obox automatically serves all `dist/assets/*.js`, `*.css`, fonts, and images (while blocking `data/` and `storage/`), injects `window.obox`, registers standard `<obox-*>` HTML Web Components (`window.oboxUI`), enforces global `outline: none`, and syncs `--wb-*` theme tokens, `--wb-font-family`, and i18n in both Desktop and Web Portal modes.
+- `apps` — Micro-frontend apps (recommended: Vite-compiled `entry: "dist/index.html"` built via `obox-frontend-design`; also supports standalone `entry: "ui/index.html"`). When compiled with Vite (`base: './'`), obox automatically serves all `dist/assets/*.js`, `*.css`, fonts, and images (while blocking `data/` and `storage/`), injects `window.obox`, registers all 54 AntD-inspired `<obox-*>` HTML Web Components (`window.oboxUI`), enforces global `outline: none`, and syncs `--wb-*` theme tokens, `--wb-font-family`, and i18n in both Desktop and Web Portal modes.
 - `themes` — Color themes (`ThemeContribution[]`)
 - `settings` — Declarative setting schemas surfaced automatically under Settings → Extensions → Your Extension
 - `searchProviders` — Unified search bar & Quick Launcher providers
 - Optional manifest flag: `"requiresRestart": true` displays a prominent "Restart App" button in the Extensions view after install/update (native `rust`/`python` extension updates trigger this automatically).
+
+### Category Selection Rules (Required for All User Extensions)
+Every user extension MUST set an accurate `"category"` in `manifest.json` (and on each item in `contributes.apps[]` when an extension ships apps of different types) matching its actual functional type. Do NOT leave `"category"` blank or dump developer/utility/productivity tools into `"custom"`:
+
+| `category` value | UI Label (zh / en / ja) | When to Choose |
+| :--- | :--- | :--- |
+| `"developer"` | 开发工具 / Developer / 開発ツール | JSON/YAML/XML/SQL/Regex/JWT/Base64/Hex tools, SSH/SFTP/Docker/Git/API clients, terminal, code formatters, linters, debuggers, matplotlib/data-science tooling. |
+| `"utilities"` | 实用工具 / Utilities / ユーティリティ | File search, app launcher, screenshot/OCR, color picker, unit/currency/time/timezone converters, clipboard manager, archive/PDF/image tools, system monitors. |
+| `"productivity"` | 效率专注 / Productivity / 生産性 | Notes/Markdown/Wiki, todo/kanban/calendar/reminders, pomodoro/focus timers, word-memory/flashcards/learning, translation/dictionary, AI writing assistants. |
+| `"themes"` | 外观主题 / Themes / テーマ | Pure theme packages (`contributes.themes` without micro-apps). |
+| `"custom"` | 其他 / Other / その他 | Entertainment, mini-games, desktop pets, widgets, or niche extensions that do not fit any category above. |
+
+> `"system"` is strictly reserved for the 4 locked core extensions (`author: "obox"`). If a user extension omits `category` or sets `"custom"`/`"dynamic"`, obox automatically infers the best matching category from its metadata and contributions, while respecting explicit `"other"`/`"misc"`/`"game"`/`"pet"` classifications.
 
 ## 3. Lifecycle Contract (`extensions.js`)
 
@@ -133,10 +146,10 @@ Example: `obox://word-memory.chenzhi/study` or `obox://word-memory.chenzhi/lexic
 - **Arguments**: Query parameters are passed as the first argument object `{ ...params, __oboxProtocol: { url, extensionId, command, params } }` to the command handler.
 - **Live Micro-App Re-Focus**: When a command opens or focuses an already-open micro-app window (`obox.apps.open(appId)`), obox dispatches `{ type: 'obox:app-activated', appId }` to the micro-app iframe so the UI can immediately pull pending navigation state and switch tabs/views without reloading.
 
-### Sandboxed HTML & Vite Micro-Apps (`window.obox` & `<obox-*>`)
-Inside `ui/index.html` or Vite-compiled `dist/index.html`, obox injects both `window.obox` and the built-in **Standard HTML Web Components (`window.oboxUI`)** automatically:
+### Sandboxed HTML & Vite Micro-Apps (`window.obox` & 54 `<obox-*>` Components)
+Inside `ui/index.html` or Vite-compiled `dist/index.html`, obox injects both `window.obox` and the full **54-tag AntD-inspired HTML Web Components suite (`window.oboxUI`)** automatically:
 - **RPC Bridge (`window.obox`)**: `window.obox.commands`, `window.obox.permissions`, `window.obox.window` (including `showRemoteOpenDialog`, `showRemoteDirectoryDialog`, `customizeCurrentWindow`, `showNotification`, `closeNotification`, `onDidNotificationAction`, `onDidChangeTheme`), `window.obox.env`, `window.obox.db`, `window.obox.python`, `window.obox.net`, `window.obox.ai`, and `window.obox.workspace` (including `window.obox.workspace.fs.*` with `copy`/`move`).
-- **Standard HTML Web Components (`<obox-*>`)**: Use `<obox-button>`, `<obox-input>`, `<obox-select>`, `<obox-switch>`, `<obox-card>`, `<obox-badge>`, `<obox-alert>`, `<obox-tabs>`, `<obox-tab>`, and `<obox-divider>` directly in plain HTML, React, Vue 3, or Svelte with zero imports — they automatically inherit live `--wb-*` theme tokens, `--wb-font-family`, `--wb-font-size`, and `outline: none` (see `obox-frontend-design` / `/DESIGN.md` §6.1).
+- **Standard HTML Web Components (`<obox-*>`, 54 Tags + `window.oboxUI.message`)**: Directly use `<obox-button>`, `<obox-typography>`, `<obox-divider>`, `<obox-space>`, `<obox-flex>`, `<obox-row>`, `<obox-col>`, `<obox-tabs>`, `<obox-tab>`, `<obox-breadcrumb>`, `<obox-dropdown>`, `<obox-menu>`, `<obox-pagination>`, `<obox-steps>`, `<obox-input>`, `<obox-textarea>`, `<obox-input-number>`, `<obox-select>`, `<obox-checkbox>`, `<obox-radio-group>`, `<obox-switch>`, `<obox-slider>`, `<obox-rate>`, `<obox-segmented>`, `<obox-form-item>`, `<obox-card>`, `<obox-badge>`, `<obox-tag>`, `<obox-avatar>`, `<obox-collapse>`, `<obox-descriptions>`, `<obox-empty>`, `<obox-list>`, `<obox-popover>`, `<obox-statistic>`, `<obox-table>`, `<obox-timeline>`, `<obox-tooltip>`, `<obox-alert>`, `<obox-drawer>`, `<obox-modal>`, `<obox-popconfirm>`, `<obox-progress>`, `<obox-result>`, `<obox-skeleton>`, and `<obox-spin>` in plain HTML, React 19, Vue 3, or Svelte with zero imports — they automatically inherit live `--wb-*` theme tokens, `--wb-font-family`, `--wb-font-size`, and `outline: none` (see `obox-frontend-design` / `/DESIGN.md` §6.1).
 Micro-apps also receive `window.addEventListener('message', ...)` events for `obox:theme`, `obox:i18n`, and `obox:app-activated`. Reference demo repo: `https://github.com/obox-org/remote-sftp-picker`.
 
 ## 5. Packaging as `.oix`

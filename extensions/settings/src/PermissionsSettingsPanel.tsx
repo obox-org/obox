@@ -11,6 +11,7 @@ import {
   Monitor,
   RefreshCw,
   RotateCcw,
+  Search,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -18,10 +19,6 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  OboxBanner,
-  OboxButton,
-  OboxSearchInput,
-  OboxStatusTag,
   useWorkbench,
   type ExtensionPermissionSnapshot,
   type PermissionAuditEntry,
@@ -278,35 +275,40 @@ export function PermissionsSettingsPanel() {
               : 'Third-party JS/TS extensions run inside the isolated Node.js sandbox. Manage filesystem, network, SSH/SFTP, Python, native N-API, and window permissions per extension.'}
           </p>
         </div>
-        <OboxButton
+        <obox-button
           size="xs"
           variant="secondary"
           loading={loading}
-          icon={<RefreshCw className="w-3 h-3" />}
           onClick={() => void loadPermissions()}
         >
+          <RefreshCw className="w-3 h-3" />
           {isZh ? '刷新' : 'Refresh'}
-        </OboxButton>
+        </obox-button>
       </div>
 
-      <OboxBanner
+      <obox-alert
         tone="info"
         title={isZh ? '免申请默认安全边界' : 'Implicitly Permitted Sandbox Boundary'}
       >
         {isZh
           ? '扩展仅在读写「自身安装目录（含 storage/ 与 data/）」以及「专属存储目录 ~/obox/storage/{扩展ID}」时免授权。访问任何外部目录或敏感系统能力均需经由权限策略控制并按需弹窗授权。'
           : 'Extensions may read/write their own installation directory (including storage/ & data/) and ~/obox/storage/{extensionId} without prompting. Every other path or sensitive capability is gated by the rules below.'}
-      </OboxBanner>
+      </obox-alert>
 
       <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-4 min-h-[460px]">
         {/* Left: Extension List */}
         <div className="rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] flex flex-col overflow-hidden">
           <div className="p-2.5 border-b border-[var(--wb-border)]">
-            <OboxSearchInput
+            <obox-input
+              size="sm"
+              allow-clear
               value={extQuery}
-              onChange={setExtQuery}
               placeholder={isZh ? '筛选扩展...' : 'Filter extensions...'}
-            />
+              onobox-input={(e) => setExtQuery(String(e.detail?.value ?? ''))}
+              onobox-clear={() => setExtQuery('')}
+            >
+              <Search slot="prefix" className="w-3.5 h-3.5" />
+            </obox-input>
           </div>
           <div className="flex-1 overflow-auto p-1.5 flex flex-col gap-0.5 max-h-[540px]">
             {filteredExtensions.map((rec) => {
@@ -362,7 +364,7 @@ export function PermissionsSettingsPanel() {
                     <span className="text-xs font-semibold text-[var(--wb-text)]">
                       {rt(selectedExtension.manifest.name)}
                     </span>
-                    <OboxStatusTag tone={selectedExtension.manifest.system ? 'info' : 'neutral'}>
+                    <obox-tag tone={selectedExtension.manifest.system ? 'accent' : 'neutral'}>
                       {selectedExtension.manifest.system
                         ? isZh
                           ? '系统扩展'
@@ -370,7 +372,7 @@ export function PermissionsSettingsPanel() {
                         : isZh
                           ? '沙箱隔离'
                           : 'Sandboxed'}
-                    </OboxStatusTag>
+                    </obox-tag>
                     <span className="text-[11px] font-mono text-[var(--wb-text-muted)]">
                       {selectedExtension.manifest.id}
                     </span>
@@ -386,24 +388,29 @@ export function PermissionsSettingsPanel() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <OboxButton
+                  <obox-button
                     size="xs"
                     variant="secondary"
-                    icon={<RotateCcw className="w-3 h-3" />}
                     onClick={() => void handleResetAll()}
                   >
+                    <RotateCcw className="w-3 h-3" />
                     {isZh ? '恢复默认' : 'Reset'}
-                  </OboxButton>
+                  </obox-button>
                 </div>
               </div>
 
               <div className="px-4 py-2.5 border-b border-[var(--wb-border)] flex items-center justify-between gap-3 flex-wrap">
                 <div className="w-64 max-w-full">
-                  <OboxSearchInput
+                  <obox-input
+                    size="sm"
+                    allow-clear
                     value={permQuery}
-                    onChange={setPermQuery}
                     placeholder={isZh ? '搜索权限名称或 ID...' : 'Filter permissions...'}
-                  />
+                    onobox-input={(e) => setPermQuery(String(e.detail?.value ?? ''))}
+                    onobox-clear={() => setPermQuery('')}
+                  >
+                    <Search slot="prefix" className="w-3.5 h-3.5" />
+                  </obox-input>
                 </div>
                 <div className="text-[11px] text-[var(--wb-text-muted)] font-mono tabular-nums">
                   {isZh ? '清单已声明' : 'Declared'}:{' '}
@@ -427,7 +434,7 @@ export function PermissionsSettingsPanel() {
                         const currentMode: PermissionMode = eff?.mode ?? def.defaultMode;
                         const riskTone =
                           def.risk === 'critical' || def.risk === 'high'
-                            ? 'error'
+                            ? 'danger'
                             : def.risk === 'medium'
                               ? 'warning'
                               : 'success';
@@ -450,18 +457,18 @@ export function PermissionsSettingsPanel() {
                                 <span className="text-xs font-medium text-[var(--wb-text)]">
                                   {isZh ? def.nameZh : def.name}
                                 </span>
-                                <OboxStatusTag tone={riskTone}>
+                                <obox-tag tone={riskTone}>
                                   {def.risk.toUpperCase()}
-                                </OboxStatusTag>
+                                </obox-tag>
                                 {eff?.declared && (
-                                  <OboxStatusTag tone="info">
+                                  <obox-tag tone="accent">
                                     {isZh ? '已声明' : 'Declared'}
-                                  </OboxStatusTag>
+                                  </obox-tag>
                                 )}
                                 {!def.builtIn && (
-                                  <OboxStatusTag tone="neutral">
+                                  <obox-tag tone="neutral">
                                     {isZh ? '自定义' : 'Custom'}
-                                  </OboxStatusTag>
+                                  </obox-tag>
                                 )}
                               </div>
                               <p className="text-[11px] text-[var(--wb-text-secondary)] mt-0.5 leading-snug">
@@ -478,37 +485,19 @@ export function PermissionsSettingsPanel() {
                             </div>
 
                             {/* iOS/Android 4-mode segmented selector */}
-                            <div
-                              role="radiogroup"
+                            <obox-segmented
+                              size="sm"
                               aria-label={isZh ? def.nameZh : def.name}
-                              className="inline-flex items-center p-0.5 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)] shrink-0"
-                            >
-                              {MODE_OPTIONS.map((opt) => {
-                                const active = currentMode === opt.mode;
-                                const activeCls =
-                                  opt.mode === 'deny'
-                                    ? 'bg-red-500/18 text-red-400 border-red-500/40'
-                                    : opt.mode === 'allow_always' || opt.mode === 'allow_while_using'
-                                      ? 'bg-emerald-500/18 text-emerald-400 border-emerald-500/40'
-                                      : 'bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] border-[var(--wb-accent)]';
-                                return (
-                                  <button
-                                    key={opt.mode}
-                                    type="button"
-                                    role="radio"
-                                    aria-checked={active}
-                                    onClick={() => void handleSetMode(def.id, opt.mode)}
-                                    className={`px-2 py-1 text-[11px] rounded-[4px] border transition-colors whitespace-nowrap cursor-pointer ${
-                                      active
-                                        ? `${activeCls} font-medium`
-                                        : 'border-transparent text-[var(--wb-text-muted)] hover:text-[var(--wb-text)]'
-                                    }`}
-                                  >
-                                    {isZh ? opt.labelZh : opt.labelEn}
-                                  </button>
-                                );
-                              })}
-                            </div>
+                              value={currentMode}
+                              options={MODE_OPTIONS.map((opt) => ({
+                                value: opt.mode,
+                                label: isZh ? opt.labelZh : opt.labelEn,
+                              }))}
+                              onobox-change={(e) => {
+                                const nextMode = e.detail?.value as PermissionMode | undefined;
+                                if (nextMode) void handleSetMode(def.id, nextMode);
+                              }}
+                            />
                           </div>
                         );
                       })}
@@ -518,8 +507,10 @@ export function PermissionsSettingsPanel() {
               </div>
             </>
           ) : (
-            <div className="py-12 text-center text-xs text-[var(--wb-text-muted)]">
-              {isZh ? '请从左侧选择一个扩展查看权限' : 'Select an extension to configure permissions'}
+            <div className="py-10">
+              <obox-empty
+                title={isZh ? '请从左侧选择一个扩展查看权限' : 'Select an extension to configure permissions'}
+              />
             </div>
           )}
         </div>
@@ -551,8 +542,10 @@ export function PermissionsSettingsPanel() {
         {showAuditLog && (
           <div className="border-t border-[var(--wb-border)] max-h-56 overflow-auto">
             {auditEntries.length === 0 ? (
-              <div className="py-6 text-center text-xs text-[var(--wb-text-muted)]">
-                {isZh ? '暂无权限调用审计记录' : 'No permission audit events recorded yet'}
+              <div className="py-4">
+                <obox-empty
+                  title={isZh ? '暂无权限调用审计记录' : 'No permission audit events recorded yet'}
+                />
               </div>
             ) : (
               <table className="w-full text-xs border-collapse">
@@ -574,7 +567,7 @@ export function PermissionsSettingsPanel() {
                         {entry.permission}
                       </td>
                       <td className="px-3 py-1.5">
-                        <OboxStatusTag tone={entry.allowed ? 'success' : 'error'}>
+                        <obox-tag tone={entry.allowed ? 'success' : 'danger'}>
                           {entry.allowed
                             ? isZh
                               ? `允许 (${entry.mode})`
@@ -582,7 +575,7 @@ export function PermissionsSettingsPanel() {
                             : isZh
                               ? '已拒绝'
                               : 'Denied'}
-                        </OboxStatusTag>
+                        </obox-tag>
                       </td>
                       <td className="px-3 py-1.5 text-[11px] text-[var(--wb-text-secondary)] truncate max-w-xs font-mono">
                         {entry.target || entry.reason || '—'}

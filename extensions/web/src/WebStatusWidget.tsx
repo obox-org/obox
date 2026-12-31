@@ -273,81 +273,90 @@ export function StatusBarWidget() {
         <div
           role="dialog"
           aria-label={text.name}
-          className="absolute bottom-full right-0 pb-1.5 z-50"
+          className="absolute bottom-full right-0 pb-1.5 z-50 w-72"
         >
-          <div className="w-72 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] shadow-lg px-2.5 py-2 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold tracking-tight">{text.name}</span>
-              <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${colors.labelClass}`}>
-                <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: colors.dot }}
+          <obox-card padding="sm" className="shadow-lg">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold tracking-tight">{text.name}</span>
+                <obox-badge
+                  status={
+                    status.state === 'running'
+                      ? 'success'
+                      : status.state === 'starting' || status.state === 'stopping'
+                        ? 'warning'
+                        : status.state === 'error'
+                          ? 'error'
+                          : 'default'
+                  }
+                  text={stateLabel}
                 />
-                {stateLabel}
-              </span>
-            </div>
+              </div>
 
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--wb-text-secondary)]">
-              <span className="text-[var(--wb-text-muted)] shrink-0">
-                {status.running ? text.addressLabel : text.configLabel}
-              </span>
-              <span className="font-mono tabular-nums truncate">{displayEndpoint}</span>
-            </div>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--wb-text-secondary)]">
+                <span className="text-[var(--wb-text-muted)] shrink-0">
+                  {status.running ? text.addressLabel : text.configLabel}
+                </span>
+                <span className="font-mono tabular-nums truncate">{displayEndpoint}</span>
+              </div>
 
-            {status.running && (
-              <div className="flex flex-col gap-1 pt-1 border-t border-[var(--wb-border)]">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--wb-text-secondary)]">
-                  <span className="text-[var(--wb-text-muted)] shrink-0">{text.cmdApiLabel}</span>
-                  <span className="font-mono text-[10px] truncate">
-                    {commandApiActive ? 'POST /api/commands/execute' : text.cmdApiDisabled}
-                  </span>
-                </div>
-                {commandApiActive && (
-                  <>
+              {status.running && (
+                <>
+                  <obox-divider />
+                  <div className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--wb-text-secondary)]">
-                      <span className="text-[var(--wb-text-muted)] shrink-0">{text.tokenLabel}</span>
-                      <span className="font-mono text-[10px] tabular-nums">
-                        {maskToken(status.apiToken)}
+                      <span className="text-[var(--wb-text-muted)] shrink-0">{text.cmdApiLabel}</span>
+                      <span className="font-mono text-[10px] truncate">
+                        {commandApiActive ? 'POST /api/commands/execute' : text.cmdApiDisabled}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyToken()}
-                        className="flex-1 px-1.5 py-1 rounded text-[10px] font-medium border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors cursor-pointer"
-                      >
-                        {text.copyToken}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyCurl()}
-                        className="flex-1 px-1.5 py-1 rounded text-[10px] font-medium border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors cursor-pointer"
-                      >
-                        {text.copyCurl}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleRotateToken()}
-                        className="px-1.5 py-1 rounded text-[10px] font-medium border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] transition-colors cursor-pointer"
-                      >
-                        {text.rotateToken}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
+                    {commandApiActive && (
+                      <>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--wb-text-secondary)]">
+                          <span className="text-[var(--wb-text-muted)] shrink-0">{text.tokenLabel}</span>
+                          <span className="font-mono text-[10px] tabular-nums">
+                            {maskToken(status.apiToken)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 pt-0.5">
+                          <obox-button
+                            size="xs"
+                            variant="secondary"
+                            block
+                            onClick={() => void handleCopyToken()}
+                          >
+                            {text.copyToken}
+                          </obox-button>
+                          <obox-button
+                            size="xs"
+                            variant="secondary"
+                            block
+                            onClick={() => void handleCopyCurl()}
+                          >
+                            {text.copyCurl}
+                          </obox-button>
+                          <obox-button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => void handleRotateToken()}
+                          >
+                            {text.rotateToken}
+                          </obox-button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
 
-            {status.state === 'error' && status.error && (
-              <div className="text-[11px] text-red-400 break-words leading-snug pt-1 border-t border-[var(--wb-border)]">
-                {status.error}
-              </div>
-            )}
+              {status.state === 'error' && status.error && (
+                <obox-alert tone="error">{status.error}</obox-alert>
+              )}
 
-            <div className="text-[10px] text-[var(--wb-text-muted)] pt-1 border-t border-[var(--wb-border)]">
-              {actionHint}
+              <obox-divider />
+              <div className="text-[10px] text-[var(--wb-text-muted)]">{actionHint}</div>
             </div>
-          </div>
+          </obox-card>
         </div>
       )}
     </div>

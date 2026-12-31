@@ -24,7 +24,7 @@ theme-my-style/
 
 ## 2. Required `ThemeContribution` Schema
 
-Every theme entry inside `contributes.themes` MUST supply all 19 semantic tokens in `tokens` and declare `type: "light" | "dark"`:
+Set `"category": "themes"` in `manifest.json` for pure theme packages. Every theme entry inside `contributes.themes` MUST supply all 19 semantic tokens in `tokens` and declare `type: "light" | "dark"`:
 
 ```json
 {

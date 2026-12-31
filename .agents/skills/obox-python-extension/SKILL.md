@@ -88,6 +88,7 @@ Rename the output to `index.pyd` (Windows) or `index.so` (macOS/Linux) and decla
 
 ## 4. Packaging & Security Rules
 
+- Always choose an accurate `"category"` in `manifest.json` (and each `contributes.apps[].category`) matching the extension's purpose: `"developer"` (开发工具, e.g. data science / Matplotlib / SSH / DevOps), `"utilities"` (实用工具, e.g. file/image/PDF/converter tools), `"productivity"` (效率专注, e.g. notes/learning/AI assistants), or `"custom"` (其他, only when none of the above apply).
 - Always release platform-specific `.oix` archives (`win32-x64`, `win32-arm64`, `darwin-x64`, `darwin-arm64`, `linux-x64`, `linux-arm64`) with `macos-15` runners.
 - **Python Runtime Audit Hook (`sys.addaudithook`) & Permissions**: `pythonExtHost.ts` runs extensions inside an isolated Python child process with canonical `os.path.commonpath` + `os.path.realpath` confinement and a runtime `sys.addaudithook` blocking `open()` outside `<extensionDir>` / `~/obox/storage/{extensionId}`, blocking `subprocess.Popen`/`os.system`/`os.exec`/`os.spawn`, and blocking `socket.connect` unless the corresponding permission is granted via `PermissionManager`. Declare required permissions in `manifest.json` `"permissions"`.
 - Store persistent extension data inside `<extensionDir>/storage/`, `<extensionDir>/data/`, or `context.global_storage_path` so `obox.workspace.fs` and file I/O run cleanly without prompting and survive `.oix` upgrades.

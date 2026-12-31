@@ -19,7 +19,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_SETTINGS,
   GLASS_TINT_PRESETS,
-  OboxSelect,
   SUPPORTED_LOCALES,
   resolveFontFamilyCss,
   useWorkbench,
@@ -1239,29 +1238,35 @@ export default function SettingsView() {
 
       case 'window.closeAction':
         return (
-          <OboxSelect
-            value={settings['window.closeAction']}
-            onChange={(val) => updateSetting('window.closeAction', val === 'quit' ? 'quit' : 'tray')}
-            options={[
-              { value: 'tray', label: t('setting.closeAction.tray') },
-              { value: 'quit', label: t('setting.closeAction.quit') },
-            ]}
-            wrapperClassName="w-full max-w-sm"
-          />
+          <div className="w-full max-w-sm">
+            <obox-select
+              value={settings['window.closeAction']}
+              options={[
+                { value: 'tray', label: t('setting.closeAction.tray') },
+                { value: 'quit', label: t('setting.closeAction.quit') },
+              ]}
+              onobox-change={(e) =>
+                updateSetting('window.closeAction', e.detail?.value === 'quit' ? 'quit' : 'tray')
+              }
+            />
+          </div>
         );
 
       case 'apps.defaultLaunchMode':
         return (
-          <OboxSelect
-            value={settings['apps.defaultLaunchMode']}
-            onChange={(val) => updateSetting('apps.defaultLaunchMode', val as AppLaunchMode)}
-            options={[
-              { value: 'window', label: t('setting.launchMode.window') },
-              { value: 'modal', label: t('setting.launchMode.modal') },
-              { value: 'embedded', label: t('setting.launchMode.embedded') },
-            ]}
-            wrapperClassName="w-full max-w-sm"
-          />
+          <div className="w-full max-w-sm">
+            <obox-select
+              value={settings['apps.defaultLaunchMode']}
+              options={[
+                { value: 'window', label: t('setting.launchMode.window') },
+                { value: 'modal', label: t('setting.launchMode.modal') },
+                { value: 'embedded', label: t('setting.launchMode.embedded') },
+              ]}
+              onobox-change={(e) =>
+                updateSetting('apps.defaultLaunchMode', (e.detail?.value as AppLaunchMode) || 'window')
+              }
+            />
+          </div>
         );
 
       case 'workbench.fontFamily': {
@@ -1361,26 +1366,26 @@ export default function SettingsView() {
                           count: systemFonts.length,
                         })}
                   </span>
-                  <button
-                    type="button"
+                  <obox-button
+                    size="xs"
+                    variant="secondary"
                     disabled={systemFontsLoading}
                     onClick={() => void loadSystemFonts(true)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border border-[var(--wb-border)] bg-[var(--wb-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] transition-colors disabled:opacity-50 cursor-pointer"
                   >
                     <RefreshCw className={`w-3 h-3 ${systemFontsLoading ? 'animate-spin' : ''}`} />
                     <span>{t('setting.fontFamily.refresh')}</span>
-                  </button>
+                  </obox-button>
                 </div>
-                <OboxSelect
+                <obox-select
                   aria-label={t('setting.fontFamily.osFontLabel')}
                   value={activeSystemFont}
-                  onChange={(val) => updateSetting('workbench.fontFamily', val)}
                   options={osFontOptions}
                   searchable
-                  searchPlaceholder={t('setting.fontFamily.searchPlaceholder')}
-                  emptyText={t('setting.fontFamily.empty')}
-                  maxListHeight={260}
-                  wrapperClassName="w-full"
+                  search-placeholder={t('setting.fontFamily.searchPlaceholder')}
+                  empty-text={t('setting.fontFamily.empty')}
+                  onobox-change={(e) =>
+                    updateSetting('workbench.fontFamily', String(e.detail?.value ?? 'system'))
+                  }
                 />
               </div>
             )}
@@ -1397,31 +1402,37 @@ export default function SettingsView() {
 
       case 'workbench.fontSize':
         return (
-          <OboxSelect
-            value={String(settings['workbench.fontSize'])}
-            onChange={(val) => updateSetting('workbench.fontSize', Number(val))}
-            options={[13, 14, 15, 16].map((size) => ({
-              value: String(size),
-              label: `${size}px`,
-            }))}
-            wrapperClassName="w-40"
-            className="font-mono"
-          />
+          <div className="w-40">
+            <obox-select
+              value={String(settings['workbench.fontSize'])}
+              options={[13, 14, 15, 16].map((size) => ({
+                value: String(size),
+                label: `${size}px`,
+              }))}
+              onobox-change={(e) =>
+                updateSetting('workbench.fontSize', Number(e.detail?.value ?? 14))
+              }
+            />
+          </div>
         );
 
       case 'workbench.activityBar.tooltipDelay':
         return (
-          <input
-            type="number"
-            min={0}
-            max={1000}
-            step={50}
-            value={settings['workbench.activityBar.tooltipDelay']}
-            onChange={(e) =>
-              updateSetting('workbench.activityBar.tooltipDelay', Math.max(0, Number(e.target.value)))
-            }
-            className="w-36 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-          />
+          <div className="w-36">
+            <obox-input-number
+              size="sm"
+              min={0}
+              max={1000}
+              step={50}
+              value={settings['workbench.activityBar.tooltipDelay']}
+              onobox-change={(e) =>
+                updateSetting(
+                  'workbench.activityBar.tooltipDelay',
+                  Math.max(0, Number(e.detail?.value ?? 0)),
+                )
+              }
+            />
+          </div>
         );
 
       case 'window.hardwareAcceleration.enabled': {
@@ -1430,36 +1441,26 @@ export default function SettingsView() {
           electronBridge.isElectron && hwAccelActive !== null && hwAccelActive !== checked;
         return (
           <div className="flex flex-col gap-2">
-            <label className="inline-flex items-center gap-2.5 text-xs text-[var(--wb-text)] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={checked}
-                onChange={(e) =>
-                  updateSetting('window.hardwareAcceleration.enabled', e.target.checked)
-                }
-                className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer"
-              />
-              <span>{t(desc.descKey)}</span>
-            </label>
+            <obox-switch
+              checked={checked}
+              label={t(desc.descKey)}
+              onobox-change={(e) =>
+                updateSetting('window.hardwareAcceleration.enabled', Boolean(e.detail?.checked))
+              }
+            />
             {needsRestart && (
-              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] text-xs">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-7 h-7 rounded-md bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] flex items-center justify-center shrink-0">
-                    <RotateCw className="w-3.5 h-3.5" />
-                  </span>
-                  <span className="leading-relaxed">
-                    {t('setting.hardwareAcceleration.restartNeeded')}
-                  </span>
-                </div>
-                <button
-                  type="button"
+              <obox-alert tone="warning">
+                {t('setting.hardwareAcceleration.restartNeeded')}
+                <obox-button
+                  slot="actions"
+                  variant="primary"
+                  size="sm"
                   onClick={() => void restartApp()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   {t('setting.hardwareAcceleration.restartBtn')}
-                </button>
-              </div>
+                </obox-button>
+              </obox-alert>
             )}
           </div>
         );
@@ -1569,20 +1570,12 @@ export default function SettingsView() {
           desc.key === 'window.quickLauncher.openOnClose' &&
           !Boolean(settings['window.quickLauncher.enabled']);
         return (
-          <label
-            className={`inline-flex items-center gap-2.5 text-xs text-[var(--wb-text)] select-none ${
-              disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={checked}
-              disabled={disabled}
-              onChange={(e) => updateSetting(desc.key, e.target.checked)}
-              className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer disabled:cursor-not-allowed"
-            />
-            <span>{t(desc.descKey)}</span>
-          </label>
+          <obox-switch
+            checked={checked}
+            disabled={disabled}
+            label={t(desc.descKey)}
+            onobox-change={(e) => updateSetting(desc.key, Boolean(e.detail?.checked))}
+          />
         );
       }
 
@@ -1599,15 +1592,11 @@ export default function SettingsView() {
     switch (schema.type) {
       case 'boolean':
         return (
-          <label className="inline-flex items-center gap-2.5 text-xs text-[var(--wb-text)] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={Boolean(currentValue)}
-              onChange={(e) => updateSetting(schema.key, e.target.checked)}
-              className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer"
-            />
-            <span>{rt(schema.description)}</span>
-          </label>
+          <obox-switch
+            checked={Boolean(currentValue)}
+            label={rt(schema.description)}
+            onobox-change={(e) => updateSetting(schema.key, Boolean(e.detail?.checked))}
+          />
         );
       case 'number': {
         const numericVal = Number.isFinite(Number(currentValue))
@@ -1671,15 +1660,22 @@ export default function SettingsView() {
         const dirValue = normalizeSettingDirectory(String(currentValue ?? ''));
         return (
           <div className="flex items-center gap-2 max-w-xl">
-            <input
-              type="text"
-              value={dirValue}
-              placeholder={schema.placeholder ? rt(schema.placeholder) : ''}
-              onChange={(e) => updateSetting(schema.key, normalizeSettingDirectory(e.target.value))}
-              className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-            />
-            <button
-              type="button"
+            <div className="flex-1 min-w-0">
+              <obox-input
+                size="sm"
+                mono
+                allow-clear
+                value={dirValue}
+                placeholder={schema.placeholder ? rt(schema.placeholder) : ''}
+                onobox-input={(e) =>
+                  updateSetting(schema.key, normalizeSettingDirectory(String(e.detail?.value ?? '')))
+                }
+                onobox-clear={() => updateSetting(schema.key, '')}
+              />
+            </div>
+            <obox-button
+              variant="secondary"
+              size="sm"
               onClick={async () => {
                 if (!electronBridge.isElectron) return;
                 const picked = await electronBridge.showOpenDialog({
@@ -1690,21 +1686,10 @@ export default function SettingsView() {
                   updateSetting(schema.key, normalizeSettingDirectory(picked.filePaths[0]));
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <FolderOpen className="w-3.5 h-3.5 text-[var(--wb-text-secondary)]" />
+              <FolderOpen className="w-3.5 h-3.5" />
               选择目录
-            </button>
-            {dirValue && (
-              <button
-                type="button"
-                title="清空"
-                onClick={() => updateSetting(schema.key, '')}
-                className="inline-flex items-center justify-center p-1.5 rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] transition-colors shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+            </obox-button>
           </div>
         );
       }
@@ -1717,15 +1702,16 @@ export default function SettingsView() {
         );
       case 'select':
         return (
-          <OboxSelect
-            value={String(currentValue ?? '')}
-            onChange={(val) => updateSetting(schema.key, val)}
-            options={(schema.options ?? []).map((opt) => ({
-              value: opt.value,
-              label: rt(opt.label),
-            }))}
-            wrapperClassName="w-full max-w-sm"
-          />
+          <div className="w-full max-w-sm">
+            <obox-select
+              value={String(currentValue ?? '')}
+              options={(schema.options ?? []).map((opt) => ({
+                value: opt.value,
+                label: rt(opt.label),
+              }))}
+              onobox-change={(e) => updateSetting(schema.key, String(e.detail?.value ?? ''))}
+            />
+          </div>
         );
       default:
         if (schema.key === 'wordMemory.reminderTimes') {
@@ -1744,13 +1730,14 @@ export default function SettingsView() {
           );
         }
         return (
-          <input
-            type="text"
-            value={String(currentValue ?? '')}
-            placeholder={schema.placeholder ? rt(schema.placeholder) : undefined}
-            onChange={(e) => updateSetting(schema.key, e.target.value)}
-            className="w-full max-w-md px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-          />
+          <div className="w-full max-w-md">
+            <obox-input
+              size="sm"
+              value={String(currentValue ?? '')}
+              placeholder={schema.placeholder ? rt(schema.placeholder) : undefined}
+              onobox-input={(e) => updateSetting(schema.key, String(e.detail?.value ?? ''))}
+            />
+          </div>
         );
     }
   };
@@ -1764,19 +1751,11 @@ export default function SettingsView() {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={resetAllSettings}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
+            <obox-button variant="secondary" size="sm" onClick={resetAllSettings}>
               <RotateCcw className="w-3.5 h-3.5" />
               {t('settings.resetAll')}
-            </button>
-            <button
-              type="button"
-              onClick={toggleJsonMode}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
+            </obox-button>
+            <obox-button variant="secondary" size="sm" onClick={toggleJsonMode}>
               {jsonMode ? (
                 <>
                   <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1788,20 +1767,21 @@ export default function SettingsView() {
                   {t('settings.openJson')}
                 </>
               )}
-            </button>
+            </obox-button>
           </div>
         </div>
 
         {!jsonMode && (
-          <div className="relative max-w-2xl">
-            <Search className="w-4 h-4 text-[var(--wb-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
+          <div className="max-w-2xl">
+            <obox-input
+              allow-clear
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
               placeholder={t('settings.searchPlaceholder')}
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none focus:border-[var(--wb-accent)]"
-            />
+              onobox-input={(e) => setSearch(String(e.detail?.value ?? ''))}
+              onobox-clear={() => setSearch('')}
+            >
+              <Search slot="prefix" className="w-4 h-4" />
+            </obox-input>
           </div>
         )}
       </div>
@@ -1810,13 +1790,9 @@ export default function SettingsView() {
         <div className="flex-1 min-h-0 p-6 max-w-4xl w-full mx-auto flex flex-col gap-3">
           <div className="flex items-center justify-between text-xs text-[var(--wb-text-secondary)]">
             <span className="font-mono">settings.json</span>
-            <button
-              type="button"
-              onClick={applyJsonDraft}
-              className="px-4 py-1.5 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] font-medium cursor-pointer"
-            >
+            <obox-button variant="primary" size="sm" onClick={applyJsonDraft}>
               {t('settings.jsonSave')}
-            </button>
+            </obox-button>
           </div>
           <textarea
             value={jsonDraft}
@@ -1824,11 +1800,7 @@ export default function SettingsView() {
             spellCheck={false}
             className="flex-1 p-4 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-input-bg)] font-mono text-xs leading-6 outline-none focus:border-[var(--wb-accent)] resize-none select-text"
           />
-          {jsonError && (
-            <div className="px-3 py-2 rounded-md border border-red-500/40 bg-red-500/10 text-red-400 text-xs">
-              {jsonError}
-            </div>
-          )}
+          {jsonError && <obox-alert tone="error">{jsonError}</obox-alert>}
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
