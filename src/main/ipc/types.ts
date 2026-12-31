@@ -8,7 +8,11 @@ import type { ExtensionFsGuard } from '../system/fsGuard';
 import type { PermissionManager } from '../system/permissionManager';
 import type { NodeExtensionSandbox } from '../sandbox/nodeExtensionSandbox';
 import type { WebServerManager } from '../system/webServer';
-import type { TrayMenuItemPayload, TrayMenuStatePayload } from '../tray/trayMenuWindow';
+import type {
+  TrayMenuItemPayload,
+  TrayMenuResolvedThemePayload,
+  TrayMenuStatePayload,
+} from '../tray/trayMenuWindow';
 import type { ElectronBrowserWindow, ElectronModule, WindowPreferences } from '../types';
 import type { createChildWindowManager } from '../windows/childWindowManager';
 
@@ -54,7 +58,13 @@ export interface RegisterIpcDeps {
     registrations: GlobalShortcutRegistration[],
   ) => GlobalShortcutSyncResult;
   onSyncTrayMenuItems?: (items: TrayMenuItemPayload[]) => void;
-  onSyncTrayMenuAppearance?: (opts: { locale?: string; themeId?: string }) => void;
+  onSyncTrayMenuAppearance?: (opts: {
+    locale?: string;
+    themeId?: string;
+    resolvedTheme?: TrayMenuResolvedThemePayload;
+    fontSize?: number;
+    fontFamily?: string;
+  }) => void;
   onGetTrayMenuState?: () => TrayMenuStatePayload;
   onResizeTrayMenu?: (width: number, height: number) => void;
   onTriggerTrayMenuItem?: (id: string) => boolean;

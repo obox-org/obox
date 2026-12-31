@@ -312,21 +312,65 @@ export function buildResolvedThemePayload(
   };
 }
 
-export function applyThemeToDocument(
-  theme: ThemeContribution,
+let themeSwitchRaf1 = 0;
+let themeSwitchRaf2 = 0;
+
+function setRootStyleIfChanged(root: HTMLElement, prop: string, value: string): void {
+  if (root.style.getPropertyValue(prop) !== value) {
+    root.style.setProperty(prop, value);
+  }
+}
+
+function removeRootStyleIfPresent(root: HTMLElement, prop: string): void {
+  if (root.style.getPropertyValue(prop) !== '') {
+    root.style.removeProperty(prop);
+  }
+}
+
+function suppressTransitionsForThemeSwitch(root: HTMLElement): void {
+  if (typeof window === 'undefined') return;
+  if (themeSwitchRaf1) {
+    window.cancelAnimationFrame(themeSwitchRaf1);
+    themeSwitchRaf1 = 0;
+  }
+  if (themeSwitchRaf2) {
+    window.cancelAnimationFrame(themeSwitchRaf2);
+    themeSwitchRaf2 = 0;
+  }
+  root.classList.add('theme-switching');
+  themeSwitchRaf1 = window.requestAnimationFrame(() => {
+    themeSwitchRaf1 = 0;
+    themeSwitchRaf2 = window.requestAnimationFrame(() => {
+      themeSwitchRaf2 = 0;
+      root.classList.remove('theme-switching');
+    });
+  });
+}
+
+export function applyResolvedThemeToDocument(
+  payload: Omit<ResolvedThemePayload, 'glassTint'> & { glassTint?: string },
   fontSize: number,
-  options?: ApplyThemeOptions,
+  fontFamily?: FontFamilyPreset,
 ): void {
+  if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  const payload = buildResolvedThemePayload(theme, options);
   const effectiveType = payload.themeType;
   const t = payload.tokens;
 
-  if (effectiveType === 'dark') {
-    root.classList.add('dark');
-  } else {
-    root.classList.remove('dark');
+  const isThemeChanging =
+    root.dataset.themeId !== undefined && root.dataset.themeId !== payload.themeId;
+  if (isThemeChanging) {
+    suppressTransitionsForThemeSwitch(root);
   }
+  if (root.dataset.themeId !== payload.themeId) {
+    root.dataset.themeId = payload.themeId;
+  }
+
+  const wantsDark = effectiveType === 'dark';
+  if (root.classList.contains('dark') !== wantsDark) {
+    root.classList.toggle('dark', wantsDark);
+  }
+
   const isTransparentOverlayWindow =
     root.classList.contains('launcher-window') ||
     root.classList.contains('notification-window') ||
@@ -341,45 +385,59 @@ export function applyThemeToDocument(
         window.location.hash.startsWith('#screen-overlay?') ||
         (window.location.hash.startsWith('#window?') &&
           window.location.hash.includes('transparent=1'))));
-  root.style.colorScheme = isTransparentOverlayWindow ? 'normal' : effectiveType;
+  const nextColorScheme = isTransparentOverlayWindow ? 'normal' : effectiveType;
+  if (root.style.colorScheme !== nextColorScheme) {
+    root.style.colorScheme = nextColorScheme;
+  }
 
-  root.style.setProperty('--wb-bg', t.bg);
-  root.style.setProperty('--wb-surface', t.surface);
-  root.style.setProperty('--wb-surface-elevated', t.surfaceElevated);
-  root.style.setProperty('--wb-surface-hover', t.surfaceHover);
-  root.style.setProperty('--wb-titlebar', t.titlebar);
-  root.style.setProperty('--wb-activitybar', t.activitybar);
-  root.style.setProperty('--wb-sidebar', t.sidebar);
-  root.style.setProperty('--wb-statusbar', t.statusbar);
-  root.style.setProperty('--wb-statusbar-text', t.statusbarText);
-  root.style.setProperty('--wb-border', t.border);
-  root.style.setProperty('--wb-border-strong', t.borderStrong);
-  root.style.setProperty('--wb-text', t.text);
-  root.style.setProperty('--wb-text-secondary', t.textSecondary);
-  root.style.setProperty('--wb-text-muted', t.textMuted);
-  root.style.setProperty('--wb-accent', t.accent);
-  root.style.setProperty('--wb-accent-hover', t.accentHover);
-  root.style.setProperty('--wb-accent-fg', t.accentFg);
-  root.style.setProperty('--wb-accent-soft', t.accentSoft);
-  root.style.setProperty('--wb-input-bg', t.inputBg);
-  root.style.setProperty('--wb-font-size', `${fontSize}px`);
-  const fontPreset = normalizeFontFamilyPreset(options?.fontFamily);
-  root.style.setProperty('--wb-font-family', resolveFontFamilyCss(fontPreset));
-  root.dataset.fontFamily = fontPreset;
+  setRootStyleIfChanged(root, '--wb-bg', t.bg);
+  setRootStyleIfChanged(root, '--wb-surface', t.surface);
+  setRootStyleIfChanged(root, '--wb-surface-elevated', t.surfaceElevated);
+  setRootStyleIfChanged(root, '--wb-surface-hover', t.surfaceHover);
+  setRootStyleIfChanged(root, '--wb-titlebar', t.titlebar);
+  setRootStyleIfChanged(root, '--wb-activitybar', t.activitybar);
+  setRootStyleIfChanged(root, '--wb-sidebar', t.sidebar);
+  setRootStyleIfChanged(root, '--wb-statusbar', t.statusbar);
+  setRootStyleIfChanged(root, '--wb-statusbar-text', t.statusbarText);
+  setRootStyleIfChanged(root, '--wb-border', t.border);
+  setRootStyleIfChanged(root, '--wb-border-strong', t.borderStrong);
+  setRootStyleIfChanged(root, '--wb-text', t.text);
+  setRootStyleIfChanged(root, '--wb-text-secondary', t.textSecondary);
+  setRootStyleIfChanged(root, '--wb-text-muted', t.textMuted);
+  setRootStyleIfChanged(root, '--wb-accent', t.accent);
+  setRootStyleIfChanged(root, '--wb-accent-hover', t.accentHover);
+  setRootStyleIfChanged(root, '--wb-accent-fg', t.accentFg);
+  setRootStyleIfChanged(root, '--wb-accent-soft', t.accentSoft);
+  setRootStyleIfChanged(root, '--wb-input-bg', t.inputBg);
 
-  root.dataset.themeGlass = payload.glass ? 'true' : 'false';
-  root.dataset.themeGlassDynamic = payload.glassDynamic ? 'true' : 'false';
-  root.dataset.themeGlassAdaptive = payload.glassAdaptive ? 'true' : 'false';
+  const fontSizeVal = `${fontSize}px`;
+  setRootStyleIfChanged(root, '--wb-font-size', fontSizeVal);
+  const fontPreset = normalizeFontFamilyPreset(fontFamily);
+  if (root.dataset.fontFamily !== fontPreset) {
+    setRootStyleIfChanged(root, '--wb-font-family', resolveFontFamilyCss(fontPreset));
+    root.dataset.fontFamily = fontPreset;
+  }
+
+  const nextGlass = payload.glass ? 'true' : 'false';
+  const nextGlassDynamic = payload.glassDynamic ? 'true' : 'false';
+  const nextGlassAdaptive = payload.glassAdaptive ? 'true' : 'false';
+  if (root.dataset.themeGlass !== nextGlass) root.dataset.themeGlass = nextGlass;
+  if (root.dataset.themeGlassDynamic !== nextGlassDynamic) {
+    root.dataset.themeGlassDynamic = nextGlassDynamic;
+  }
+  if (root.dataset.themeGlassAdaptive !== nextGlassAdaptive) {
+    root.dataset.themeGlassAdaptive = nextGlassAdaptive;
+  }
 
   if (payload.glass) {
-    root.style.setProperty('--wb-glass-blur', t.glassBlur);
-    root.style.setProperty('--wb-glass-saturate', t.glassSaturate);
-    root.style.setProperty('--wb-glass-specular', t.glassSpecular);
-    root.style.setProperty('--wb-glass-rim', t.glassRim);
-    root.style.setProperty('--wb-glass-tint', t.glassTint);
-    root.style.setProperty('--wb-glass-caustic', t.glassCaustic);
-    root.style.setProperty('--wb-glass-backdrop', t.glassBackdrop);
-    root.style.setProperty('--wb-glass-shadow', t.glassShadow);
+    setRootStyleIfChanged(root, '--wb-glass-blur', t.glassBlur ?? '24px');
+    setRootStyleIfChanged(root, '--wb-glass-saturate', t.glassSaturate ?? '195%');
+    setRootStyleIfChanged(root, '--wb-glass-specular', t.glassSpecular ?? '');
+    setRootStyleIfChanged(root, '--wb-glass-rim', t.glassRim ?? '');
+    setRootStyleIfChanged(root, '--wb-glass-tint', t.glassTint ?? '');
+    setRootStyleIfChanged(root, '--wb-glass-caustic', t.glassCaustic ?? '');
+    setRootStyleIfChanged(root, '--wb-glass-backdrop', t.glassBackdrop ?? '');
+    setRootStyleIfChanged(root, '--wb-glass-shadow', t.glassShadow ?? '');
     if (!root.style.getPropertyValue('--wb-glass-mx')) {
       root.style.setProperty('--wb-glass-mx', '50%');
       root.style.setProperty('--wb-glass-my', '20%');
@@ -387,28 +445,41 @@ export function applyThemeToDocument(
       root.style.setProperty('--wb-glass-glow-opacity', '0.65');
     }
   } else {
-    root.style.removeProperty('--wb-glass-blur');
-    root.style.removeProperty('--wb-glass-saturate');
-    root.style.removeProperty('--wb-glass-specular');
-    root.style.removeProperty('--wb-glass-rim');
-    root.style.removeProperty('--wb-glass-tint');
-    root.style.removeProperty('--wb-glass-caustic');
-    root.style.removeProperty('--wb-glass-backdrop');
-    root.style.removeProperty('--wb-glass-shadow');
-    root.style.removeProperty('--wb-glass-mx');
-    root.style.removeProperty('--wb-glass-my');
-    root.style.removeProperty('--wb-glass-angle');
-    root.style.removeProperty('--wb-glass-glow-opacity');
+    removeRootStyleIfPresent(root, '--wb-glass-blur');
+    removeRootStyleIfPresent(root, '--wb-glass-saturate');
+    removeRootStyleIfPresent(root, '--wb-glass-specular');
+    removeRootStyleIfPresent(root, '--wb-glass-rim');
+    removeRootStyleIfPresent(root, '--wb-glass-tint');
+    removeRootStyleIfPresent(root, '--wb-glass-caustic');
+    removeRootStyleIfPresent(root, '--wb-glass-backdrop');
+    removeRootStyleIfPresent(root, '--wb-glass-shadow');
+    removeRootStyleIfPresent(root, '--wb-glass-mx');
+    removeRootStyleIfPresent(root, '--wb-glass-my');
+    removeRootStyleIfPresent(root, '--wb-glass-angle');
+    removeRootStyleIfPresent(root, '--wb-glass-glow-opacity');
   }
+}
+
+export function applyThemeToDocument(
+  theme: ThemeContribution,
+  fontSize: number,
+  options?: ApplyThemeOptions,
+): void {
+  const payload = buildResolvedThemePayload(theme, options);
+  applyResolvedThemeToDocument(payload, fontSize, options?.fontFamily);
 }
 
 /**
  * Drives rAF-throttled optical light tracking (`--wb-glass-mx`, `--wb-glass-my`, `--wb-glass-angle`)
  * for Liquid Glass themes without triggering React re-renders.
+ * Disabled automatically under software rendering (`data-hw-accel="false"`) to avoid CPU full-page repaints.
  */
 export function attachLiquidGlassMotion(enabled: boolean): () => void {
   if (!enabled || typeof window === 'undefined') return () => {};
   const root = document.documentElement;
+  if (root.dataset.hwAccel === 'false') {
+    return () => {};
+  }
   if (
     root.classList.contains('launcher-window') ||
     root.classList.contains('notification-window') ||

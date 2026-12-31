@@ -33,10 +33,23 @@ export interface TrayMenuItemPayload {
   builtInAction?: 'open-main' | 'show-launcher' | 'quit';
 }
 
+export interface TrayMenuResolvedThemePayload {
+  themeId: string;
+  themeType: 'dark' | 'light';
+  glass: boolean;
+  glassDynamic: boolean;
+  glassAdaptive: boolean;
+  glassTint: string;
+  tokens: Record<string, string>;
+}
+
 export interface TrayMenuStatePayload {
   items: TrayMenuItemPayload[];
   locale: string;
   themeId: string;
+  resolvedTheme?: TrayMenuResolvedThemePayload;
+  fontSize?: number;
+  fontFamily?: string;
 }
 
 const DEFAULT_MENU_WIDTH = 256;
@@ -70,7 +83,7 @@ export function createTrayMenuWindowManager(deps: {
   let lastAnchor: { x: number; y: number } = { x: 0, y: 0 };
   let lastWidth = DEFAULT_MENU_WIDTH;
   let lastHeight = 160;
-  let lastPayload: TrayMenuStatePayload = { items: [], locale: 'zh-CN', themeId: 'obox-dark' };
+  let lastPayload: TrayMenuStatePayload = { items: [], locale: 'zh-CN', themeId: 'obsidian-slate' };
 
   const cancelIdleDestroy = () => {
     if (idleDestroyTimer) {
@@ -143,6 +156,15 @@ export function createTrayMenuWindowManager(deps: {
     }
   };
 
+  const pushState = () => {
+    if (!menuWindow || menuWindow.isDestroyed() || !readyLoaded) return;
+    try {
+      menuWindow.webContents.send('tray-menu:update', lastPayload);
+    } catch {
+      // Ignore send error while closing
+    }
+  };
+
   const ensureCreated = async (): Promise<ElectronBrowserWindow> => {
     if (menuWindow && !menuWindow.isDestroyed()) {
       return menuWindow;
@@ -195,6 +217,10 @@ export function createTrayMenuWindowManager(deps: {
       menuWindow = null;
       readyLoaded = false;
     });
+    menuWindow.webContents.on?.('did-finish-load', () => {
+      readyLoaded = true;
+      pushState();
+    });
 
     const hash = 'tray-menu';
     if (!deps.app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
@@ -218,15 +244,6 @@ export function createTrayMenuWindowManager(deps: {
       if (item.separatorAfter) h += 9;
     }
     return Math.max(MIN_MENU_HEIGHT, Math.min(MAX_MENU_HEIGHT, h));
-  };
-
-  const pushState = () => {
-    if (!menuWindow || menuWindow.isDestroyed() || !readyLoaded) return;
-    try {
-      menuWindow.webContents.send('tray-menu:update', lastPayload);
-    } catch {
-      // Ignore send error while closing
-    }
   };
 
   return {

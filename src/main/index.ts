@@ -216,8 +216,8 @@ function applyLowMemorySwitches(
 }
 
 interface MemoryReclaimController {
-  reclaimNow: () => void;
-  schedule: (delayMs?: number) => void;
+  reclaimNow: (opts?: { aggressive?: boolean }) => void;
+  schedule: (delayMs?: number, opts?: { aggressive?: boolean }) => void;
   startPeriodicSweep: () => void;
   dispose: () => void;
 }
@@ -230,14 +230,28 @@ function createMemoryReclaimController(
   let periodicTimer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
 
-  const reclaimNow = () => {
+  const isMainWindowForeground = (): boolean => {
+    try {
+      const mainWin = getMainWindow?.();
+      return Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isVisible());
+    } catch {
+      return false;
+    }
+  };
+
+  const reclaimNow = (opts?: { aggressive?: boolean }) => {
     if (disposed) return;
+    const foreground = isMainWindowForeground();
+    // Never wipe V8 code caches or call EmptyWorkingSet on a visible foreground window:
+    // on Windows, paging out the active renderer's working set & fonts causes multi-second stalls.
+    const shouldTrimOsWorkingSet = Boolean(opts?.aggressive) || !foreground;
+
     try {
       const defaultSession = electron.session?.defaultSession;
       if (defaultSession?.clearCache) {
         void defaultSession.clearCache().catch(() => {});
       }
-      if (defaultSession?.clearCodeCaches) {
+      if (shouldTrimOsWorkingSet && defaultSession?.clearCodeCaches) {
         void defaultSession.clearCodeCaches({}).catch(() => {});
       }
     } catch {
@@ -262,28 +276,30 @@ function createMemoryReclaimController(
     } catch {
       // Ignore optional V8 gc trigger failure
     }
-    try {
-      const electronFast = getOboxElectronFastAddon();
-      const addon = getOboxNativeAddon();
-      const trimFn = electronFast?.trimProcessMemory ?? addon?.trimProcessMemory;
-      if (trimFn) {
-        const metrics = electron.app.getAppMetrics?.() ?? [];
-        const pids = metrics
-          .map((m) => m.pid)
-          .filter((pid): pid is number => typeof pid === 'number' && pid > 0);
-        trimFn(pids);
+    if (shouldTrimOsWorkingSet) {
+      try {
+        const electronFast = getOboxElectronFastAddon();
+        const addon = getOboxNativeAddon();
+        const trimFn = electronFast?.trimProcessMemory ?? addon?.trimProcessMemory;
+        if (trimFn) {
+          const metrics = electron.app.getAppMetrics?.() ?? [];
+          const pids = metrics
+            .map((m) => m.pid)
+            .filter((pid): pid is number => typeof pid === 'number' && pid > 0);
+          trimFn(pids);
+        }
+      } catch {
+        // Ignore native working-set trim failure
       }
-    } catch {
-      // Ignore native working-set trim failure
     }
   };
 
-  const schedule = (delayMs = 1500) => {
+  const schedule = (delayMs = 1500, opts?: { aggressive?: boolean }) => {
     if (disposed) return;
     if (pendingTimer) clearTimeout(pendingTimer);
     pendingTimer = setTimeout(() => {
       pendingTimer = null;
-      reclaimNow();
+      reclaimNow(opts);
     }, delayMs);
     if (typeof (pendingTimer as { unref?: () => void }).unref === 'function') {
       (pendingTimer as { unref: () => void }).unref();

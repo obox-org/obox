@@ -521,7 +521,13 @@ export interface OboxElectronAPI {
     callback: (payload: GlobalShortcutTriggeredEvent) => void,
   ) => () => void;
   syncTrayMenuItems: (items: TrayMenuItemIpcPayload[]) => Promise<boolean>;
-  syncTrayMenuAppearance: (opts: { locale?: string; themeId?: string }) => Promise<boolean>;
+  syncTrayMenuAppearance: (opts: {
+    locale?: string;
+    themeId?: string;
+    resolvedTheme?: TrayMenuResolvedThemeIpcPayload;
+    fontSize?: number;
+    fontFamily?: string;
+  }) => Promise<boolean>;
   getTrayMenuState: () => Promise<TrayMenuStateIpcPayload>;
   resizeTrayMenu: (width: number, height: number) => Promise<boolean>;
   triggerTrayMenuItem: (id: string) => Promise<boolean>;
@@ -1452,10 +1458,23 @@ export interface TrayMenuItemIpcPayload {
   builtInAction?: 'open-main' | 'show-launcher' | 'quit';
 }
 
+export interface TrayMenuResolvedThemeIpcPayload {
+  themeId: string;
+  themeType: 'dark' | 'light';
+  glass: boolean;
+  glassDynamic: boolean;
+  glassAdaptive: boolean;
+  glassTint: string;
+  tokens: Record<string, string>;
+}
+
 export interface TrayMenuStateIpcPayload {
   items: TrayMenuItemIpcPayload[];
   locale: string;
   themeId: string;
+  resolvedTheme?: TrayMenuResolvedThemeIpcPayload;
+  fontSize?: number;
+  fontFamily?: string;
 }
 
 export interface TrayMenuCommandEvent {

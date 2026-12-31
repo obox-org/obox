@@ -426,7 +426,7 @@ function OboxWorkbenchShell() {
 
   return (
     <div
-      className={`h-screen w-screen flex items-center justify-center bg-[var(--wb-titlebar)] transition-all duration-200 ${
+      className={`h-screen w-screen flex items-center justify-center bg-[var(--wb-titlebar)] transition-[padding] duration-200 ${
         compactPreview ? 'p-6' : 'p-0'
       }`}
     >

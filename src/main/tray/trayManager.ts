@@ -2,10 +2,11 @@ import type { ElectronModule, ElectronNativeImage, ElectronTray } from '../types
 import {
   createTrayMenuWindowManager,
   type TrayMenuItemPayload,
+  type TrayMenuResolvedThemePayload,
   type TrayMenuStatePayload,
 } from './trayMenuWindow';
 
-export type { TrayMenuItemPayload, TrayMenuStatePayload };
+export type { TrayMenuItemPayload, TrayMenuResolvedThemePayload, TrayMenuStatePayload };
 
 function getBuiltInLabels(locale: string) {
   if (locale === 'en-US') {
@@ -54,7 +55,10 @@ export function createTrayManager(deps: {
   let tray: ElectronTray | null = null;
   let quickLauncherEnabled = deps.quickLauncherEnabled ?? true;
   let locale = 'zh-CN';
-  let themeId = 'obox-dark';
+  let themeId = 'obsidian-slate';
+  let resolvedTheme: TrayMenuResolvedThemePayload | undefined;
+  let fontSize: number | undefined;
+  let fontFamily: string | undefined;
   let extensionItems: TrayMenuItemPayload[] = [];
 
   const menuWindow = createTrayMenuWindowManager({
@@ -107,7 +111,7 @@ export function createTrayManager(deps: {
       builtInAction: 'quit',
     });
 
-    return { items, locale, themeId };
+    return { items, locale, themeId, resolvedTheme, fontSize, fontFamily };
   };
 
   const syncMenuState = () => {
@@ -164,9 +168,24 @@ export function createTrayManager(deps: {
     syncMenuState();
   };
 
-  const setAppearance = (opts: { locale?: string; themeId?: string }) => {
+  const setAppearance = (opts: {
+    locale?: string;
+    themeId?: string;
+    resolvedTheme?: TrayMenuResolvedThemePayload;
+    fontSize?: number;
+    fontFamily?: string;
+  }) => {
     if (opts.locale) locale = opts.locale;
     if (opts.themeId) themeId = opts.themeId;
+    if (opts.resolvedTheme && typeof opts.resolvedTheme === 'object') {
+      resolvedTheme = opts.resolvedTheme;
+    }
+    if (typeof opts.fontSize === 'number' && Number.isFinite(opts.fontSize)) {
+      fontSize = opts.fontSize;
+    }
+    if (typeof opts.fontFamily === 'string' && opts.fontFamily) {
+      fontFamily = opts.fontFamily;
+    }
     syncMenuState();
   };
 

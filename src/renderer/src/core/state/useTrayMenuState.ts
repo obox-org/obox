@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import type { TrayMenuItemIpcPayload } from '../../../../preload/index.d';
 import type { OboxAPI } from '../../api/types';
 import type { OboxElectronAPI } from '../electronBridge';
+import type { ResolvedThemePayload } from '../themes';
 import type {
+  FontFamilyPreset,
   LocaleCode,
   LocalizedText,
   ResolvedKeybinding,
@@ -29,6 +31,9 @@ export function useTrayMenuState(deps: {
   resolvedKeybindings: ResolvedKeybinding[];
   locale: LocaleCode;
   activeThemeId: string;
+  resolvedTheme: ResolvedThemePayload;
+  fontSize: number;
+  fontFamily: FontFamilyPreset;
   rt: (value: LocalizedText) => string;
 }) {
   const {
@@ -38,6 +43,9 @@ export function useTrayMenuState(deps: {
     resolvedKeybindings,
     locale,
     activeThemeId,
+    resolvedTheme,
+    fontSize,
+    fontFamily,
     rt,
   } = deps;
 
@@ -118,9 +126,15 @@ export function useTrayMenuState(deps: {
   useEffect(() => {
     if (!isMainWorkbenchWindow()) return;
     void electronBridge
-      .syncTrayMenuAppearance({ locale, themeId: activeThemeId })
+      .syncTrayMenuAppearance({
+        locale,
+        themeId: activeThemeId,
+        resolvedTheme,
+        fontSize,
+        fontFamily,
+      })
       .catch(() => {});
-  }, [activeThemeId, electronBridge, locale]);
+  }, [activeThemeId, electronBridge, fontFamily, fontSize, locale, resolvedTheme]);
 
   useEffect(() => {
     if (!isMainWorkbenchWindow()) return;

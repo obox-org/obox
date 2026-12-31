@@ -174,7 +174,14 @@ jobs:
           npm run stage:extensions
 
       - name: Build Electron Main, Preload & Renderer bundles
-        run: npx electron-vite build
+        shell: bash
+        run: |
+          npx electron-vite build
+          if grep -qE 'from ["'\'']fflate["'\'']|require\(["'\'']fflate["'\'']\)' out/main/index.js; then
+            echo "ERROR: fflate remained external in out/main/index.js!"
+            exit 1
+          fi
+          du -sh out/main out/preload out/renderer
 
       - name: Package ${{ matrix.os_label }} ${{ matrix.arch_label }} installer
         env:

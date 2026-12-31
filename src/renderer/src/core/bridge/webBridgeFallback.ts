@@ -12,6 +12,8 @@ import type {
   PermissionDefinitionItem,
   PermissionModeValue,
   ProxyConfig,
+  TrayMenuResolvedThemeIpcPayload,
+  TrayMenuStateIpcPayload,
   WebServerStartOptions,
   WebServerStatus,
 } from '../../../../preload/index.d';
@@ -818,25 +820,10 @@ function createWebServerFallback() {
 }
 
 function createWebShortcutsAndTrayFallback() {
-  let trayState = {
-    items: [] as Array<{
-      id: string;
-      extensionId?: string;
-      label: string;
-      icon?: string;
-      shortcut?: string;
-      command?: string;
-      args?: unknown[];
-      order?: number;
-      separatorBefore?: boolean;
-      separatorAfter?: boolean;
-      danger?: boolean;
-      customHtml?: string;
-      height?: number;
-      builtInAction?: 'open-main' | 'show-launcher' | 'quit';
-    }>,
+  let trayState: TrayMenuStateIpcPayload = {
+    items: [],
     locale: 'zh-CN',
-    themeId: 'obox-dark',
+    themeId: 'obsidian-slate',
   };
   return {
     syncGlobalShortcuts: async (regs: Array<{ id: string }>) => ({
@@ -848,11 +835,20 @@ function createWebShortcutsAndTrayFallback() {
       trayState = { ...trayState, items };
       return true;
     },
-    syncTrayMenuAppearance: async (opts: { locale?: string; themeId?: string }) => {
+    syncTrayMenuAppearance: async (opts: {
+      locale?: string;
+      themeId?: string;
+      resolvedTheme?: TrayMenuResolvedThemeIpcPayload;
+      fontSize?: number;
+      fontFamily?: string;
+    }) => {
       trayState = {
         ...trayState,
         locale: opts.locale ?? trayState.locale,
         themeId: opts.themeId ?? trayState.themeId,
+        resolvedTheme: opts.resolvedTheme ?? trayState.resolvedTheme,
+        fontSize: opts.fontSize ?? trayState.fontSize,
+        fontFamily: opts.fontFamily ?? trayState.fontFamily,
       };
       return true;
     },

@@ -17,9 +17,41 @@ const KNOWN_OBOX_TOP_ENTRIES = new Set([
   'themes',
   'temp',
   'tmp',
+  'permissions.json',
+  'permissions.json.tmp',
+  'settings.json',
+  'obox.db',
+  'obox.db-wal',
+  'obox.db-shm',
+  'obox-home.json',
+  'window-preferences.json',
+  'python',
+  'runtime',
+  'backups',
+  'downloads',
+  'scripts',
+  'web',
   '.ds_store',
   'thumbs.db',
   'desktop.ini',
+]);
+
+const SUSPICIOUS_OS_ROOT_ENTRIES = new Set([
+  'windows',
+  'system32',
+  'program files',
+  'program files (x86)',
+  'programdata',
+  'applications',
+  'system',
+  'library',
+  'usr',
+  'etc',
+  'bin',
+  'sbin',
+  'boot',
+  'proc',
+  'sys',
 ]);
 
 interface OboxHomeConfigFile {
@@ -265,9 +297,6 @@ export function verifyIsGenuineOboxDirectory(sourceDir: string): OboxHomeValidat
   const unknownEntries: string[] = [];
   for (const entry of entries) {
     const lower = entry.name.toLowerCase();
-    if (!KNOWN_OBOX_TOP_ENTRIES.has(lower)) {
-      unknownEntries.push(entry.name);
-    }
     if (lower === 'extensions' && (entry.isSymbolicLink() || !entry.isDirectory())) {
       return {
         valid: false,
@@ -275,14 +304,27 @@ export function verifyIsGenuineOboxDirectory(sourceDir: string): OboxHomeValidat
         error: '检测到异常的 extensions 路径（非目录或符号链接），已中止迁移。',
       };
     }
+    if (SUSPICIOUS_OS_ROOT_ENTRIES.has(lower)) {
+      return {
+        valid: false,
+        resolvedPath: resolved,
+        error: `源目录中包含系统级目录（${entry.name}），为防止误操作已禁止迁移。`,
+      };
+    }
+    if (!KNOWN_OBOX_TOP_ENTRIES.has(lower)) {
+      unknownEntries.push(entry.name);
+    }
   }
 
-  if (unknownEntries.length > 0) {
+  // When `.obox-home` (`{ "app": "obox" }`) is verified, the directory is definitively owned by
+  // obox — allow additional obox/extension runtime files safely. Only enforce strict top-level
+  // allowlist purity when migrating an unmarked directory matched solely by its `obox` basename.
+  if (!hasMarker && unknownEntries.length > 0) {
     const preview = unknownEntries.slice(0, 4).join(', ');
     return {
       valid: false,
       resolvedPath: resolved,
-      error: `源目录中包含非 obox 文件或目录（${preview}），禁止迁移非纯净 obox 目录。`,
+      error: `源目录缺少 obox 标识文件且包含非 obox 文件或目录（${preview}），禁止迁移非纯净 obox 目录。`,
     };
   }
 

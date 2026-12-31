@@ -1,5 +1,8 @@
 import type { GlobalShortcutRegistration } from '../system/shortcutManager';
-import type { TrayMenuItemPayload } from '../tray/trayMenuWindow';
+import type {
+  TrayMenuItemPayload,
+  TrayMenuResolvedThemePayload,
+} from '../tray/trayMenuWindow';
 import { asRecord, type RegisterIpcDeps } from './types';
 
 export function registerShortcutsAndTrayIpcHandlers(deps: RegisterIpcDeps): void {
@@ -19,13 +22,19 @@ export function registerShortcutsAndTrayIpcHandlers(deps: RegisterIpcDeps): void
   });
 
   ipcMain.handle('tray-menu:sync-appearance', (_event, rawOpts) => {
-    const opts = asRecord<{ locale?: string; themeId?: string }>(rawOpts);
+    const opts = asRecord<{
+      locale?: string;
+      themeId?: string;
+      resolvedTheme?: TrayMenuResolvedThemePayload;
+      fontSize?: number;
+      fontFamily?: string;
+    }>(rawOpts);
     deps.onSyncTrayMenuAppearance?.(opts);
     return true;
   });
 
   ipcMain.handle('tray-menu:get-state', () => {
-    return deps.onGetTrayMenuState?.() ?? { items: [], locale: 'zh-CN', themeId: 'obox-dark' };
+    return deps.onGetTrayMenuState?.() ?? { items: [], locale: 'zh-CN', themeId: 'obsidian-slate' };
   });
 
   ipcMain.handle('tray-menu:resize', (_event, rawBounds) => {

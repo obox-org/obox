@@ -12,7 +12,8 @@ import type { TrayMenuItemIpcPayload, TrayMenuStateIpcPayload } from '../../../p
 import { useWorkbench } from '../core/ExtensionHost';
 import { WorkbenchIcon } from '../core/iconRegistry';
 import { formatKeybindingParts } from '../core/keybindingUtils';
-import { applyThemeToDocument } from '../core/themes';
+import { applyResolvedThemeToDocument, applyThemeToDocument } from '../core/themes';
+import type { FontFamilyPreset } from '../core/types';
 
 const BLOCKED_TAGS = new Set([
   'script',
@@ -97,7 +98,7 @@ function TrayItemIcon({ item, active }: { item: TrayMenuItemIpcPayload; active: 
     );
   }
   if (item.builtInAction === 'quit' || item.danger) {
-    return <Power className="w-3.5 h-3.5 shrink-0 text-red-400" />;
+    return <Power className="w-3.5 h-3.5 shrink-0 text-red-500 dark:text-red-400" />;
   }
   if (item.icon) {
     return (
@@ -220,8 +221,8 @@ export function TrayMenuCard({
       aria-label="obox Tray Menu"
       className={`w-[264px] rounded-xl border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] p-1.5 select-none overflow-hidden ${
         standalone
-          ? 'ring-1 ring-inset ring-white/[0.06]'
-          : 'shadow-2xl ring-1 ring-inset ring-white/[0.06]'
+          ? 'ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.06]'
+          : 'shadow-2xl ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.06]'
       }`}
     >
       <div className="flex flex-col gap-0.5">
@@ -295,8 +296,8 @@ export function TrayMenuCard({
                           className={`flex-1 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer outline-none border ${
                             action.danger
                               ? isBtnHovered
-                                ? 'bg-red-500/15 border-red-500/35 text-red-400'
-                                : 'bg-[var(--wb-surface)]/75 border-transparent text-red-400 hover:bg-red-500/15'
+                                ? 'bg-red-500/15 border-red-500/35 text-red-500 dark:text-red-400'
+                                : 'bg-[var(--wb-surface)]/75 border-transparent text-red-500 dark:text-red-400 hover:bg-red-500/15'
                               : isBtnHovered
                                 ? 'bg-[var(--wb-accent-soft)] border-[var(--wb-accent)]/40 text-[var(--wb-accent)]'
                                 : 'bg-[var(--wb-surface)]/75 border-transparent text-[var(--wb-text-secondary)] hover:bg-[var(--wb-surface-hover)] hover:text-[var(--wb-text)]'
@@ -353,8 +354,8 @@ export function TrayMenuCard({
                 className={`group w-full min-h-[34px] px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer outline-none ${
                   isDanger
                     ? isActive
-                      ? 'bg-red-500/15 text-red-400'
-                      : 'text-red-400 hover:bg-red-500/15'
+                      ? 'bg-red-500/15 text-red-500 dark:text-red-400'
+                      : 'text-red-500 dark:text-red-400 hover:bg-red-500/15'
                     : isActive
                       ? 'bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
                       : 'text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
@@ -418,7 +419,7 @@ export function TrayContextMenuWindow() {
   const [menuState, setMenuState] = useState<TrayMenuStateIpcPayload>({
     items: [],
     locale: 'zh-CN',
-    themeId: 'obox-dark',
+    themeId: 'obsidian-slate',
   });
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
@@ -474,14 +475,45 @@ export function TrayContextMenuWindow() {
     };
   }, [electronBridge]);
 
-  // Apply the active theme sent from the main process if it matches a loaded theme
-  useEffect(() => {
+  // Apply the active theme synced from the main workbench immediately before paint.
+  // Prefer the authoritative pre-resolved theme payload so light, dark, Liquid Glass,
+  // and third-party .oix themes always match the main window without extra lookup latency.
+  useLayoutEffect(() => {
+    const resolvedFontSize =
+      typeof menuState.fontSize === 'number' && Number.isFinite(menuState.fontSize)
+        ? menuState.fontSize
+        : Number(settings['workbench.fontSize']) || 14;
+    const resolvedFontFamily =
+      (menuState.fontFamily as FontFamilyPreset | undefined) ?? settings['workbench.fontFamily'];
+
+    if (menuState.resolvedTheme && menuState.resolvedTheme.tokens) {
+      if (typeof document !== 'undefined') {
+        document.documentElement.dataset.trayThemeSynced = 'true';
+      }
+      applyResolvedThemeToDocument(menuState.resolvedTheme, resolvedFontSize, resolvedFontFamily);
+      return;
+    }
     if (!menuState.themeId) return;
     const match = registeredThemes.find((t) => t.id === menuState.themeId);
     if (match) {
-      applyThemeToDocument(match, Number(settings['workbench.fontSize']) || 14);
+      const prefersDark =
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(prefers-color-scheme: dark)').matches
+          : true;
+      applyThemeToDocument(match, resolvedFontSize, {
+        glassTint: settings['workbench.glassTint'],
+        prefersDark,
+        fontFamily: resolvedFontFamily,
+      });
     }
-  }, [menuState.themeId, registeredThemes, settings]);
+  }, [
+    menuState.fontFamily,
+    menuState.fontSize,
+    menuState.resolvedTheme,
+    menuState.themeId,
+    registeredThemes,
+    settings,
+  ]);
 
   const syncSize = useCallback(
     (force = false) => {

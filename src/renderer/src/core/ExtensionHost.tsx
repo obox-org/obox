@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -46,7 +47,7 @@ import { getLocaleMessages } from './i18n';
 import {
   FALLBACK_THEME,
   GLASS_TINT_PRESETS,
-  applyThemeToDocument,
+  applyResolvedThemeToDocument,
   attachLiquidGlassMotion,
   buildResolvedThemePayload,
 } from './themes';
@@ -327,14 +328,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   // Only the workbench and launcher need all command providers. A floating app
   // needs its own activation and the installed themes, even in standalone mode.
+  const isThemeOnlyWindow = windowHash === '#notification' || windowHash === '#tray-menu';
+
   const windowExtensions = useMemo(() => {
-    if (isOverlayUtilityWindow) {
+    if (isOverlayUtilityWindow || isThemeOnlyWindow) {
       return [];
-    }
-    if (windowHash === '#notification' || windowHash === '#tray-menu') {
-      return extState.enabledExtensions.filter(({ manifest }) =>
-        Boolean(manifest.contributes?.themes?.length),
-      );
     }
     const appId = windowHash.startsWith('#window?')
       ? new URLSearchParams(windowHash.slice('#window?'.length)).get('appId')
@@ -344,7 +342,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       manifest.contributes?.apps?.some((app) => app.id === appId) ||
       Boolean(manifest.contributes?.themes?.length),
     );
-  }, [extState.enabledExtensions, isOverlayUtilityWindow, windowHash]);
+  }, [extState.enabledExtensions, isOverlayUtilityWindow, isThemeOnlyWindow, windowHash]);
 
   const lifecycle = useExtensionLifecycle({
     enabledExtensions: windowExtensions,
@@ -362,22 +360,32 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   // Only extensions loaded through their own activate() lifecycle contribute to obox;
   // disabling or uninstalling triggers deactivate() and unloads their contributions immediately.
+  // Lightweight theme-only windows (`#notification`, `#tray-menu`) skip lifecycle VM boot
+  // and directly consume declarative theme manifests from enabled extensions.
   const activeExtensions = useMemo(
-    () => extState.enabledExtensions.filter((rec) => lifecycle.activatedIds.has(rec.manifest.id)),
-    [extState.enabledExtensions, lifecycle.activatedIds],
+    () =>
+      isThemeOnlyWindow
+        ? extState.enabledExtensions
+        : extState.enabledExtensions.filter((rec) => lifecycle.activatedIds.has(rec.manifest.id)),
+    [extState.enabledExtensions, isThemeOnlyWindow, lifecycle.activatedIds],
   );
   const contributions = useMemo(
     () => collectExtensionContributions(activeExtensions),
     [activeExtensions],
   );
 
+  const colorThemeId = settingsState.settings['workbench.colorTheme'];
+  const fontSizeSetting = settingsState.settings['workbench.fontSize'];
+  const fontFamilySetting = settingsState.settings['workbench.fontFamily'];
+  const glassTintSetting = settingsState.settings['workbench.glassTint'];
+
   const activeTheme: ThemeContribution = useMemo(() => {
     return (
-      contributions.registeredThemes.find((th) => th.id === settingsState.settings['workbench.colorTheme']) ??
+      contributions.registeredThemes.find((th) => th.id === colorThemeId) ??
       contributions.registeredThemes[0] ??
       FALLBACK_THEME
     );
-  }, [contributions.registeredThemes, settingsState.settings]);
+  }, [contributions.registeredThemes, colorThemeId]);
 
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -394,24 +402,41 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  useEffect(() => {
-    applyThemeToDocument(activeTheme, settingsState.settings['workbench.fontSize'], {
-      glassTint: settingsState.settings['workbench.glassTint'],
-      prefersDark: systemPrefersDark,
-      fontFamily: settingsState.settings['workbench.fontFamily'],
-    });
-  }, [
-    activeTheme,
-    settingsState.settings['workbench.fontSize'],
-    settingsState.settings['workbench.fontFamily'],
-    settingsState.settings['workbench.glassTint'],
-    systemPrefersDark,
-  ]);
+  const resolvedThemePayload = useMemo(
+    () =>
+      buildResolvedThemePayload(activeTheme, {
+        glassTint: glassTintSetting,
+        prefersDark: systemPrefersDark,
+      }),
+    [activeTheme, glassTintSetting, systemPrefersDark],
+  );
+
+  const [hwAccelActive, setHwAccelActive] = useState<boolean>(() => !electronBridge.isElectron);
+
+  useLayoutEffect(() => {
+    if (typeof document === 'undefined') return;
+    const nextVal = hwAccelActive ? 'true' : 'false';
+    if (document.documentElement.dataset.hwAccel !== nextVal) {
+      document.documentElement.dataset.hwAccel = nextVal;
+    }
+  }, [hwAccelActive]);
+
+  useLayoutEffect(() => {
+    if (
+      windowHash === '#tray-menu' &&
+      typeof document !== 'undefined' &&
+      document.documentElement.dataset.trayThemeSynced === 'true'
+    ) {
+      return;
+    }
+    applyResolvedThemeToDocument(resolvedThemePayload, fontSizeSetting, fontFamilySetting);
+  }, [resolvedThemePayload, fontSizeSetting, fontFamilySetting, windowHash]);
 
   useEffect(() => {
-    const enableDynamicGlass = Boolean(activeTheme.glass) && activeTheme.glassDynamic !== false;
+    const enableDynamicGlass =
+      hwAccelActive && Boolean(activeTheme.glass) && activeTheme.glassDynamic !== false;
     return attachLiquidGlassMotion(enableDynamicGlass);
-  }, [activeTheme.glass, activeTheme.glassDynamic]);
+  }, [activeTheme.glass, activeTheme.glassDynamic, hwAccelActive]);
 
   useEffect(() => {
     if (!electronBridge.onWindowAppearanceChange || typeof document === 'undefined') return;
@@ -447,9 +472,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     notify: overlays.notify,
   });
 
-  const [hwAccelActive, setHwAccelActive] = useState<boolean>(false);
   useEffect(() => {
-    if (!isMainWorkbenchWindow) return;
+    if (isOverlayUtilityWindow) return;
     let mounted = true;
     void electronBridge
       .getWindowState()
@@ -462,7 +486,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     return () => {
       mounted = false;
     };
-  }, [electronBridge, isMainWorkbenchWindow]);
+  }, [electronBridge, isOverlayUtilityWindow]);
 
   useEffect(() => {
     if (!isMainWorkbenchWindow) return;
@@ -488,28 +512,18 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     settingsState.settings['window.hardwareAcceleration.extensions'],
   ]);
 
-  // Authoritative bidirectional Web Server sync (theme + Liquid Glass + locale + i18n + settings),
-  // debounced so burst startup extension activations coalesce into a single IPC payload.
+  // Authoritative bidirectional Web Server sync split into two channels:
+  // 1) Heavy structural catalog (locale, i18n, theme list, schemas, extensions, commands)
+  //    — never rebuilt on simple theme/setting toggles.
+  // 2) Lightweight appearance & settings patch (active resolved theme, fontSize, glassTint, settings).
   useEffect(() => {
     if (!isMainWorkbenchWindow) return;
     let cancelled = false;
     const syncTimer = setTimeout(() => {
       if (cancelled) return;
-      const resolvedTheme = buildResolvedThemePayload(activeTheme, {
-        glassTint: settingsState.settings['workbench.glassTint'],
-        prefersDark: systemPrefersDark,
-      });
-      const safeSettings: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(settingsState.settings)) {
-        const low = k.toLowerCase();
-        if (k === 'ai.apiKey' || k === 'web.apiToken' || low.includes('apikey') || low.includes('apitoken')) {
-          continue;
-        }
-        safeSettings[k] = v;
-      }
       const themes = contributions.registeredThemes.map((th) => {
         const thResolved = buildResolvedThemePayload(th, {
-          glassTint: settingsState.settings['workbench.glassTint'],
+          glassTint: glassTintSetting,
           prefersDark: systemPrefersDark,
         });
         return {
@@ -598,10 +612,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
             });
           return electronBridge.webServerSyncState({
             locale: settingsState.locale,
-            fontSize: settingsState.settings['workbench.fontSize'],
-            glassTint: settingsState.settings['workbench.glassTint'],
-            hardwareAccelerationActive: hwAccelActive,
-            theme: resolvedTheme,
             themes,
             glassTintPresets,
             i18n: getLocaleMessages(settingsState.locale),
@@ -611,7 +621,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
             disabledExtensionIds: extState.extensions
               .filter((ext) => !ext.enabled)
               .map((ext) => ext.manifest.id),
-            settings: safeSettings,
           });
         })
         .catch(() => {});
@@ -621,19 +630,51 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       clearTimeout(syncTimer);
     };
   }, [
-    activeTheme,
     contributions.extensionSettingSchemas,
     contributions.registeredCommands,
     contributions.registeredThemes,
     electronBridge,
     extState.extensions,
-    hwAccelActive,
+    glassTintSetting,
     isMainWorkbenchWindow,
     oboxApi,
     settingsState.locale,
     settingsState.rt,
-    settingsState.settings,
     systemPrefersDark,
+  ]);
+
+  useEffect(() => {
+    if (!isMainWorkbenchWindow) return;
+    const syncTimer = setTimeout(() => {
+      const safeSettings: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(settingsState.settings)) {
+        const low = k.toLowerCase();
+        if (k === 'ai.apiKey' || k === 'web.apiToken' || low.includes('apikey') || low.includes('apitoken')) {
+          continue;
+        }
+        safeSettings[k] = v;
+      }
+      void electronBridge
+        .webServerSyncState({
+          fontSize: fontSizeSetting,
+          glassTint: glassTintSetting,
+          hardwareAccelerationActive: hwAccelActive,
+          theme: resolvedThemePayload,
+          settings: safeSettings,
+        })
+        .catch(() => {});
+    }, 80);
+    return () => {
+      clearTimeout(syncTimer);
+    };
+  }, [
+    electronBridge,
+    fontSizeSetting,
+    glassTintSetting,
+    hwAccelActive,
+    isMainWorkbenchWindow,
+    resolvedThemePayload,
+    settingsState.settings,
   ]);
 
   useEffect(() => {
@@ -784,6 +825,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     resolvedKeybindings: keybindingsState.resolvedKeybindings,
     locale: settingsState.locale,
     activeThemeId: activeTheme.id,
+    resolvedTheme: resolvedThemePayload,
+    fontSize: fontSizeSetting,
+    fontFamily: fontFamilySetting,
     rt: settingsState.rt,
   });
 
@@ -915,8 +959,27 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     };
   }, [electronBridge, oboxApi, oboxRuntime]);
 
+  const prevSettingsRef = useRef<WorkbenchSettings | null>(null);
   useEffect(() => {
-    oboxRuntime.fireConfigChanged(Object.keys(settingsState.settings));
+    const prev = prevSettingsRef.current;
+    prevSettingsRef.current = settingsState.settings;
+    if (!prev) return;
+    const allKeys = new Set<string>([
+      ...Object.keys(prev),
+      ...Object.keys(settingsState.settings),
+    ]);
+    const changed: string[] = [];
+    for (const key of allKeys) {
+      if (
+        prev[key as keyof WorkbenchSettings] !==
+        settingsState.settings[key as keyof WorkbenchSettings]
+      ) {
+        changed.push(key);
+      }
+    }
+    if (changed.length > 0) {
+      oboxRuntime.fireConfigChanged(changed);
+    }
   }, [oboxRuntime, settingsState.settings]);
 
   useEffect(() => {

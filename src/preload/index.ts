@@ -466,8 +466,13 @@ const api = {
   },
   syncTrayMenuItems: (items: Array<Record<string, unknown>>) =>
     ipcRenderer.invoke('tray-menu:sync-items', items),
-  syncTrayMenuAppearance: (opts: { locale?: string; themeId?: string }) =>
-    ipcRenderer.invoke('tray-menu:sync-appearance', opts),
+  syncTrayMenuAppearance: (opts: {
+    locale?: string;
+    themeId?: string;
+    resolvedTheme?: Record<string, unknown>;
+    fontSize?: number;
+    fontFamily?: string;
+  }) => ipcRenderer.invoke('tray-menu:sync-appearance', opts),
   getTrayMenuState: () => ipcRenderer.invoke('tray-menu:get-state'),
   resizeTrayMenu: (width: number, height: number) =>
     ipcRenderer.invoke('tray-menu:resize', { width, height }),

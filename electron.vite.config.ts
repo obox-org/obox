@@ -19,7 +19,7 @@ export default {
       sourcemap: false,
       minify: 'esbuild',
       rollupOptions: {
-        external: ['fflate'],
+        external: ['electron'],
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
         },
