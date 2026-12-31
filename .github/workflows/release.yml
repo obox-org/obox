@@ -177,10 +177,41 @@ jobs:
         shell: bash
         run: |
           npx electron-vite build
-          if grep -qE 'from ["'\'']fflate["'\'']|require\(["'\'']fflate["'\'']\)' out/main/index.js; then
-            echo "ERROR: fflate remained external in out/main/index.js!"
-            exit 1
-          fi
+          node -e '
+            (async () => {
+              const fs = require("node:fs");
+              const esbuild = require("esbuild");
+              const { builtinModules } = require("node:module");
+              const builtins = new Set(["electron", ...builtinModules, ...builtinModules.map((m) => "node:" + m)]);
+              for (const file of ["out/main/index.js", "out/preload/index.cjs"]) {
+                const bad = new Set();
+                await esbuild.build({
+                  stdin: { contents: fs.readFileSync(file, "utf8"), loader: "js" },
+                  bundle: true,
+                  write: false,
+                  platform: "node",
+                  logLevel: "silent",
+                  plugins: [{
+                    name: "check-externals",
+                    setup(build) {
+                      build.onResolve({ filter: /.*/ }, (args) => {
+                        if (args.kind === "entry-point") return null;
+                        if (!args.path.startsWith(".") && !args.path.startsWith("/") && !builtins.has(args.path)) {
+                          bad.add(args.path);
+                        }
+                        return { path: args.path, external: true };
+                      });
+                    },
+                  }],
+                });
+                if (bad.size > 0) {
+                  console.error("ERROR: Unbundled external packages found in " + file + ":", [...bad]);
+                  process.exit(1);
+                }
+                console.log("[bundle-check] OK (zero unbundled npm deps):", file);
+              }
+            })();
+          '
           du -sh out/main out/preload out/renderer
 
       - name: Package ${{ matrix.os_label }} ${{ matrix.arch_label }} installer

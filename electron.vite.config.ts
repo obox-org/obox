@@ -18,6 +18,7 @@ export default {
       target: 'node22',
       sourcemap: false,
       minify: 'esbuild',
+      externalizeDeps: false,
       rollupOptions: {
         external: ['electron'],
         input: {
@@ -35,6 +36,7 @@ export default {
       target: 'node22',
       sourcemap: false,
       minify: 'esbuild',
+      externalizeDeps: false,
       rollupOptions: {
         external: ['electron'],
         input: {
