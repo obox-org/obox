@@ -20,6 +20,7 @@ import {
   scanExtensionsDirectoryOnDiskAsync,
 } from './extensions/scanner';
 import { registerAllIpcHandlers, type ExtensionScanBundle } from './ipc/registerIpc';
+import { getOboxElectronFastAddon } from './native/oboxElectronFast';
 import { getOboxNativeAddon } from './native/oboxNative';
 import { disposePythonRuntime } from './python/pyRuntime';
 import {
@@ -262,13 +263,15 @@ function createMemoryReclaimController(
       // Ignore optional V8 gc trigger failure
     }
     try {
+      const electronFast = getOboxElectronFastAddon();
       const addon = getOboxNativeAddon();
-      if (addon?.trimProcessMemory) {
+      const trimFn = electronFast?.trimProcessMemory ?? addon?.trimProcessMemory;
+      if (trimFn) {
         const metrics = electron.app.getAppMetrics?.() ?? [];
         const pids = metrics
           .map((m) => m.pid)
           .filter((pid): pid is number => typeof pid === 'number' && pid > 0);
-        addon.trimProcessMemory(pids);
+        trimFn(pids);
       }
     } catch {
       // Ignore native working-set trim failure
@@ -425,6 +428,14 @@ interface DirectoryWatcherHandle {
 }
 
 function computeExtensionsDirSignature(dir: string): string {
+  const electronFast = getOboxElectronFastAddon();
+  if (electronFast?.computeExtensionsDirSignature) {
+    try {
+      return electronFast.computeExtensionsDirSignature(dir);
+    } catch {
+      // Fall through to obox-napi / JS
+    }
+  }
   const addon = getOboxNativeAddon();
   if (addon?.computeExtensionsDirSignature) {
     try {

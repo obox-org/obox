@@ -1,5 +1,9 @@
 appId: com.obox.desktop
 productName: obox
+electronVersion: '45.8.3'
+electronDownload:
+  mirror: https://github.com/obox-org/obox-electron/releases/download/
+  customDir: v1.0.0
 asar: true
 compression: maximum
 removePackageScripts: true

@@ -24,6 +24,7 @@
         "@types/react": "^19.3.0",
         "@types/react-dom": "^19.3.0",
         "autoprefixer": "^10.4.21",
+        "electron": "https://github.com/obox-org/obox-electron/releases/download/v1.0.0/obox-electron-1.0.0.tgz",
         "esbuild": "^0.25.0",
         "sucrase": "3.35.1",
         "tailwindcss": "^4.3.3",
@@ -284,6 +285,8 @@
     "dunder-proto": ["dunder-proto@1.0.1", "", { "dependencies": { "call-bind-apply-helpers": "^1.0.1", "es-errors": "^1.3.0", "gopd": "^1.2.0" } }, "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A=="],
 
     "ee-first": ["ee-first@1.1.1", "", {}, "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow=="],
+
+    "electron": ["obox-electron@https://github.com/obox-org/obox-electron/releases/download/v1.0.0/obox-electron-1.0.0.tgz", { "hasInstallScript": true, "bin": { "electron": "cli.js", "obox-electron": "cli.js", "install-electron": "install.js" } }, "sha512-DguAVIWyRUppbO2dYuOSsmuJ3bdh6bMpt9lHUTtdITkPz7qrBJNnFvXHcl+2BZ517cw2q/poyvgm/9lKirLsWA=="],
 
     "electron-to-chromium": ["electron-to-chromium@1.5.512", "", {}, "sha512-0dl47+f8BGjZse1z12oRD2YjM5aCVNc0XNyH9iTcE17cjQk3q5RMcvM5tdaplBsB7Ttpk2Rk4K0Jm6h8GmkeZw=="],
 

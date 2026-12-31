@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { injectOboxShim } from '../../shared/sandboxShim';
+import { getOboxElectronFastAddon } from '../native/oboxElectronFast';
 import { getOboxNativeAddon } from '../native/oboxNative';
 import {
   callPythonFileFunction,
@@ -157,6 +158,14 @@ function isAuthorized(req: http.IncomingMessage): boolean {
  * CSS, and media assets cleanly regardless of whether `base: './'` was set in `vite.config`.
  */
 function rewriteViteHtmlAssets(html: string): string {
+  const electronFast = getOboxElectronFastAddon();
+  if (electronFast?.rewriteViteHtmlAssets && !html.includes('/ext-web/')) {
+    try {
+      return electronFast.rewriteViteHtmlAssets(html, '.');
+    } catch {
+      // Fall through to obox-napi / JS
+    }
+  }
   const addon = getOboxNativeAddon();
   if (addon?.rewriteViteHtmlAssets) {
     try {
