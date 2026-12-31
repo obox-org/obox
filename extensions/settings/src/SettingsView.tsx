@@ -205,19 +205,15 @@ function TimeListSettingControl({
       )}
 
       <div className="flex items-center gap-2 flex-wrap">
-        <button
-          type="button"
+        <obox-button
+          variant={pickerMode === 'add' ? 'primary' : 'secondary'}
+          size="sm"
           onClick={() => (pickerMode === 'add' ? setPickerMode('closed') : openForAdd())}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            pickerMode === 'add'
-              ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)] text-[var(--wb-accent)]'
-              : 'border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)]'
-          }`}
         >
-          <Clock className="w-3.5 h-3.5 text-[var(--wb-accent)]" />
+          <Clock className="w-3.5 h-3.5" />
           <Plus className="w-3.5 h-3.5 -ml-0.5" />
           打开时间选择器添加
-        </button>
+        </obox-button>
         {times.length > 0 && (
           <span className="text-[11px] text-[var(--wb-text-muted)]">
             点击已有时间可重新选择
@@ -317,22 +313,22 @@ function TimeListSettingControl({
               {alreadyExistsForAdd ? `${pickedTime} 已在提醒列表中` : '24 小时制'}
             </span>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
+              <obox-button
+                variant="secondary"
+                size="xs"
                 onClick={() => setPickerMode('closed')}
-                className="px-2.5 py-1 text-xs rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] cursor-pointer"
               >
                 取消
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirm}
+              </obox-button>
+              <obox-button
+                variant="primary"
+                size="xs"
                 disabled={alreadyExistsForAdd}
-                className="inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-md bg-[var(--wb-accent)] hover:bg-[var(--wb-accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-[var(--wb-accent-fg)] cursor-pointer"
+                onClick={handleConfirm}
               >
                 <Check className="w-3.5 h-3.5" />
                 {pickerMode === 'add' ? '确认添加' : '保存时间'}
-              </button>
+              </obox-button>
             </div>
           </div>
         </div>
@@ -577,59 +573,45 @@ function SearchIndexProviderCard({
             <span className="text-xs font-semibold text-[var(--wb-text)]">
               {rt(provider.title)}
             </span>
-            <span
-              className={`text-[10px] font-medium px-2 py-0.5 rounded border ${
-                indexing
-                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-400'
-                  : status?.ready
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
-                    : 'border-[var(--wb-border)] bg-[var(--wb-bg)] text-[var(--wb-text-muted)]'
-              }`}
-            >
+            <obox-tag tone={indexing ? 'warning' : status?.ready ? 'success' : 'neutral'}>
               {statusBadgeText}
-            </span>
+            </obox-tag>
           </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap shrink-0">
           {(provider.incrementalCommand || provider.rebuildCommand) && (
-            <button
-              type="button"
+            <obox-button
+              variant="primary"
+              size="sm"
               disabled={indexing}
+              loading={indexing && activeMode === 'incremental'}
               onClick={onIncrementalBuild}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-accent)] bg-[var(--wb-accent-soft)] hover:bg-[var(--wb-accent)] hover:text-[var(--wb-accent-fg)] text-[var(--wb-accent)] disabled:opacity-60 transition-colors cursor-pointer shrink-0"
             >
-              {indexing && activeMode === 'incremental' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
-              )}
+              {!(indexing && activeMode === 'incremental') && <RefreshCw className="w-3.5 h-3.5" />}
               <span>
                 {indexing && activeMode === 'incremental'
                   ? t('settings.index.incrementalBuilding')
                   : t('settings.index.incrementalBtn')}
               </span>
-            </button>
+            </obox-button>
           )}
 
           {provider.rebuildCommand && (
-            <button
-              type="button"
+            <obox-button
+              variant="secondary"
+              size="sm"
               disabled={indexing}
+              loading={indexing && activeMode === 'full'}
               onClick={onFullRebuild}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] disabled:opacity-60 transition-colors cursor-pointer shrink-0"
             >
-              {indexing && activeMode === 'full' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <RotateCcw className="w-3.5 h-3.5" />
-              )}
+              {!(indexing && activeMode === 'full') && <RotateCcw className="w-3.5 h-3.5" />}
               <span>
                 {indexing && activeMode === 'full'
                   ? t('settings.index.rebuilding')
                   : t('settings.index.rebuildBtn')}
               </span>
-            </button>
+            </obox-button>
           )}
         </div>
       </div>
@@ -1493,28 +1475,28 @@ export default function SettingsView() {
                 })}
               </span>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
+                <obox-button
+                  variant="secondary"
+                  size="xs"
                   disabled={allIds.length === 0 || allSelected}
                   onClick={() => updateSetting('window.hardwareAcceleration.extensions', allIds)}
-                  className="px-2.5 py-1 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] hover:bg-[var(--wb-surface-hover)] text-[11px] font-medium text-[var(--wb-text)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   {t('setting.hardwareAccelerationExts.selectAll')}
-                </button>
-                <button
-                  type="button"
+                </obox-button>
+                <obox-button
+                  variant="ghost"
+                  size="xs"
                   disabled={noneSelected}
                   onClick={() => updateSetting('window.hardwareAcceleration.extensions', [])}
-                  className="px-2.5 py-1 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)] hover:bg-[var(--wb-surface-hover)] text-[11px] font-medium text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   {t('setting.hardwareAccelerationExts.deselectAll')}
-                </button>
+                </obox-button>
               </div>
             </div>
 
             {hardwareAccelerationCandidates.length === 0 ? (
-              <div className="px-4 py-6 text-center text-xs text-[var(--wb-text-muted)]">
-                {t('setting.hardwareAccelerationExts.empty')}
+              <div className="py-4">
+                <obox-empty title={t('setting.hardwareAccelerationExts.empty')} />
               </div>
             ) : (
               <div className="divide-y divide-[var(--wb-border)] max-h-64 overflow-auto">
@@ -1522,35 +1504,34 @@ export default function SettingsView() {
                   const extId = rec.manifest.id;
                   const checked = selectedSet.has(extId);
                   return (
-                    <label
+                    <div
                       key={extId}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer select-none"
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--wb-surface-hover)] transition-colors select-none"
                     >
                       <span className="inline-flex items-center gap-2.5 min-w-0">
-                        <input
-                          type="checkbox"
+                        <obox-checkbox
                           checked={checked}
-                          onChange={() => toggleExtensionHw(extId)}
-                          className="w-4 h-4 rounded accent-[var(--wb-accent)] cursor-pointer shrink-0"
-                        />
-                        <span className="text-xs font-medium text-[var(--wb-text)] truncate">
-                          {rt(rec.manifest.name)}
-                        </span>
+                          onobox-change={() => toggleExtensionHw(extId)}
+                        >
+                          <span className="text-xs font-medium text-[var(--wb-text)] truncate">
+                            {rt(rec.manifest.name)}
+                          </span>
+                        </obox-checkbox>
                         <span className="text-[11px] font-mono text-[var(--wb-text-muted)] shrink-0">
                           v{rec.manifest.version}
                         </span>
                       </span>
                       <span className="inline-flex items-center gap-1.5 shrink-0">
                         {checked && (
-                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-[var(--wb-accent)] bg-[var(--wb-accent-soft)] text-[var(--wb-accent)]">
+                          <obox-tag tone="accent">
                             {t('setting.hardwareAccelerationExts.autoActive')}
-                          </span>
+                          </obox-tag>
                         )}
                         <span className="text-[10px] text-[var(--wb-text-muted)]">
                           {rec.manifest.system ? t('ext.systemLabel') : t('ext.userLabel')}
                         </span>
                       </span>
-                    </label>
+                    </div>
                   );
                 })}
               </div>
@@ -1613,25 +1594,27 @@ export default function SettingsView() {
         return (
           <div className="flex items-center gap-3 max-w-md">
             {hasRange && (
-              <input
-                type="range"
+              <div className="flex-1 min-w-0">
+                <obox-slider
+                  min={schema.min}
+                  max={schema.max}
+                  step={schema.step ?? 1}
+                  value={numericVal}
+                  onobox-input={(e) => commitNumber(Number(e.detail?.value ?? numericVal))}
+                  onobox-change={(e) => commitNumber(Number(e.detail?.value ?? numericVal))}
+                />
+              </div>
+            )}
+            <div className="w-28 shrink-0">
+              <obox-input-number
+                size="sm"
                 min={schema.min}
                 max={schema.max}
-                step={schema.step ?? 1}
+                step={schema.step}
                 value={numericVal}
-                onChange={(e) => commitNumber(Number(e.target.value))}
-                className="flex-1 accent-[var(--wb-accent)] cursor-pointer"
+                onobox-change={(e) => commitNumber(Number(e.detail?.value ?? numericVal))}
               />
-            )}
-            <input
-              type="number"
-              min={schema.min}
-              max={schema.max}
-              step={schema.step}
-              value={numericVal}
-              onChange={(e) => commitNumber(Number(e.target.value))}
-              className="w-28 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)] tabular-nums"
-            />
+            </div>
           </div>
         );
       }
@@ -1646,13 +1629,15 @@ export default function SettingsView() {
               onChange={(e) => updateSetting(schema.key, e.target.value)}
               className="w-9 h-8 p-0.5 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] cursor-pointer"
             />
-            <input
-              type="text"
-              value={rawColor}
-              onChange={(e) => updateSetting(schema.key, e.target.value.trim())}
-              placeholder="#ef4444"
-              className="w-28 px-2.5 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-            />
+            <div className="w-28">
+              <obox-input
+                size="sm"
+                mono
+                value={rawColor}
+                placeholder="#ef4444"
+                onobox-input={(e) => updateSetting(schema.key, String(e.detail?.value ?? '').trim())}
+              />
+            </div>
           </div>
         );
       }
@@ -2013,14 +1998,14 @@ export default function SettingsView() {
                           </div>
 
                           {isModified && (
-                            <button
-                              type="button"
+                            <obox-button
+                              variant="text"
+                              size="xs"
                               onClick={() => resetSetting(item.key)}
-                              className="text-[11px] text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
                             >
                               <RotateCcw className="w-3 h-3" />
                               {t('settings.reset')}
-                            </button>
+                            </obox-button>
                           )}
                         </div>
 
@@ -2063,14 +2048,14 @@ export default function SettingsView() {
                           </div>
 
                           {isModified && (
-                            <button
-                              type="button"
+                            <obox-button
+                              variant="text"
+                              size="xs"
                               onClick={() => updateSetting(schema.key, schema.defaultValue)}
-                              className="text-[11px] text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
                             >
                               <RotateCcw className="w-3 h-3" />
                               {t('settings.reset')}
-                            </button>
+                            </obox-button>
                           )}
                         </div>
 

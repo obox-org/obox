@@ -413,34 +413,38 @@ export function KeybindingsSettingsPanel() {
                   </div>
 
                   {/* Row actions */}
-                  <div className="flex items-center justify-end gap-1">
-                    <button
-                      type="button"
+                  <div className="flex items-center justify-end gap-0.5">
+                    <obox-button
+                      variant="text"
+                      size="xs"
                       title={t('settings.kb.edit')}
+                      aria-label={t('settings.kb.edit')}
                       onClick={() => openRecorder(kb)}
-                      className="p-1.5 rounded hover:bg-[var(--wb-bg)] text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] transition-colors cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" />
-                    </button>
+                    </obox-button>
                     {kb.key && (
-                      <button
-                        type="button"
+                      <obox-button
+                        variant="text"
+                        size="xs"
+                        danger
                         title={t('settings.kb.clear')}
+                        aria-label={t('settings.kb.clear')}
                         onClick={() => clearKeybinding(kb.id)}
-                        className="p-1.5 rounded hover:bg-[var(--wb-bg)] text-[var(--wb-text-muted)] hover:text-red-400 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </obox-button>
                     )}
                     {kb.modified && (
-                      <button
-                        type="button"
+                      <obox-button
+                        variant="text"
+                        size="xs"
                         title={t('settings.kb.reset')}
+                        aria-label={t('settings.kb.reset')}
                         onClick={() => resetKeybinding(kb.id)}
-                        className="p-1.5 rounded hover:bg-[var(--wb-bg)] text-[var(--wb-text-muted)] hover:text-[var(--wb-accent)] transition-colors cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                      </button>
+                      </obox-button>
                     )}
                   </div>
                 </div>

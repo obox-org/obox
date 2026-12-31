@@ -55,19 +55,19 @@ function AppCard({
           </div>
         </button>
 
-        <button
-          type="button"
+        <obox-button
+          variant={pinned ? 'secondary' : 'text'}
+          size="xs"
           onClick={onTogglePin}
           title={t(pinned ? 'apps.unpinApp' : 'apps.pinApp')}
           aria-label={t(pinned ? 'apps.unpinApp' : 'apps.pinApp')}
-          className={`p-1.5 rounded-md transition-colors shrink-0 cursor-pointer ${
-            pinned
-              ? 'text-[var(--wb-accent)] bg-[var(--wb-accent-soft)]'
-              : 'text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'
-          }`}
         >
-          {pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
-        </button>
+          {pinned ? (
+            <PinOff className="w-3.5 h-3.5 text-[var(--wb-accent)]" />
+          ) : (
+            <Pin className="w-3.5 h-3.5" />
+          )}
+        </obox-button>
       </div>
 
       <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--wb-border)]">
@@ -75,31 +75,34 @@ function AppCard({
           {rt(extensionName)} · {t(`apps.category.${app.category}`)}
         </span>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
+        <div className="flex items-center gap-0.5 shrink-0">
+          <obox-button
+            variant="text"
+            size="xs"
             onClick={() => onOpen('window')}
             title={t('apps.openWindow')}
-            className="p-1.5 rounded-md text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
+            aria-label={t('apps.openWindow')}
           >
             <AppWindow className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
+          </obox-button>
+          <obox-button
+            variant="text"
+            size="xs"
             onClick={() => onOpen('modal')}
             title={t('apps.openModal')}
-            className="p-1.5 rounded-md text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
+            aria-label={t('apps.openModal')}
           >
             <PictureInPicture2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
+          </obox-button>
+          <obox-button
+            variant="text"
+            size="xs"
             onClick={() => onOpen('embedded')}
             title={t('apps.openEmbedded')}
-            className="p-1.5 rounded-md text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)] transition-colors cursor-pointer"
+            aria-label={t('apps.openEmbedded')}
           >
             <PanelRight className="w-3.5 h-3.5" />
-          </button>
+          </obox-button>
         </div>
       </div>
     </div>

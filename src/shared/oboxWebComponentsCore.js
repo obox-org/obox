@@ -1157,12 +1157,15 @@ export function installOboxWebComponents() {
           '.box:focus-within { border-color: var(--wb-accent, #3b82f6); }',
           '.box.has-error { border-color: rgba(239,68,68,0.65); }',
           '.box.is-disabled { opacity: 0.45; cursor: not-allowed; }',
-          '.slot-pre, .slot-suf { display: inline-flex; align-items: center; color: var(--wb-text-muted, #71717a); flex-shrink: 0; }',
-          '.slot-pre ::slotted(*) { margin-left: 8px; }',
-          '.slot-suf ::slotted(*) { margin-right: 8px; }',
+          '.slot-pre, .slot-suf { display: inline-flex; align-items: center; justify-content: center; color: var(--wb-text-muted, #71717a); flex-shrink: 0; }',
+          '.slot-pre.has-content { padding-left: 10px; }',
+          '.slot-suf.has-content { padding-right: 10px; }',
           'input { flex: 1; min-width: 0; width: 100%; border: none; background: transparent; font-family: inherit; font-size: 12px; padding: 6px 10px; line-height: 1.4; color: var(--wb-text, #f4f4f5); }',
+          '.box.has-pre input { padding-left: 7px; }',
           'input.size-md { padding: 7px 11px; font-size: 12.5px; }',
+          '.box.has-pre input.size-md { padding-left: 8px; }',
           'input.size-lg { padding: 9px 12px; font-size: 13px; }',
+          '.box.has-pre input.size-lg { padding-left: 8px; }',
           'input.is-mono { font-family: "JetBrains Mono", ui-monospace, monospace; }',
           'input::placeholder { color: var(--wb-text-muted, #71717a); }',
           '.clear-btn { display: none; border: none; background: transparent; color: var(--wb-text-muted, #71717a); cursor: pointer; padding: 2px 6px; font-size: 13px; line-height: 1; }',
@@ -1183,11 +1186,11 @@ export function installOboxWebComponents() {
       this._box = document.createElement('div');
       this._box.className = 'box';
 
-      var pre = document.createElement('span');
-      pre.className = 'slot-pre';
-      var preSlot = document.createElement('slot');
-      preSlot.name = 'prefix';
-      pre.appendChild(preSlot);
+      this._pre = document.createElement('span');
+      this._pre.className = 'slot-pre';
+      this._preSlot = document.createElement('slot');
+      this._preSlot.name = 'prefix';
+      this._pre.appendChild(this._preSlot);
 
       this._input = document.createElement('input');
 
@@ -1210,17 +1213,28 @@ export function installOboxWebComponents() {
       this._count = document.createElement('span');
       this._count.className = 'count';
 
-      var suf = document.createElement('span');
-      suf.className = 'slot-suf';
-      var sufSlot = document.createElement('slot');
-      sufSlot.name = 'suffix';
-      suf.appendChild(sufSlot);
+      this._suf = document.createElement('span');
+      this._suf.className = 'slot-suf';
+      this._sufSlot = document.createElement('slot');
+      this._sufSlot.name = 'suffix';
+      this._suf.appendChild(this._sufSlot);
 
-      this._box.appendChild(pre);
+      var syncSlots = () => {
+        var hasPre = this._preSlot.assignedNodes({ flatten: true }).length > 0;
+        var hasSuf = this._sufSlot.assignedNodes({ flatten: true }).length > 0;
+        this._pre.classList.toggle('has-content', hasPre);
+        this._box.classList.toggle('has-pre', hasPre);
+        this._suf.classList.toggle('has-content', hasSuf);
+      };
+      this._syncSlots = syncSlots;
+      this._preSlot.addEventListener('slotchange', syncSlots);
+      this._sufSlot.addEventListener('slotchange', syncSlots);
+
+      this._box.appendChild(this._pre);
       this._box.appendChild(this._input);
       this._box.appendChild(this._clearBtn);
       this._box.appendChild(this._count);
-      this._box.appendChild(suf);
+      this._box.appendChild(this._suf);
 
       this._msg = document.createElement('span');
       this._msg.className = 'msg';
@@ -1257,6 +1271,7 @@ export function installOboxWebComponents() {
     }
     connectedCallback() {
       this._sync();
+      this._syncSlots();
     }
     attributeChangedCallback(name, _o, newVal) {
       if (name === 'value' && newVal !== null && this._input.value !== newVal) {
