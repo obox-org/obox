@@ -15,6 +15,7 @@ import { resolve } from 'path';
 export default {
   main: {
     build: {
+      target: 'node22',
       sourcemap: false,
       minify: 'esbuild',
       rollupOptions: {
@@ -27,6 +28,7 @@ export default {
   },
   preload: {
     build: {
+      target: 'node22',
       sourcemap: false,
       minify: 'esbuild',
       rollupOptions: {
