@@ -33,7 +33,7 @@ Use this skill alongside `obox-frontend-design` whenever styling React views or 
    - Never nest bordered cards inside bordered cards.
 6. **Host APIs Only & No Native Browser Dialogs**:
    - Never call `window.alert()`, `window.confirm()`, `window.prompt()`, or `window.open()` — use `<obox-modal>`, `<obox-popconfirm>`, `<obox-alert>`, or `window.oboxUI.message`.
-   - Perform all file I/O, storage, and external network calls exclusively via `window.obox.workspace.fs.*`, `window.obox.db.*`, `window.obox.net.fetch(...)`, and `window.obox.ai.chat(...)` (never bypass via raw external `fetch()` or Rust/C/C++/Python file/network scripts).
+   - Perform all file I/O, storage, and external network calls exclusively via `window.obox.workspace.fs.*`, `window.obox.db.*`, `window.obox.net.fetch(...)`, `window.obox.ai.chat(...)`, and `window.obox.native.*` (backed by Rust host implementations inside `obox`, never bypassed via raw external `fetch()` or extension-side Rust/C/C++/Python file/network scripts).
 
 ## 2. Built-in `<obox-*>` Standard HTML Web Components (54 AntD-Inspired Tags)
 

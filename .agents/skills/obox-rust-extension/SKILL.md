@@ -5,10 +5,12 @@ description: Guide for building native Rust cdylib extensions (runtime: "rust") 
 
 # obox Rust Native Extension Skill
 
-> **STRICT RESTRICTION — When Rust/C/C++ Is Allowed vs. Prohibited**:
-> - **DO NOT use Rust, C, or C++** for normal file reading/writing, directory copy/move/listing, HTTP/HTTPS API calls, JSON/SQLite persistence, or general extension CRUD/UI logic! Use **`runtime: "js"`** with `obox.workspace.fs.*` (already backed by obox's built-in Rust N-API async engine), `obox.net.fetch(...)`, and `obox.db.*` instead.
-> - **Strictly restrict `runtime: "rust"`** to rare, irreplaceable native OS or heavy CPU workloads that JS + `obox.*` genuinely cannot perform (e.g., OS-level NTFS MFT / Spotlight file indexing, SIMD/crypto/compression kernels, or platform system hooks).
-> - **Never embed C/C++ (`cc`, `bindgen`, `extern "C"`, `fopen`, `libcurl`)** or direct Rust file/network crates (`std::fs`, `tokio::fs`, `reqwest`, `ureq`, `hyper`, `std::net`, `std::process::Command`) to bypass obox host APIs. Even inside a justified Rust extension, **ALL file I/O and network operations MUST go through `obox.workspace.fs.*`, `obox.net.fetch(...)`, and `obox.db.*`** via `obox-ext-sdk` so obox's permission manager, confinement, and proxy settings remain enforced.
+> **HOST API & RUST ARCHITECTURE POLICY**:
+> - **Call `obox.*` Host APIs First**: Within `obox`, the underlying functions of `obox`'s host APIs (`obox.workspace.fs.*`, `obox.db.*`, `obox.net.fetch(...)`, `obox.native.*`) are implemented in **Rust** (`libs/obox-napi`, `libs/obox-tasks`, `libs/obox-render`, `libs/obox-ext-host`) so every extension gets native performance, async concurrency, and unified permission/proxy governance automatically. Do **NOT** write extension-side Rust, C, or C++ code just to re-implement file reading/writing, directory operations, or HTTP/HTTPS requests — call `obox.*` APIs instead!
+> - **When to Write Rust**:
+>   - **Reusable low-level capabilities**: Implement the underlying host function in Rust inside `obox` (`libs/obox-napi`) and expose it via `@obox/api`.
+>   - **Extension-specific `runtime: "rust"`**: Restrict strictly to specialized native/compute workloads not covered by `@obox/api` (e.g., OS-level NTFS MFT / Spotlight indexers, platform hooks, or domain-specific algorithms).
+> - **Strictly Prohibited Direct File/Network I/O & C/C++ FFI**: Never embed C/C++ (`cc`, `bindgen`, `extern "C"`, `fopen`, `libcurl`) or direct Rust file/network crates (`std::fs`, `tokio::fs`, `reqwest`, `ureq`, `hyper`, `std::net`, `std::process::Command`) to bypass obox host APIs. Even inside a `runtime: "rust"` extension, **ALL file I/O and network operations MUST go through `obox.workspace.fs.*`, `obox.net.fetch(...)`, and `obox.db.*`** via `obox-ext-sdk` so obox's permission manager, confinement, and proxy settings remain enforced.
 > - **Frontend UI Delegation (Mandatory)**: Whenever a Rust extension provides a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) and build the UI with the **54 built-in `<obox-*>` Web Components** first.
 
 ## 1. Crate Configuration (`Cargo.toml`)

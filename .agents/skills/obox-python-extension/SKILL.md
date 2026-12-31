@@ -5,9 +5,9 @@ description: Guide for building native Python extensions (runtime: "python", com
 
 # obox Python Extension Skill
 
-> **STRICT RESTRICTION — When Python Is Allowed vs. Prohibited**:
-> - **DO NOT use Python** (`runtime: "python"` or `obox.python.*`) for ordinary file reading/writing, directory management, HTTP/HTTPS requests, JSON/SQLite CRUD, or general extension logic! Use **`runtime: "js"`** with `obox.workspace.fs.*`, `obox.net.fetch(...)`, and `obox.db.*` instead.
-> - **Strictly restrict Python** to genuinely irreplaceable scientific/data/charting workloads (`numpy`, `pandas`, `matplotlib`, `pillow`) or advanced `paramiko` SSH automation where obox's built-in `obox.window.showRemoteOpenDialog` / `showRemoteDirectoryDialog` is insufficient.
+> **STRICT RESTRICTION — Host APIs First & When Python Is Allowed**:
+> - **Call `obox.*` Host APIs First**: Do **NOT** use Python (`runtime: "python"` or `obox.python.*`) for ordinary file reading/writing, directory management, HTTP/HTTPS requests, or SQLite CRUD! Always call `obox.workspace.fs.*`, `obox.net.fetch(...)`, `obox.db.*`, and `obox.native.*` — whose underlying host functions in `obox` are implemented in **Rust** (`libs/obox-napi`) for native speed, low memory, and unified permission/proxy governance.
+> - **Strictly restrict Python** to genuinely irreplaceable scientific/data/charting workloads (`numpy`, `pandas`, `matplotlib`, `pillow`) or specialized `paramiko` SSH automation where `obox.*` host APIs are insufficient.
 > - **Prohibited Direct File/Network I/O & C/C++ Bindings**: Even inside a justified Python extension, **DO NOT** use raw `open()`, `pathlib`, `os`, `shutil`, `requests`, `urllib`, `http.client`, `httpx`, `aiohttp`, `socket`, `subprocess`, or C/C++ FFI (`ctypes`, `cffi`) for file or HTTP/network operations. **ALWAYS** route file I/O, storage, and HTTP calls through `obox.workspace.fs.*`, `obox.db.*`, `obox.net.fetch(...)`, and `obox.ai.chat(...)` via `obox_ext_sdk` so obox's `sys.addaudithook` sandbox, permission model, and proxy settings are respected.
 > - **Frontend UI Delegation (Mandatory)**: Whenever a Python extension includes a micro-app UI (`contributes.apps`), you **MUST** invoke **`.agents/skills/obox-frontend-design/SKILL.md`** (grounded in root `/DESIGN.md`) and build the UI with the **54 built-in `<obox-*>` Web Components** first.
 
