@@ -10,7 +10,7 @@ export const HARMONYOS_FONT_STACK =
   "'HarmonyOS Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif";
 
 export const SYSTEM_FONT_STACK =
-  "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
+  "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
 
 export interface FontFamilyPresetInfo {
   id: FontFamilyPreset;
@@ -23,11 +23,22 @@ export const FONT_FAMILY_PRESETS: FontFamilyPresetInfo[] = [
 ];
 
 export function normalizeFontFamilyPreset(raw: unknown): FontFamilyPreset {
-  return raw === 'system' ? 'system' : 'harmonyos';
+  if (typeof raw !== 'string') return 'harmonyos';
+  const cleaned = raw
+    .replace(/[\r\n\t;{}<>"]/g, '')
+    .trim()
+    .slice(0, 120);
+  if (!cleaned || cleaned === 'harmonyos') return 'harmonyos';
+  if (cleaned === 'system') return 'system';
+  return cleaned;
 }
 
 export function resolveFontFamilyCss(preset?: FontFamilyPreset): string {
-  return preset === 'system' ? SYSTEM_FONT_STACK : HARMONYOS_FONT_STACK;
+  const normalized = normalizeFontFamilyPreset(preset);
+  if (normalized === 'harmonyos') return HARMONYOS_FONT_STACK;
+  if (normalized === 'system') return SYSTEM_FONT_STACK;
+  const escaped = normalized.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  return `'${escaped}', system-ui, -apple-system, BlinkMacSystemFont, sans-serif`;
 }
 
 export const FALLBACK_THEME: ThemeContribution = {

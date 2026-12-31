@@ -13,6 +13,7 @@ This document is the authoritative visual, typographic, component, and interacti
 5. **No Code-Internal Leaks in UI Copy**: Never display internal setting keys (`proxy.enabled`, `workbench.locale`), command IDs (`todo.create`), or API signatures (`obox.ai.chat(...)`) as explanatory text in user-facing surfaces unless the user explicitly opens raw `settings.json` or a Developer/Debug inspector.
 6. **Native-Feeling Latency & Motion**: Interactive feedback settles within `120ms–180ms` using `cubic-bezier(0.16, 1, 0.3, 1)`. Animate only compositor properties (`transform`, `opacity`, `filter`). Always honor `prefers-reduced-motion: reduce`.
 7. **Zero Native Browser Dialogs**: Never call `window.alert()`, `window.confirm()`, `window.prompt()`, or `window.open()`. Use inline confirmation modals or `@obox/api` (`showInformationMessage`, `showInputBox`, `showQuickPick`, `showNotification`).
+8. **Zero Focus Outlines (`outline: none`)**: Never allow browser-default Chromium orange/yellow focus outlines on buttons, inputs, tabs, or interactive elements (`outline: none !important`). Express focus cleanly through border color (`border-[var(--wb-accent)]`) or subtle surface transitions (`--wb-surface-hover` / `--wb-accent-soft`).
 
 ---
 
@@ -64,8 +65,8 @@ When `:root[data-theme-glass="true"]` is active, surfaces using `--wb-surface`, 
 ## 3. Typography & Text-Type Specification
 
 ### Font Stacks
-- **UI Sans**: `'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif`
-- **Monospace & Tabular Numerals**: `'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace` with `font-variant-numeric: tabular-nums`
+- **UI Sans (`var(--wb-font-family)`)**: Defaults to locally bundled **HarmonyOS Sans** (`'HarmonyOS Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif`). Users may also pick any font installed on the **current operating system only** (or OS UI default) in Settings; all workbench surfaces and sandboxed micro-apps inherit `--wb-font-family` live.
+- **Monospace & Tabular Numerals**: `'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace` with `font-variant-numeric: tabular-nums`.
 - **Root Scale**: Inherited from `--wb-font-size` (default `14px`, user-configurable `13px–16px`).
 
 ### Exhaustive Text-Type Matrix
@@ -125,20 +126,22 @@ Every component below defines its exact structure, spacing, tokens, and interact
 
 ### 5.1 Buttons
 - **Height & Padding**: Default `h-8 px-3` (`32px`, horizontal padding ≈ `2×` vertical); Compact toolbar `h-7 px-2.5` (`28px`); Icon-only square `w-7 h-7` or `w-8 h-8` (MUST include `aria-label` and `title`).
-- **Primary CTA** (at most ONE per viewport/dialog):
+- **Primary CTA** (at most ONE per viewport/dialog — including Restart App actions):
   - `bg-[var(--wb-accent)] hover:bg-[var(--wb-accent-hover)] text-[var(--wb-accent-fg)] rounded-md text-xs font-medium`
+  - **NEVER** use harsh orange/amber backgrounds with black text (`bg-amber-500 text-neutral-950` / `text-slate-950`) for restart or warning CTAs.
 - **Secondary Button**:
   - `border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] rounded-md text-xs font-medium`
 - **Ghost / Toolbar Button**:
   - `bg-transparent hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] rounded-md text-xs font-medium`
 - **Destructive Button**:
   - `border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-md text-xs font-medium`
-- **Focus & Disabled**: `focus-visible:outline-2 focus-visible:outline-[var(--wb-accent)] focus-visible:outline-offset-1 disabled:opacity-50 disabled:pointer-events-none`. Show an inline spinner (`14px`) during async actions.
+- **Focus & Disabled**: Strictly `outline-none` (no browser or accent `outline` ring). Disabled state uses `disabled:opacity-50 disabled:pointer-events-none`. Show an inline spinner (`14px`) during async actions.
 
-### 5.2 Inputs, Textareas & Selects
-- **Single-Line Input / Select**: `h-8 px-3 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none focus:border-[var(--wb-accent)]`.
+### 5.2 Inputs, Textareas & Unified Connected Selects
+- **Single-Line Input**: `h-8 px-3 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none focus:border-[var(--wb-accent)]`.
+- **Unified Connected Dropdown (`OboxSelect` / `<obox-select>`)**: Do **NOT** use raw browser `<select>` popups (which look visually detached and ignore theme tokens). Always use `OboxSelect` (from `@obox/api`) or the built-in `<obox-select>` HTML Web Component, where trigger and dropdown panel fuse flush into one continuous elevated surface (`-1px` border overlap, shared `--wb-accent` active border, hairline seam divider, rotating chevron, smooth `140ms` reveal, keyboard navigation, and optional live search).
 - **Search Input**: Leading `14px` search icon at `left-2.5`, `pl-8 pr-7`, optional clear `×` button when non-empty.
-- **Textarea**: `px-3 py-2 text-xs leading-relaxed rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] resize-y`.
+- **Textarea**: `px-3 py-2 text-xs leading-relaxed rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] outline-none focus:border-[var(--wb-accent)] resize-y`.
 - **Validation Error**: Border switches to `border-red-500/60` with an inline `11px` error line (`text-red-400`) directly beneath the field.
 - **Secret Fields**: Default `type="password"`, `autoComplete="off"`, with an explicit eye show/hide toggle button.
 
@@ -175,8 +178,9 @@ Every component below defines its exact structure, spacing, tokens, and interact
   3. Footer (`px-5 py-3 border-t border-[var(--wb-border)] flex items-center justify-end gap-2`): Secondary Cancel button + Primary (or Destructive) Confirm button.
 - **Keyboard Contract**: `Escape` closes/cancels, backdrop click cancels (unless mid-submission), focus moves inside dialog on open.
 
-### 5.8 Inline Alerts, Banners & Toasts
-- **Inline Banner**: `px-3 py-2 rounded-md border text-xs flex items-center justify-between gap-3` using semantic status fill/border/text (never a thick left accent border).
+### 5.8 Inline Alerts, Restart Banners & Toasts
+- **Restart / Action Banner**: Calm elevated surface (`px-4 py-3 rounded-lg border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] text-xs flex items-center justify-between gap-3`) with a subtle `28px` tinted icon badge (`bg-[var(--wb-accent-soft)] text-[var(--wb-accent)]`) and a standard `--wb-accent` / `--wb-accent-fg` action button. Never use orange/amber-filled buttons with black text.
+- **Inline Status Banner**: `px-3.5 py-2.5 rounded-lg border text-xs flex items-center justify-between gap-3` using subtle semantic fill/border/text (`emerald` for success, `red` for error, `--wb-surface-elevated` for info/restart). Never add thick left accent stripes.
 - **Bottom-Right Desktop Notification (`obox.window.showNotification`)**:
   - Structured format: `title`, optional `subtitle`, `body`, `tone` (`info | success | warning | error`), optional `actions: [{ id, label, primary? }]`.
   - Custom HTML format: `customHtml`, `width`, `height` with `--wb-*` tokens automatically injected.
@@ -203,8 +207,25 @@ Every view and data container MUST cleanly implement:
 Extensions built with **Vite + React / Vue / Svelte** (`entry: "dist/index.html"`) or standalone HTML (`entry: "ui/index.html"`) run inside `SandboxMicroApp` (desktop) and the Web Portal modal (browser). obox automatically:
 - Serves `dist/assets/*.js`, `*.css`, fonts, and images with strict path confinement (blocking `data/` and `storage/`).
 - Rewrites root-relative `/assets/` paths (setting `base: './'` in `vite.config.ts` is still mandatory best practice).
-- Injects `window.obox` RPC bridge (`commands`, `window`, `workspace`, `env`, `db`, `python`, `net`, `ai`).
-- Applies all `--wb-*` CSS variables (including `--wb-font-size` and Liquid Glass tokens) to `:root` and dispatches `obox:theme` and `obox:i18n` `postMessage` events on load and on every live theme/locale change.
+- Injects `window.obox` RPC bridge (`commands`, `window`, `workspace`, `env`, `db`, `python`, `net`, `ai`, `permissions`).
+- Injects **Standard HTML Web Components (`<obox-*>`)** and global `outline: none` base styles automatically (zero imports required).
+- Applies all `--wb-*` CSS variables (including `--wb-font-family`, `--wb-font-size`, and Liquid Glass tokens) to `:root` and dispatches `obox:theme` and `obox:i18n` `postMessage` events on load and on every live theme/locale change.
+
+### 6.1 Built-in Standard HTML Web Components (`<obox-*>`)
+
+Every sandboxed HTML (`ui/index.html`) and Vite micro-frontend (`dist/index.html`, whether plain HTML, React, Vue 3, or Svelte) automatically has standard Shadow DOM Custom Elements registered before scripts run (`window.oboxUI.tags`). Because Shadow DOM inherits CSS Custom Properties from `:root`, all `<obox-*>` tags automatically follow live Dark, Light, Liquid Glass, and custom `.oix` themes as well as the active `--wb-font-family` and `--wb-font-size` with zero boilerplate CSS and zero focus outlines:
+
+| Tag | Key Attributes / Properties | Slots & Events |
+| :--- | :--- | :--- |
+| `<obox-button>` | `variant="primary\|secondary\|ghost\|danger"`, `size="xs\|sm\|md"`, `disabled`, `loading`, `block` | Default slot; native `click` |
+| `<obox-input>` | `label`, `type`, `value`, `placeholder`, `hint`, `error`, `size="sm\|md"`, `disabled`, `readonly` | `.value`; `input` & `change` (`detail.value`) |
+| `<obox-select>` | `value`, `label`, `placeholder`, `searchable`, `search-placeholder`, `empty-text`, `size="sm\|md"`, `disabled` | Child `<option>` tags or `.options`; connected flush dropdown; `change` (`detail.value`, `detail.option`) |
+| `<obox-switch>` | `checked`, `label`, `description`, `disabled` | Default slot or `label`; `.checked`; `change` (`detail.checked`) |
+| `<obox-card>` | `title`, `subtitle`, `padding="none\|sm\|md"` | Default slot (body), `slot="actions"` (header right) |
+| `<obox-badge>` | `tone="neutral\|accent\|success\|warning\|danger"` | Default slot |
+| `<obox-alert>` | `tone="info\|success\|warning\|error"`, `title` | Default slot (message), `slot="actions"` (CTA buttons) |
+| `<obox-tabs>` + `<obox-tab>` | `<obox-tabs value="...">`, `<obox-tab value="..." disabled>` | Segmented tab bar; `change` (`detail.value`) |
+| `<obox-divider>` | `label`, `orientation="horizontal\|vertical"` | Structural 1px hairline divider |
 
 ```ts
 // Recommended React hook inside Vite micro-frontends
@@ -226,5 +247,5 @@ window.addEventListener('message', (event) => {
 ## 7. Internationalization (i18n), Accessibility & Memory Checklist
 
 - **i18n**: Ship `i18n/zh-CN.json` and `i18n/en-US.json` (and optionally `i18n/ja-JP.json`). Never concatenate raw English fragments into Chinese/Japanese copy; use `{count}`, `{name}` placeholders.
-- **Accessibility**: WCAG AA contrast (`≥4.5:1` body text, `≥3:1` large text & UI borders) across Dark, Light, and Liquid Glass themes; visible `focus-visible` outlines; `aria-label` + `title` on every icon-only button; full `Escape` / `Enter` keyboard support.
+- **Accessibility**: WCAG AA contrast (`≥4.5:1` body text, `≥3:1` large text & UI borders) across Dark, Light, and Liquid Glass themes; strictly `outline: none` on buttons and inputs (use `--wb-accent` border/background cues instead); `aria-label` + `title` on every icon-only button; full `Escape` / `Enter` keyboard support.
 - **Low-Memory Discipline**: Keep micro-app bundles lean (tree-shaken icons, no heavy unused frameworks), virtualize lists `>40` rows, release canvases (`width = 0; height = 0`) and `addEventListener`/`setInterval` handles on unmount.

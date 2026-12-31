@@ -55,7 +55,7 @@ function ActivityBarIconButton({
         onBlur={() => setShowTooltip(false)}
         aria-label={label}
         aria-current={isActive ? 'page' : undefined}
-        className={`w-10 h-10 rounded-md flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-[var(--wb-accent)] cursor-pointer ${
+        className={`w-10 h-10 rounded-md flex items-center justify-center transition-colors outline-none cursor-pointer ${
           isActive
             ? 'text-[var(--wb-text)] bg-[var(--wb-surface-elevated)]'
             : 'text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] hover:bg-[var(--wb-surface-hover)]'

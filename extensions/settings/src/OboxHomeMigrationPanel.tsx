@@ -199,27 +199,31 @@ export function OboxHomeMigrationPanel() {
 
         {statusMsg && (
           <div
-            className={`flex items-center justify-between gap-3 px-3 py-2 rounded-md border text-xs ${
+            className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border text-xs ${
               statusMsg.tone === 'error'
                 ? 'border-red-500/35 bg-red-500/10 text-red-400'
                 : statusMsg.tone === 'warn'
-                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                  ? 'border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)]'
                   : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
             }`}
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               {statusMsg.tone === 'success' ? (
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : statusMsg.tone === 'warn' ? (
+                <span className="w-7 h-7 rounded-md bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] flex items-center justify-center shrink-0">
+                  <RotateCw className="w-3.5 h-3.5" />
+                </span>
               ) : (
                 <AlertTriangle className="w-4 h-4 shrink-0" />
               )}
-              <span>{statusMsg.text}</span>
+              <span className="leading-relaxed">{statusMsg.text}</span>
             </div>
             {statusMsg.requiresRestart && (
               <button
                 type="button"
                 onClick={() => void restartApp()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--wb-accent)] hover:bg-[var(--wb-accent-hover)] text-[var(--wb-accent-fg)] font-medium text-xs transition-colors shrink-0 cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5" />
                 {t('setting.hardwareAcceleration.restartBtn')}

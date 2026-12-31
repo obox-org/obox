@@ -167,6 +167,8 @@ const api = {
   readClipboardText: () => ipcRenderer.invoke('clipboard:read-text'),
   writeClipboardText: (text: string) => ipcRenderer.invoke('clipboard:write-text', text),
   writeClipboardImage: (dataUrl: string) => ipcRenderer.invoke('clipboard:write-image', dataUrl),
+  listSystemFonts: (forceRefresh?: boolean) =>
+    ipcRenderer.invoke('env:list-system-fonts', Boolean(forceRefresh)),
   listCaptureSources: (options?: Record<string, unknown>) =>
     ipcRenderer.invoke('env:list-capture-sources', options ?? {}),
   captureScreen: (options?: Record<string, unknown>) =>

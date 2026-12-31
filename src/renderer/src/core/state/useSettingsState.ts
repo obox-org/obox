@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SUPPORTED_LOCALES, resolveLocalizedText, translate } from '../i18n';
+import { normalizeFontFamilyPreset } from '../themes';
 import type { LocaleCode, LocalizedText, WorkbenchSettings } from '../types';
 
 const STORAGE_SETTINGS_KEY = 'obox.settings.v1';
@@ -49,9 +50,7 @@ function loadStoredSettings(): WorkbenchSettings {
     base = { ...DEFAULT_SETTINGS };
   }
 
-  if (base['workbench.fontFamily'] !== 'harmonyos' && base['workbench.fontFamily'] !== 'system') {
-    base['workbench.fontFamily'] = 'harmonyos';
-  }
+  base['workbench.fontFamily'] = normalizeFontFamilyPreset(base['workbench.fontFamily']);
 
   if (typeof window !== 'undefined' && window.location.hash.startsWith('#window?')) {
     const params = new URLSearchParams(window.location.hash.slice('#window?'.length));
@@ -75,8 +74,8 @@ function loadStoredSettings(): WorkbenchSettings {
     if (locale === 'zh-CN' || locale === 'en-US' || locale === 'ja-JP') {
       base['workbench.locale'] = locale;
     }
-    if (fontFamily === 'harmonyos' || fontFamily === 'system') {
-      base['workbench.fontFamily'] = fontFamily;
+    if (fontFamily) {
+      base['workbench.fontFamily'] = normalizeFontFamilyPreset(fontFamily);
     }
     if (!Number.isNaN(fontSize) && fontSize >= 11 && fontSize <= 22) {
       base['workbench.fontSize'] = fontSize;

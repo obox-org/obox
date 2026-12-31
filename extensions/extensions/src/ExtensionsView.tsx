@@ -158,7 +158,7 @@ export default function ExtensionsView() {
               <button
                 type="button"
                 onClick={() => void restartApp()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-amber-500 text-neutral-950 hover:bg-amber-400 transition-colors shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] transition-colors shrink-0 cursor-pointer"
               >
                 <RotateCw className="w-3 h-3" />
                 {t('ext.restartApp')}
@@ -430,28 +430,30 @@ export default function ExtensionsView() {
               <div
                 className={`px-4 py-3 rounded-lg border text-xs flex items-center justify-between gap-3 ${
                   oixStatus.tone === 'error'
-                    ? 'border-red-500/40 bg-red-500/10 text-red-400'
+                    ? 'border-red-500/35 bg-red-500/10 text-red-400'
                     : oixStatus.tone === 'warning'
-                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-400'
-                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                      ? 'border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)]'
+                      : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
                 }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0">
                   {oixStatus.tone === 'error' ? (
                     <AlertCircle className="w-4 h-4 shrink-0" />
                   ) : oixStatus.tone === 'warning' ? (
-                    <RotateCw className="w-4 h-4 shrink-0" />
+                    <span className="w-7 h-7 rounded-md bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] flex items-center justify-center shrink-0">
+                      <RotateCw className="w-3.5 h-3.5" />
+                    </span>
                   ) : (
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                   )}
-                  <span className="break-all">{oixStatus.message}</span>
+                  <span className="break-all leading-relaxed">{oixStatus.message}</span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {oixStatus.requiresRestart && (
                     <button
                       type="button"
                       onClick={() => void restartApp()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-amber-500 text-neutral-950 hover:bg-amber-400 text-xs font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] text-xs font-medium transition-colors cursor-pointer"
                     >
                       <RotateCw className="w-3.5 h-3.5" />
                       {t('ext.restartApp')}
@@ -464,7 +466,7 @@ export default function ExtensionsView() {
                         setSelectedId(oixStatus.extensionId!);
                         setTab('installed');
                       }}
-                      className="px-3 py-1 rounded-md border border-current/35 hover:bg-white/10 text-xs font-medium cursor-pointer"
+                      className="px-3 py-1.5 rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-surface)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text)] text-xs font-medium transition-colors cursor-pointer"
                     >
                       {isZh ? '查看扩展' : 'Inspect'}
                     </button>
@@ -511,15 +513,19 @@ npm run pack:oix -- <extensionName>`}
         ) : selectedRecord ? (
           <div className="max-w-4xl mx-auto p-6 flex flex-col gap-6">
             {restartRequiredExtIds.length > 0 && (
-              <div className="px-4 py-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <RotateCw className="w-4 h-4 shrink-0" />
-                  <span>{t('ext.restartBanner', { count: restartRequiredExtIds.length })}</span>
+              <div className="px-4 py-3 rounded-lg border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] text-xs flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-md bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] flex items-center justify-center shrink-0">
+                    <RotateCw className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="leading-relaxed">
+                    {t('ext.restartBanner', { count: restartRequiredExtIds.length })}
+                  </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => void restartApp()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 text-neutral-950 hover:bg-amber-400 text-xs font-semibold shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] text-xs font-medium transition-colors shrink-0 cursor-pointer"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   {t('ext.restartApp')}
@@ -580,7 +586,7 @@ npm run pack:oix -- <extensionName>`}
                   <button
                     type="button"
                     onClick={() => void restartApp()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-amber-500 text-neutral-950 hover:bg-amber-400 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] transition-colors cursor-pointer"
                   >
                     <RotateCw className="w-3.5 h-3.5" />
                     {t('ext.restartApp')}

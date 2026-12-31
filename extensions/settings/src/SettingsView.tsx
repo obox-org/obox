@@ -10,20 +10,20 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  RotateCw,
   Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_SETTINGS,
-  FONT_FAMILY_PRESETS,
   GLASS_TINT_PRESETS,
+  OboxSelect,
   SUPPORTED_LOCALES,
   resolveFontFamilyCss,
   useWorkbench,
   type AppLaunchMode,
-  type FontFamilyPreset,
   type GlassTintPreset,
   type LocaleCode,
   type SearchIndexStatus,
@@ -765,6 +765,31 @@ export default function SettingsView() {
     settingsSection.startsWith('ext:'),
   );
   const [hwAccelActive, setHwAccelActive] = useState<boolean | null>(null);
+  const [systemFonts, setSystemFonts] = useState<string[]>([]);
+  const [systemFontsPlatform, setSystemFontsPlatform] = useState<string>('');
+  const [systemFontsLoading, setSystemFontsLoading] = useState(false);
+
+  const loadSystemFonts = useCallback(
+    async (forceRefresh = false) => {
+      setSystemFontsLoading(true);
+      try {
+        const res = await electronBridge.listSystemFonts(forceRefresh);
+        if (res && Array.isArray(res.fonts)) {
+          setSystemFonts(res.fonts);
+          setSystemFontsPlatform(res.platform || '');
+        }
+      } catch {
+        // Keep previous font list if enumeration fails
+      } finally {
+        setSystemFontsLoading(false);
+      }
+    },
+    [electronBridge],
+  );
+
+  useEffect(() => {
+    void loadSystemFonts(false);
+  }, [loadSystemFonts]);
 
   useEffect(() => {
     if (settingsSection.startsWith('ext:')) {
@@ -1214,95 +1239,174 @@ export default function SettingsView() {
 
       case 'window.closeAction':
         return (
-          <select
+          <OboxSelect
             value={settings['window.closeAction']}
-            onChange={(e) =>
-              updateSetting('window.closeAction', e.target.value === 'quit' ? 'quit' : 'tray')
-            }
-            className="w-full max-w-sm px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-          >
-            <option value="tray">{t('setting.closeAction.tray')}</option>
-            <option value="quit">{t('setting.closeAction.quit')}</option>
-          </select>
+            onChange={(val) => updateSetting('window.closeAction', val === 'quit' ? 'quit' : 'tray')}
+            options={[
+              { value: 'tray', label: t('setting.closeAction.tray') },
+              { value: 'quit', label: t('setting.closeAction.quit') },
+            ]}
+            wrapperClassName="w-full max-w-sm"
+          />
         );
 
       case 'apps.defaultLaunchMode':
         return (
-          <select
+          <OboxSelect
             value={settings['apps.defaultLaunchMode']}
-            onChange={(e) => updateSetting('apps.defaultLaunchMode', e.target.value as AppLaunchMode)}
-            className="w-full max-w-sm px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-          >
-            <option value="window">{t('setting.launchMode.window')}</option>
-            <option value="modal">{t('setting.launchMode.modal')}</option>
-            <option value="embedded">{t('setting.launchMode.embedded')}</option>
-          </select>
+            onChange={(val) => updateSetting('apps.defaultLaunchMode', val as AppLaunchMode)}
+            options={[
+              { value: 'window', label: t('setting.launchMode.window') },
+              { value: 'modal', label: t('setting.launchMode.modal') },
+              { value: 'embedded', label: t('setting.launchMode.embedded') },
+            ]}
+            wrapperClassName="w-full max-w-sm"
+          />
         );
 
       case 'workbench.fontFamily': {
-        const currentFont: FontFamilyPreset =
-          settings['workbench.fontFamily'] === 'system' ? 'system' : 'harmonyos';
+        const rawFont = String(settings['workbench.fontFamily'] || 'harmonyos').trim() || 'harmonyos';
+        const isHarmony = rawFont === 'harmonyos';
+        const activeSystemFont = isHarmony ? 'system' : rawFont;
+        const platformLabel =
+          systemFontsPlatform === 'win32'
+            ? 'Windows'
+            : systemFontsPlatform === 'darwin'
+              ? 'macOS'
+              : systemFontsPlatform === 'linux'
+                ? 'Linux'
+                : systemFontsPlatform || 'OS';
+        const osFontOptions = [
+          {
+            value: 'system',
+            label: t('setting.fontFamily.systemDefault'),
+            fontFamily: resolveFontFamilyCss('system'),
+          },
+          ...systemFonts.map((fontName) => ({
+            value: fontName,
+            label: fontName,
+            fontFamily: resolveFontFamilyCss(fontName),
+          })),
+        ];
+        if (!isHarmony && activeSystemFont !== 'system' && !systemFonts.includes(activeSystemFont)) {
+          osFontOptions.splice(1, 0, {
+            value: activeSystemFont,
+            label: activeSystemFont,
+            fontFamily: resolveFontFamilyCss(activeSystemFont),
+          });
+        }
         return (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-2xl">
-            {FONT_FAMILY_PRESETS.map((preset) => {
-              const selected = currentFont === preset.id;
-              const titleKey =
-                preset.id === 'harmonyos'
-                  ? 'setting.fontFamily.harmonyos'
-                  : 'setting.fontFamily.system';
-              const descKey =
-                preset.id === 'harmonyos'
-                  ? 'setting.fontFamily.harmonyosDesc'
-                  : 'setting.fontFamily.systemDesc';
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => updateSetting('workbench.fontFamily', preset.id)}
-                  className={`p-3 rounded-lg border text-left transition-colors flex flex-col gap-1.5 cursor-pointer ${
-                    selected
-                      ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)]'
-                      : 'border-[var(--wb-border)] bg-[var(--wb-surface)] hover:border-[var(--wb-border-strong)] hover:bg-[var(--wb-surface-hover)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className="text-xs font-semibold text-[var(--wb-text)]"
-                      style={{ fontFamily: resolveFontFamilyCss(preset.id) }}
-                    >
-                      {t(titleKey)}
-                    </span>
-                    {selected && <Check className="w-3.5 h-3.5 text-[var(--wb-accent)] shrink-0" />}
-                  </div>
-                  <p className="text-[11px] text-[var(--wb-text-secondary)] leading-relaxed">
-                    {t(descKey)}
-                  </p>
-                  <div
-                    className="mt-1 px-2.5 py-1.5 rounded border border-[var(--wb-border)] bg-[var(--wb-bg)] text-xs text-[var(--wb-text)] truncate"
-                    style={{ fontFamily: resolveFontFamilyCss(preset.id) }}
+          <div className="flex flex-col gap-3 max-w-2xl">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => updateSetting('workbench.fontFamily', 'harmonyos')}
+                className={`p-3 rounded-lg border text-left transition-colors flex flex-col gap-1.5 cursor-pointer ${
+                  isHarmony
+                    ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)]'
+                    : 'border-[var(--wb-border)] bg-[var(--wb-surface)] hover:border-[var(--wb-border-strong)] hover:bg-[var(--wb-surface-hover)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="text-xs font-semibold text-[var(--wb-text)]"
+                    style={{ fontFamily: resolveFontFamilyCss('harmonyos') }}
                   >
-                    {t('setting.fontFamily.preview')}
-                  </div>
-                </button>
-              );
-            })}
+                    {t('setting.fontFamily.harmonyos')}
+                  </span>
+                  {isHarmony && <Check className="w-3.5 h-3.5 text-[var(--wb-accent)] shrink-0" />}
+                </div>
+                <p className="text-[11px] text-[var(--wb-text-secondary)] leading-relaxed">
+                  {t('setting.fontFamily.harmonyosDesc')}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (isHarmony) {
+                    updateSetting('workbench.fontFamily', 'system');
+                  }
+                }}
+                className={`p-3 rounded-lg border text-left transition-colors flex flex-col gap-1.5 cursor-pointer ${
+                  !isHarmony
+                    ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)]'
+                    : 'border-[var(--wb-border)] bg-[var(--wb-surface)] hover:border-[var(--wb-border-strong)] hover:bg-[var(--wb-surface-hover)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="text-xs font-semibold text-[var(--wb-text)] truncate"
+                    style={{ fontFamily: resolveFontFamilyCss(activeSystemFont) }}
+                  >
+                    {t('setting.fontFamily.system')}
+                    {!isHarmony && activeSystemFont !== 'system' ? ` · ${activeSystemFont}` : ''}
+                  </span>
+                  {!isHarmony && <Check className="w-3.5 h-3.5 text-[var(--wb-accent)] shrink-0" />}
+                </div>
+                <p className="text-[11px] text-[var(--wb-text-secondary)] leading-relaxed">
+                  {t('setting.fontFamily.systemDesc')}
+                </p>
+              </button>
+            </div>
+
+            {!isHarmony && (
+              <div className="p-3 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-medium text-[var(--wb-text-secondary)]">
+                    {systemFontsLoading
+                      ? t('setting.fontFamily.loading')
+                      : t('setting.fontFamily.count', {
+                          platform: platformLabel,
+                          count: systemFonts.length,
+                        })}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={systemFontsLoading}
+                    onClick={() => void loadSystemFonts(true)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border border-[var(--wb-border)] bg-[var(--wb-bg)] hover:bg-[var(--wb-surface-hover)] text-[var(--wb-text-secondary)] hover:text-[var(--wb-text)] transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${systemFontsLoading ? 'animate-spin' : ''}`} />
+                    <span>{t('setting.fontFamily.refresh')}</span>
+                  </button>
+                </div>
+                <OboxSelect
+                  aria-label={t('setting.fontFamily.osFontLabel')}
+                  value={activeSystemFont}
+                  onChange={(val) => updateSetting('workbench.fontFamily', val)}
+                  options={osFontOptions}
+                  searchable
+                  searchPlaceholder={t('setting.fontFamily.searchPlaceholder')}
+                  emptyText={t('setting.fontFamily.empty')}
+                  maxListHeight={260}
+                  wrapperClassName="w-full"
+                />
+              </div>
+            )}
+
+            <div
+              className="px-3 py-2 rounded-md border border-[var(--wb-border)] bg-[var(--wb-bg)] text-xs text-[var(--wb-text)] truncate"
+              style={{ fontFamily: resolveFontFamilyCss(rawFont) }}
+            >
+              {t('setting.fontFamily.preview')}
+            </div>
           </div>
         );
       }
 
       case 'workbench.fontSize':
         return (
-          <select
-            value={settings['workbench.fontSize']}
-            onChange={(e) => updateSetting('workbench.fontSize', Number(e.target.value))}
-            className="w-40 px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-          >
-            {[13, 14, 15, 16].map((size) => (
-              <option key={size} value={size}>
-                {size}px
-              </option>
-            ))}
-          </select>
+          <OboxSelect
+            value={String(settings['workbench.fontSize'])}
+            onChange={(val) => updateSetting('workbench.fontSize', Number(val))}
+            options={[13, 14, 15, 16].map((size) => ({
+              value: String(size),
+              label: `${size}px`,
+            }))}
+            wrapperClassName="w-40"
+            className="font-mono"
+          />
         );
 
       case 'workbench.activityBar.tooltipDelay':
@@ -1338,13 +1442,21 @@ export default function SettingsView() {
               <span>{t(desc.descKey)}</span>
             </label>
             {needsRestart && (
-              <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-md border border-amber-500/35 bg-amber-500/10 text-amber-300 text-xs">
-                <span>{t('setting.hardwareAcceleration.restartNeeded')}</span>
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-[var(--wb-border-strong)] bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] text-xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-md bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] flex items-center justify-center shrink-0">
+                    <RotateCw className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="leading-relaxed">
+                    {t('setting.hardwareAcceleration.restartNeeded')}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => void restartApp()}
-                  className="px-2.5 py-1 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--wb-accent)] text-[var(--wb-accent-fg)] hover:bg-[var(--wb-accent-hover)] text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
+                  <RotateCw className="w-3.5 h-3.5" />
                   {t('setting.hardwareAcceleration.restartBtn')}
                 </button>
               </div>
@@ -1605,17 +1717,15 @@ export default function SettingsView() {
         );
       case 'select':
         return (
-          <select
+          <OboxSelect
             value={String(currentValue ?? '')}
-            onChange={(e) => updateSetting(schema.key, e.target.value)}
-            className="w-full max-w-sm px-3 py-1.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-          >
-            {(schema.options ?? []).map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {rt(opt.label)}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => updateSetting(schema.key, val)}
+            options={(schema.options ?? []).map((opt) => ({
+              value: opt.value,
+              label: rt(opt.label),
+            }))}
+            wrapperClassName="w-full max-w-sm"
+          />
         );
       default:
         if (schema.key === 'wordMemory.reminderTimes') {

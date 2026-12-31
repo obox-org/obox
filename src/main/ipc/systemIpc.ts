@@ -28,6 +28,7 @@ import {
   sftpStatPath,
   type SftpConnectionConfig,
 } from '../system/sftpService';
+import { listInstalledSystemFonts } from '../system/systemFonts';
 import { asRecord, type RegisterIpcDeps } from './types';
 
 function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
@@ -96,6 +97,9 @@ function registerDesktopSystemHandlers(deps: RegisterIpcDeps): void {
     if (!img || img.isEmpty()) return false;
     clipboard.writeImage(img);
     return true;
+  });
+  ipcMain.handle('env:list-system-fonts', async (_event, rawForceRefresh) => {
+    return listInstalledSystemFonts(rawForceRefresh === true);
   });
   ipcMain.handle('env:list-capture-sources', async (_event, rawOpts) => {
     if (!deps.desktopCapturer) {

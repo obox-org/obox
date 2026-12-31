@@ -20,14 +20,17 @@ import {
   X,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 /* -------------------------------------------------------------------------- */
 /*  OboxButton                                                                */
@@ -177,46 +180,444 @@ export function OboxSearchInput({
 }
 
 /* -------------------------------------------------------------------------- */
-/*  OboxSelect                                                                */
+/*  OboxSelect (Unified Connected Custom Dropdown)                            */
 /* -------------------------------------------------------------------------- */
 
 export interface OboxSelectOption {
   value: string;
   label: string;
+  description?: string;
+  fontFamily?: string;
   disabled?: boolean;
 }
 
-export interface OboxSelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'onChange'> {
+export interface OboxSelectProps {
+  id?: string;
+  name?: string;
   label?: string;
   options: OboxSelectOption[];
   value: string;
   onChange: (value: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  size?: 'sm' | 'md';
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  emptyText?: string;
+  maxListHeight?: number;
+  dropdownMinWidth?: number;
+  className?: string;
+  wrapperClassName?: string;
+  dropdownClassName?: string;
+  title?: string;
+  'aria-label'?: string;
+}
+
+interface DropdownLayout {
+  left: number;
+  top?: number;
+  bottom?: number;
+  width: number;
+  placement: 'down' | 'up';
+  maxHeight: number;
 }
 
 export function OboxSelect({
+  id,
   label,
   options,
   value,
   onChange,
+  placeholder,
+  disabled = false,
+  size = 'md',
+  searchable = false,
+  searchPlaceholder = '搜索选项...',
+  emptyText = '无匹配项',
+  maxListHeight = 256,
+  dropdownMinWidth,
   className = '',
-  ...rest
+  wrapperClassName = '',
+  dropdownClassName = '',
+  title,
+  'aria-label': ariaLabel,
 }: OboxSelectProps) {
-  return (
-    <label className="flex flex-col gap-1">
-      {label && <span className="text-[11px] font-medium text-[var(--wb-text-secondary)]">{label}</span>}
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={`h-8 px-2.5 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)] cursor-pointer ${className}`}
-        {...rest}
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [layout, setLayout] = useState<DropdownLayout | null>(null);
+
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const selectedOption = useMemo(
+    () => options.find((opt) => opt.value === value) ?? null,
+    [options, value],
+  );
+
+  const filteredOptions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(q) ||
+        opt.value.toLowerCase().includes(q) ||
+        (opt.description && opt.description.toLowerCase().includes(q)),
+    );
+  }, [options, search]);
+
+  const computeLayout = useCallback((): DropdownLayout | null => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof window === 'undefined') return null;
+    const rect = trigger.getBoundingClientRect();
+    const viewportH = window.innerHeight;
+    const viewportW = window.innerWidth;
+    const spaceBelow = viewportH - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const estimatedPanelH = Math.min(maxListHeight, Math.max(44, options.length * 32 + 12)) + (searchable ? 42 : 8);
+    const placement: 'down' | 'up' =
+      spaceBelow >= Math.min(estimatedPanelH, 160) || spaceBelow >= spaceAbove ? 'down' : 'up';
+    const availableSpace = placement === 'down' ? spaceBelow : spaceAbove;
+    const maxHeight = Math.max(96, Math.min(maxListHeight, availableSpace - (searchable ? 44 : 12)));
+    const panelWidth = Math.max(rect.width, dropdownMinWidth ?? 0);
+    const clampedLeft = Math.max(8, Math.min(rect.left, viewportW - panelWidth - 8));
+
+    if (placement === 'down') {
+      return {
+        left: clampedLeft,
+        top: rect.bottom - 1,
+        width: panelWidth,
+        placement: 'down',
+        maxHeight,
+      };
+    }
+    return {
+      left: clampedLeft,
+      bottom: viewportH - rect.top - 1,
+      width: panelWidth,
+      placement: 'up',
+      maxHeight,
+    };
+  }, [dropdownMinWidth, maxListHeight, options.length, searchable]);
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setSearch('');
+  }, []);
+
+  const handleSelect = useCallback(
+    (opt: OboxSelectOption) => {
+      if (opt.disabled) return;
+      onChange(opt.value);
+      closeMenu();
+      triggerRef.current?.focus();
+    },
+    [closeMenu, onChange],
+  );
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    setLayout(computeLayout());
+  }, [computeLayout, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const selectedIdx = filteredOptions.findIndex((o) => o.value === value && !o.disabled);
+    const firstEnabled = filteredOptions.findIndex((o) => !o.disabled);
+    setActiveIndex(selectedIdx >= 0 ? selectedIdx : firstEnabled);
+  }, [filteredOptions, open, value]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (searchable) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+    requestAnimationFrame(() => {
+      const list = listRef.current;
+      if (!list) return;
+      const selectedEl = list.querySelector<HTMLElement>('[data-selected="true"]');
+      if (selectedEl) {
+        selectedEl.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }, [open, searchable]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) {
+        return;
+      }
+      closeMenu();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenu();
+        triggerRef.current?.focus();
+        return;
+      }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setActiveIndex((prev) => {
+          if (filteredOptions.length === 0) return -1;
+          for (let step = 1; step <= filteredOptions.length; step += 1) {
+            const next = (prev + step + filteredOptions.length) % filteredOptions.length;
+            if (!filteredOptions[next]?.disabled) return next;
+          }
+          return prev;
+        });
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setActiveIndex((prev) => {
+          if (filteredOptions.length === 0) return -1;
+          for (let step = 1; step <= filteredOptions.length; step += 1) {
+            const next = (prev - step + filteredOptions.length) % filteredOptions.length;
+            if (!filteredOptions[next]?.disabled) return next;
+          }
+          return prev;
+        });
+        return;
+      }
+      if (event.key === 'Home') {
+        event.preventDefault();
+        const first = filteredOptions.findIndex((o) => !o.disabled);
+        if (first >= 0) setActiveIndex(first);
+        return;
+      }
+      if (event.key === 'End') {
+        event.preventDefault();
+        for (let idx = filteredOptions.length - 1; idx >= 0; idx -= 1) {
+          if (!filteredOptions[idx]?.disabled) {
+            setActiveIndex(idx);
+            break;
+          }
+        }
+        return;
+      }
+      if (event.key === 'Enter' && activeIndex >= 0 && activeIndex < filteredOptions.length) {
+        event.preventDefault();
+        const chosen = filteredOptions[activeIndex];
+        if (chosen && !chosen.disabled) {
+          handleSelect(chosen);
+        }
+      }
+    };
+
+    const handleViewportChange = (event: Event) => {
+      if (event.type === 'scroll' && panelRef.current && event.target instanceof Node) {
+        if (panelRef.current.contains(event.target)) return;
+      }
+      setLayout(computeLayout());
+    };
+
+    document.addEventListener('mousedown', handleOutsideMouseDown, true);
+    document.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideMouseDown, true);
+      document.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
+  }, [activeIndex, closeMenu, computeLayout, filteredOptions, handleSelect, open]);
+
+  const placement = layout?.placement ?? 'down';
+  const sizeCls =
+    size === 'sm'
+      ? 'h-7 px-2.5 text-[11px] gap-1.5'
+      : 'h-8 px-3 text-xs gap-2';
+
+  const triggerRadiusCls = !open
+    ? 'rounded-md'
+    : placement === 'down'
+      ? 'rounded-t-md rounded-b-none'
+      : 'rounded-b-md rounded-t-none';
+
+  const triggerEl = (
+    <button
+      ref={triggerRef}
+      id={id}
+      type="button"
+      role="combobox"
+      aria-expanded={open}
+      aria-haspopup="listbox"
+      aria-label={ariaLabel ?? label}
+      title={title ?? selectedOption?.label}
+      disabled={disabled}
+      onClick={() => {
+        if (disabled) return;
+        setOpen((prev) => !prev);
+      }}
+      onKeyDown={(e) => {
+        if (disabled) return;
+        if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === ' ')) {
+          e.preventDefault();
+          setOpen(true);
+        }
+      }}
+      className={`inline-flex items-center justify-between text-left border transition-colors outline-none select-none cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${sizeCls} ${triggerRadiusCls} ${
+        open
+          ? 'border-[var(--wb-accent)]/80 bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] relative z-20'
+          : 'border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] hover:bg-[var(--wb-surface-hover)]/55 text-[var(--wb-text)]'
+      } ${className}`}
+    >
+      <span
+        className={`truncate min-w-0 flex-1 ${
+          selectedOption ? 'text-[var(--wb-text)]' : 'text-[var(--wb-text-muted)]'
+        }`}
+        style={selectedOption?.fontFamily ? { fontFamily: selectedOption.fontFamily } : undefined}
       >
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value} disabled={opt.disabled}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
-    </label>
+        {selectedOption ? selectedOption.label : placeholder ?? ''}
+      </span>
+      <ChevronDown
+        className={`shrink-0 transition-transform duration-150 ${
+          size === 'sm' ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5'
+        } ${open ? 'rotate-180 text-[var(--wb-accent)]' : 'text-[var(--wb-text-muted)]'}`}
+      />
+    </button>
+  );
+
+  const panelNode =
+    open && layout && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            ref={panelRef}
+            role="listbox"
+            style={{
+              position: 'fixed',
+              left: `${layout.left}px`,
+              width: `${layout.width}px`,
+              ...(layout.placement === 'down'
+                ? { top: `${layout.top}px` }
+                : { bottom: `${layout.bottom}px` }),
+              zIndex: 9999,
+            }}
+            className={`overflow-hidden border border-[var(--wb-accent)]/80 bg-[var(--wb-surface-elevated)] text-[var(--wb-text)] shadow-[0_14px_28px_-8px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_36px_-10px_rgba(0,0,0,0.55)] ${
+              layout.placement === 'down'
+                ? 'rounded-b-md rounded-t-none border-t-0 obox-dropdown-panel-down'
+                : 'rounded-t-md rounded-b-none border-b-0 obox-dropdown-panel-up'
+            } ${dropdownClassName}`}
+          >
+            {layout.placement === 'down' && (
+              <div className="h-px mx-2 bg-[var(--wb-border)]/80" aria-hidden="true" />
+            )}
+
+            {searchable && (
+              <div className="p-1.5 border-b border-[var(--wb-border)]/80">
+                <div className="relative flex items-center">
+                  <Search className="w-3.5 h-3.5 text-[var(--wb-text-muted)] absolute left-2 pointer-events-none" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={searchPlaceholder}
+                    className="w-full h-7 pl-7 pr-6 rounded bg-[var(--wb-input-bg)] border border-[var(--wb-border)] focus:border-[var(--wb-accent)] text-[11px] text-[var(--wb-text)] placeholder:text-[var(--wb-text-muted)] outline-none"
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch('')}
+                      aria-label="Clear search"
+                      className="absolute right-1.5 p-0.5 text-[var(--wb-text-muted)] hover:text-[var(--wb-text)] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div
+              ref={listRef}
+              style={{ maxHeight: `${layout.maxHeight}px` }}
+              className="overflow-y-auto p-1 flex flex-col gap-0.5"
+            >
+              {filteredOptions.length === 0 ? (
+                <div className="px-2.5 py-3 text-center text-[11px] text-[var(--wb-text-muted)]">
+                  {emptyText}
+                </div>
+              ) : (
+                filteredOptions.map((opt, idx) => {
+                  const isSelected = opt.value === value;
+                  const isActive = idx === activeIndex;
+                  return (
+                    <button
+                      key={`${opt.value}-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      data-selected={isSelected ? 'true' : undefined}
+                      disabled={opt.disabled}
+                      onMouseEnter={() => !opt.disabled && setActiveIndex(idx)}
+                      onClick={() => handleSelect(opt)}
+                      className={`w-full px-2.5 py-1.5 rounded-[5px] text-left flex items-center justify-between gap-2 transition-colors outline-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        size === 'sm' ? 'text-[11px]' : 'text-xs'
+                      } ${
+                        isSelected
+                          ? 'bg-[var(--wb-accent-soft)] text-[var(--wb-text)] font-medium'
+                          : isActive
+                            ? 'bg-[var(--wb-surface-hover)] text-[var(--wb-text)]'
+                            : 'text-[var(--wb-text-secondary)] hover:bg-[var(--wb-surface-hover)] hover:text-[var(--wb-text)]'
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 flex flex-col">
+                        <span
+                          className="truncate leading-snug"
+                          style={opt.fontFamily ? { fontFamily: opt.fontFamily } : undefined}
+                        >
+                          {opt.label}
+                        </span>
+                        {opt.description && (
+                          <span className="text-[10.5px] text-[var(--wb-text-muted)] truncate leading-tight mt-0.5">
+                            {opt.description}
+                          </span>
+                        )}
+                      </span>
+                      {isSelected && (
+                        <Check className="w-3.5 h-3.5 text-[var(--wb-accent)] shrink-0" />
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {layout.placement === 'up' && (
+              <div className="h-px mx-2 bg-[var(--wb-border)]/80" aria-hidden="true" />
+            )}
+          </div>,
+          document.body,
+        )
+      : null;
+
+  if (!label) {
+    return (
+      <>
+        {triggerEl}
+        {panelNode}
+      </>
+    );
+  }
+
+  return (
+    <div className={`flex flex-col gap-1 ${wrapperClassName}`}>
+      <label htmlFor={id} className="text-[11px] font-medium text-[var(--wb-text-secondary)]">
+        {label}
+      </label>
+      {triggerEl}
+      {panelNode}
+    </div>
   );
 }
 

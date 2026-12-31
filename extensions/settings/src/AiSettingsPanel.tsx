@@ -9,7 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useState } from 'react';
-import { useWorkbench, type AiModelInfo, type AiProvider } from '@obox/api';
+import { OboxSelect, useWorkbench, type AiModelInfo, type AiProvider } from '@obox/api';
 
 const DEFAULT_BASE_URLS: Record<AiProvider, string> = {
   openai: 'https://api.openai.com/v1',
@@ -170,16 +170,17 @@ export function AiSettingsPanel() {
             <label className="text-xs font-medium text-[var(--wb-text)]">
               {t('settings.ai.provider')}
             </label>
-            <select
+            <OboxSelect
               value={provider}
-              onChange={(e) =>
-                handleProviderChange(e.target.value === 'anthropic' ? 'anthropic' : 'openai')
+              onChange={(val) =>
+                handleProviderChange(val === 'anthropic' ? 'anthropic' : 'openai')
               }
-              className="w-full px-3 py-2 text-xs rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-            >
-              <option value="openai">{t('settings.ai.providerOpenai')}</option>
-              <option value="anthropic">{t('settings.ai.providerAnthropic')}</option>
-            </select>
+              options={[
+                { value: 'openai', label: t('settings.ai.providerOpenai') },
+                { value: 'anthropic', label: t('settings.ai.providerAnthropic') },
+              ]}
+              wrapperClassName="w-full"
+            />
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -267,20 +268,20 @@ export function AiSettingsPanel() {
           )}
 
           {fetchedModels.length > 0 && (
-            <select
+            <OboxSelect
               value={fetchedModels.some((m) => m.id === model) ? model : ''}
-              onChange={(e) => {
-                if (e.target.value) updateSetting('ai.model', e.target.value);
+              onChange={(val) => {
+                if (val) updateSetting('ai.model', val);
               }}
-              className="w-full px-3 py-1.5 text-xs font-mono rounded-md border border-[var(--wb-border-strong)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none focus:border-[var(--wb-accent)]"
-            >
-              <option value="">-- {fetchedModels.length} models --</option>
-              {fetchedModels.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name && item.name !== item.id ? `${item.id} (${item.name})` : item.id}
-                </option>
-              ))}
-            </select>
+              placeholder={`-- ${fetchedModels.length} models --`}
+              options={fetchedModels.map((item) => ({
+                value: item.id,
+                label: item.name && item.name !== item.id ? `${item.id} (${item.name})` : item.id,
+              }))}
+              searchable
+              wrapperClassName="w-full"
+              className="font-mono"
+            />
           )}
         </div>
 

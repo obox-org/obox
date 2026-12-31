@@ -116,7 +116,7 @@ export interface NativeChildWindowOptions {
   themeId?: string;
   glassTint?: string;
   locale?: string;
-  fontFamily?: 'harmonyos' | 'system';
+  fontFamily?: string;
   fontSize?: number;
   iconDataUrl?: string;
 }
@@ -249,6 +249,7 @@ export interface OboxElectronAPI {
   readClipboardText: () => Promise<string>;
   writeClipboardText: (text: string) => Promise<void>;
   writeClipboardImage: (dataUrl: string) => Promise<boolean>;
+  listSystemFonts: (forceRefresh?: boolean) => Promise<SystemFontsListResponse>;
   listCaptureSources: (options?: {
     includeWindows?: boolean;
     thumbWidth?: number;
@@ -1258,6 +1259,13 @@ export interface WebServerSyncedState {
   commands?: WebServerCommandItem[];
   disabledExtensionIds?: string[];
   settings?: Record<string, unknown>;
+}
+
+export interface SystemFontsListResponse {
+  ok: boolean;
+  platform: string;
+  fonts: string[];
+  error?: string;
 }
 
 export interface CaptureSourceItem {

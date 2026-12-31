@@ -33,6 +33,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { RemoteFsEntry, SftpConnectionConfig } from '../../../preload/index.d';
 import type { RemoteOpenDialogOptions, RemoteOpenDialogResult } from '../api/types';
 import { useWorkbench } from '../core/ExtensionHost';
+import { OboxSelect } from './ui';
 
 interface RemoteFilePickerModalProps {
   options: RemoteOpenDialogOptions;
@@ -508,19 +509,21 @@ export function RemoteFilePickerModal({
               <label className="text-[11px] text-[var(--wb-text-muted)]">
                 {isZh ? '认证方式' : 'Auth'}
               </label>
-              <select
+              <OboxSelect
+                size="sm"
                 value={conn.authType ?? 'password'}
-                onChange={(e) =>
+                onChange={(val) =>
                   setConn((c) => ({
                     ...c,
-                    authType: e.target.value === 'privateKey' ? 'privateKey' : 'password',
+                    authType: val === 'privateKey' ? 'privateKey' : 'password',
                   }))
                 }
-                className="h-7 px-2 rounded-md border border-[var(--wb-border)] bg-[var(--wb-input-bg)] text-xs outline-none focus:border-[var(--wb-accent)]"
-              >
-                <option value="password">{isZh ? '密码认证' : 'Password'}</option>
-                <option value="privateKey">{isZh ? '私钥文件' : 'Private Key'}</option>
-              </select>
+                options={[
+                  { value: 'password', label: isZh ? '密码认证' : 'Password' },
+                  { value: 'privateKey', label: isZh ? '私钥文件' : 'Private Key' },
+                ]}
+                wrapperClassName="w-full"
+              />
             </div>
             <div className="col-span-2 flex items-end">
               <button
@@ -918,17 +921,16 @@ export function RemoteFilePickerModal({
               className="flex-1 h-7 px-2.5 rounded-md border border-[var(--wb-border)] bg-[var(--wb-input-bg)] text-xs font-mono text-[var(--wb-text)] outline-none"
             />
             {mode !== 'directory' && (
-              <select
-                value={activeFilterIdx}
-                onChange={(e) => setActiveFilterIdx(Number(e.target.value) || 0)}
-                className="w-44 h-7 px-2 rounded-md border border-[var(--wb-border)] bg-[var(--wb-input-bg)] text-xs outline-none"
-              >
-                {filters.map((f, idx) => (
-                  <option key={`${f.name}-${idx}`} value={idx}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
+              <OboxSelect
+                size="sm"
+                value={String(activeFilterIdx)}
+                onChange={(val) => setActiveFilterIdx(Number(val) || 0)}
+                options={filters.map((f, idx) => ({
+                  value: String(idx),
+                  label: f.name,
+                }))}
+                wrapperClassName="w-44 shrink-0"
+              />
             )}
           </div>
 

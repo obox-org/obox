@@ -218,6 +218,67 @@ function createWebSystemAndFsFallback() {
         return false;
       }
     },
+    listSystemFonts: async () => {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const isWin = /Windows/i.test(ua);
+      const isMac = /Macintosh|Mac OS X/i.test(ua);
+      const platform = isWin ? 'win32' : isMac ? 'darwin' : 'linux';
+      const candidates = isWin
+        ? [
+            'Microsoft YaHei UI',
+            'Microsoft YaHei',
+            'Segoe UI',
+            'Segoe UI Variable',
+            'DengXian',
+            'SimSun',
+            'SimHei',
+            'KaiTi',
+            'FangSong',
+            'Calibri',
+            'Consolas',
+            'Cascadia Mono',
+            'Arial',
+          ]
+        : isMac
+          ? [
+              'PingFang SC',
+              'Hiragino Sans GB',
+              'SF Pro Text',
+              'Helvetica Neue',
+              'Songti SC',
+              'Kaiti SC',
+              'STHeiti',
+              'Menlo',
+              'Monaco',
+              'Avenir Next',
+            ]
+          : [
+              'Noto Sans CJK SC',
+              'Noto Sans',
+              'Source Han Sans SC',
+              'WenQuanYi Micro Hei',
+              'Ubuntu',
+              'Cantarell',
+              'DejaVu Sans',
+              'Liberation Sans',
+              'Fira Sans',
+            ];
+      const detected = candidates.filter((fontName) => {
+        try {
+          if (typeof document !== 'undefined' && document.fonts?.check) {
+            return document.fonts.check(`12px "${fontName}"`);
+          }
+        } catch {
+          // Ignore check errors
+        }
+        return true;
+      });
+      return {
+        ok: true,
+        platform,
+        fonts: detected.length > 0 ? detected : candidates,
+      };
+    },
     listCaptureSources: async () => ({
       ok: false,
       sources: [],

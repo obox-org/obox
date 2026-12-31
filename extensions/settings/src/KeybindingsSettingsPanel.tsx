@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  OboxSelect,
   formatKeybindingParts,
   keyEventToAccelerator,
   useWorkbench,
@@ -70,7 +71,7 @@ function ConflictTooltipBadge({
         type="button"
         tabIndex={0}
         aria-label={t('settings.kb.conflictTitle')}
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/45 bg-amber-500/12 text-amber-400 text-[10px] font-medium cursor-help focus:outline-none focus:ring-1 focus:ring-amber-400"
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/45 bg-amber-500/12 text-amber-400 text-[10px] font-medium cursor-help outline-none"
       >
         <AlertTriangle className="w-3 h-3 shrink-0" />
         <span className="whitespace-nowrap">{t('settings.kb.conflictBadge')}</span>
@@ -406,24 +407,24 @@ export function KeybindingsSettingsPanel() {
 
                   {/* Scope Switcher */}
                   <div>
-                    <select
+                    <OboxSelect
                       aria-label={t('settings.kb.colScope')}
+                      size="sm"
                       value={kb.scope}
-                      onChange={(e) =>
-                        updateKeybindingScope(
-                          kb.id,
-                          e.target.value === 'global' ? 'global' : 'internal',
-                        )
+                      onChange={(val) =>
+                        updateKeybindingScope(kb.id, val === 'global' ? 'global' : 'internal')
                       }
-                      className={`w-full px-2 py-1 text-[11px] rounded border outline-none cursor-pointer transition-colors ${
+                      options={[
+                        { value: 'internal', label: t('settings.kb.scopeInternal') },
+                        { value: 'global', label: t('settings.kb.scopeGlobal') },
+                      ]}
+                      wrapperClassName="w-full"
+                      className={
                         kb.scope === 'global'
                           ? 'border-[var(--wb-accent)]/50 bg-[var(--wb-accent-soft)] text-[var(--wb-text)]'
                           : 'border-[var(--wb-border)] bg-[var(--wb-input-bg)] text-[var(--wb-text-secondary)]'
-                      }`}
-                    >
-                      <option value="internal">{t('settings.kb.scopeInternal')}</option>
-                      <option value="global">{t('settings.kb.scopeGlobal')}</option>
-                    </select>
+                      }
+                    />
                   </div>
 
                   {/* Source */}

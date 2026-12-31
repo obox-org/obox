@@ -1,3 +1,5 @@
+import { OBOX_WEB_COMPONENTS_BUNDLE } from './oboxWebComponents';
+
 /**
  * Shared sandbox bridge script injected into HTML and Vite-compiled extension micro-frontends.
  * Used by both:
@@ -687,8 +689,9 @@ export const SANDBOX_OBOX_SHIM = `<script>
 </script>`;
 
 export function injectOboxShim(html: string): string {
+  const injected = `${SANDBOX_OBOX_SHIM}${OBOX_WEB_COMPONENTS_BUNDLE}`;
   if (html.includes('</head>')) {
-    return html.replace('</head>', `${SANDBOX_OBOX_SHIM}</head>`);
+    return html.replace('</head>', `${injected}</head>`);
   }
-  return `${SANDBOX_OBOX_SHIM}${html}`;
+  return `${injected}${html}`;
 }

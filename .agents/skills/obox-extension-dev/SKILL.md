@@ -66,7 +66,7 @@ Use this skill when creating a new obox extension, adding commands/apps/search p
 - `views` — Embedded workbench views
 - `commands` — Command palette & programmatic commands
 - `statusBar` — Bottom status bar items
-- `apps` — Micro-frontend apps (recommended: Vite-compiled `entry: "dist/index.html"` built via `obox-frontend-design`; also supports standalone `entry: "ui/index.html"`). When compiled with Vite (`base: './'`), obox automatically serves all `dist/assets/*.js`, `*.css`, fonts, and images (while blocking `data/` and `storage/`), injects `window.obox`, and syncs `--wb-*` theme tokens and i18n in both Desktop and Web Portal modes.
+- `apps` — Micro-frontend apps (recommended: Vite-compiled `entry: "dist/index.html"` built via `obox-frontend-design`; also supports standalone `entry: "ui/index.html"`). When compiled with Vite (`base: './'`), obox automatically serves all `dist/assets/*.js`, `*.css`, fonts, and images (while blocking `data/` and `storage/`), injects `window.obox`, registers standard `<obox-*>` HTML Web Components (`window.oboxUI`), enforces global `outline: none`, and syncs `--wb-*` theme tokens, `--wb-font-family`, and i18n in both Desktop and Web Portal modes.
 - `themes` — Color themes (`ThemeContribution[]`)
 - `settings` — Declarative setting schemas surfaced automatically under Settings → Extensions → Your Extension
 - `searchProviders` — Unified search bar & Quick Launcher providers
@@ -133,9 +133,10 @@ Example: `obox://word-memory.chenzhi/study` or `obox://word-memory.chenzhi/lexic
 - **Arguments**: Query parameters are passed as the first argument object `{ ...params, __oboxProtocol: { url, extensionId, command, params } }` to the command handler.
 - **Live Micro-App Re-Focus**: When a command opens or focuses an already-open micro-app window (`obox.apps.open(appId)`), obox dispatches `{ type: 'obox:app-activated', appId }` to the micro-app iframe so the UI can immediately pull pending navigation state and switch tabs/views without reloading.
 
-### Sandboxed HTML & Vite Micro-Apps (`window.obox`)
-Inside `ui/index.html` or Vite-compiled `dist/index.html`, obox injects `window.obox` automatically. Supported namespaces include:
-`window.obox.commands`, `window.obox.permissions`, `window.obox.window` (including `showRemoteOpenDialog`, `showRemoteDirectoryDialog`, `customizeCurrentWindow`, `showNotification`, `closeNotification`, `onDidNotificationAction`, `onDidChangeTheme`), `window.obox.env`, `window.obox.db`, `window.obox.python`, `window.obox.net`, `window.obox.ai`, and `window.obox.workspace` (including `window.obox.workspace.fs.*` with `copy`/`move`).
+### Sandboxed HTML & Vite Micro-Apps (`window.obox` & `<obox-*>`)
+Inside `ui/index.html` or Vite-compiled `dist/index.html`, obox injects both `window.obox` and the built-in **Standard HTML Web Components (`window.oboxUI`)** automatically:
+- **RPC Bridge (`window.obox`)**: `window.obox.commands`, `window.obox.permissions`, `window.obox.window` (including `showRemoteOpenDialog`, `showRemoteDirectoryDialog`, `customizeCurrentWindow`, `showNotification`, `closeNotification`, `onDidNotificationAction`, `onDidChangeTheme`), `window.obox.env`, `window.obox.db`, `window.obox.python`, `window.obox.net`, `window.obox.ai`, and `window.obox.workspace` (including `window.obox.workspace.fs.*` with `copy`/`move`).
+- **Standard HTML Web Components (`<obox-*>`)**: Use `<obox-button>`, `<obox-input>`, `<obox-select>`, `<obox-switch>`, `<obox-card>`, `<obox-badge>`, `<obox-alert>`, `<obox-tabs>`, `<obox-tab>`, and `<obox-divider>` directly in plain HTML, React, Vue 3, or Svelte with zero imports — they automatically inherit live `--wb-*` theme tokens, `--wb-font-family`, `--wb-font-size`, and `outline: none` (see `obox-frontend-design` / `/DESIGN.md` §6.1).
 Micro-apps also receive `window.addEventListener('message', ...)` events for `obox:theme`, `obox:i18n`, and `obox:app-activated`. Reference demo repo: `https://github.com/obox-org/remote-sftp-picker`.
 
 ## 5. Packaging as `.oix`

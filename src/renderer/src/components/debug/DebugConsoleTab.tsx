@@ -1,5 +1,6 @@
 import { Terminal, Trash2 } from 'lucide-react';
 import type { DebugCommandEvalResult, DebugLogEntry, DebugLogLevel } from '../../api/types';
+import { OboxSelect } from '../ui';
 import { VirtualList } from '../VirtualList';
 
 const LEVEL_STYLES: Record<DebugLogLevel, string> = {
@@ -82,18 +83,20 @@ export function DebugConsoleTab({
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       <div className="px-3.5 py-1.5 border-b border-[var(--wb-border)] flex items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-2">
-          <select
+          <OboxSelect
+            size="sm"
             value={levelFilter}
-            onChange={(e) => onLevelFilterChange(e.target.value as DebugLogLevel | 'all')}
-            className="px-2 py-0.5 rounded border border-[var(--wb-border)] bg-[var(--wb-input-bg)] text-[var(--wb-text)] outline-none"
-          >
-            <option value="all">{isZh ? '全部级别' : 'All levels'}</option>
-            <option value="info">info</option>
-            <option value="warn">warn</option>
-            <option value="error">error</option>
-            <option value="debug">debug</option>
-            <option value="trace">trace</option>
-          </select>
+            onChange={(val) => onLevelFilterChange(val as DebugLogLevel | 'all')}
+            options={[
+              { value: 'all', label: isZh ? '全部级别' : 'All levels' },
+              { value: 'info', label: 'info' },
+              { value: 'warn', label: 'warn' },
+              { value: 'error', label: 'error' },
+              { value: 'debug', label: 'debug' },
+              { value: 'trace', label: 'trace' },
+            ]}
+            wrapperClassName="w-28"
+          />
           <label className="inline-flex items-center gap-1.5 text-[var(--wb-text-secondary)] cursor-pointer select-none">
             <input
               type="checkbox"

@@ -380,7 +380,7 @@ export interface ExtensionRecord {
 
 export type WindowCloseAction = 'tray' | 'quit';
 
-export type FontFamilyPreset = 'harmonyos' | 'system';
+export type FontFamilyPreset = 'harmonyos' | 'system' | (string & {});
 
 export interface WorkbenchSettings {
   'workbench.locale': LocaleCode;

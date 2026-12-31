@@ -19,24 +19,28 @@ Use this skill alongside `obox-frontend-design` whenever styling React views or 
    - Accent: `var(--wb-accent)`, `var(--wb-accent-hover)`, `var(--wb-accent-fg)`, `var(--wb-accent-soft)`
    - Inputs: `var(--wb-input-bg)`
 2. **Typography & Tabular Data**:
-   - UI sans: `'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`
-   - Numeric / code / timestamps / paths: `'JetBrains Mono', monospace` with `font-variant-numeric: tabular-nums`
-3. **Zero-Pill Discipline**:
+   - UI sans: inherit `var(--wb-font-family)` (defaults to bundled HarmonyOS Sans, or any installed font on the user's current OS).
+   - Numeric / code / timestamps / paths: `'JetBrains Mono', monospace` with `font-variant-numeric: tabular-nums`.
+3. **Zero Focus Outlines & Calm Action Banners**:
+   - ALL buttons, inputs, and interactive controls MUST set `outline: none` (never allow browser orange/yellow focus outlines).
+   - NEVER use orange/amber-filled buttons with black text (`bg-amber-500 text-neutral-950`); use `--wb-surface-elevated` banners with `--wb-accent` / `--wb-accent-fg` CTAs.
+   - Prefer `OboxSelect` (`@obox/api`) or the built-in `<obox-select>` Web Component over raw native `<select>`.
+4. **Zero-Pill Discipline**:
    - Do NOT wrap every tag, category, version, or status label in rounded pill badges.
-   - Use plain inline metadata separated by `·` in `--wb-text-muted`, reserving subtle rectangular status indicators (`rounded px-2 py-0.5 border`) for genuinely actionable state (e.g. `Running`, `Error`, `Connected`).
-4. **Single-Elevation Depth**:
+   - Use plain inline metadata separated by `·` in `--wb-text-muted`, reserving subtle rectangular status indicators (`rounded px-2 py-0.5 border` or `<obox-badge>`) for genuinely actionable state (e.g. `Running`, `Error`, `Connected`).
+5. **Single-Elevation Depth**:
    - Use crisp `1px solid var(--wb-border)` boundaries and `divide-y divide-[var(--wb-border)]`.
    - Never nest bordered cards inside bordered cards.
-5. **No Native Browser Dialogs**:
+6. **No Native Browser Dialogs**:
    - Never call `window.alert()`, `window.confirm()`, `window.prompt()`, or `window.open()`.
 
-## 2. Sandboxed HTML Micro-App Starter Template
+## 2. Built-in `<obox-*>` Standard HTML Web Components & Starter Template
 
-Copy this baseline into `ui/index.html` to guarantee automatic Dark, Light, and iOS 27 Liquid Glass theme adaptation plus i18n sync:
+For standalone `ui/index.html` micro-apps (and Vite React/Vue/Svelte apps), obox automatically injects **standard HTML Web Components** (`<obox-button>`, `<obox-input>`, `<obox-select>`, `<obox-switch>`, `<obox-card>`, `<obox-badge>`, `<obox-alert>`, `<obox-tabs>`, `<obox-tab>`, `<obox-divider>`) together with `window.obox` and live `--wb-*` theme & `--wb-font-family` sync. Zero imports or external CSS required:
 
 ```html
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -47,46 +51,43 @@ Copy this baseline into `ui/index.html` to guarantee automatic Dark, Light, and 
       --wb-text: #eef1f6; --wb-text-secondary: #a8b0be; --wb-text-muted: #727b8a;
       --wb-accent: #3b82f6; --wb-accent-hover: #2563eb; --wb-accent-fg: #ffffff;
       --wb-accent-soft: rgba(59, 130, 246, 0.15); --wb-input-bg: #111418;
-      --wb-glass-blur: 24px; --wb-glass-saturate: 185%;
+      --wb-font-family: 'HarmonyOS Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --wb-font-size: 14px;
     }
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; outline: none !important; }
     html, body {
       margin: 0; height: 100%; background: var(--wb-bg); color: var(--wb-text);
-      font: 13px/1.5 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-family: var(--wb-font-family); font-size: var(--wb-font-size); line-height: 1.5;
     }
-    .panel {
-      background: var(--wb-surface); border: 1px solid var(--wb-border); border-radius: 8px;
-    }
-    :root[data-theme-glass="true"] .panel {
-      backdrop-filter: blur(var(--wb-glass-blur)) saturate(var(--wb-glass-saturate));
-      -webkit-backdrop-filter: blur(var(--wb-glass-blur)) saturate(var(--wb-glass-saturate));
-      box-shadow: inset 0 1px 0 var(--wb-glass-specular, rgba(255,255,255,0.22));
-    }
+    main { height: 100%; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
     .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>
-  <main id="app" style="height:100%;display:flex;flex-direction:column;"></main>
+  <main>
+    <obox-card title="My Utility" subtitle="Auto-themed with Dark / Light / Liquid Glass">
+      <obox-button slot="actions" variant="primary" id="runBtn">Run</obox-button>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <obox-tabs id="modeTabs" value="fast">
+          <obox-tab value="fast">Fast</obox-tab>
+          <obox-tab value="deep">Deep</obox-tab>
+        </obox-tabs>
+        <obox-input id="queryInput" label="Target" placeholder="Enter value..."></obox-input>
+        <obox-select id="fmtSelect" label="Format" value="json" searchable>
+          <option value="json">JSON</option>
+          <option value="yaml">YAML</option>
+        </obox-select>
+        <obox-switch id="autoSwitch" checked label="Auto-save results"></obox-switch>
+      </div>
+    </obox-card>
+  </main>
   <script>
-    window.addEventListener('message', (e) => {
-      const m = e.data;
-      if (!m || m.type !== 'obox:theme') return;
-      const r = document.documentElement;
-      r.classList.toggle('dark', m.themeType === 'dark');
-      r.dataset.themeGlass = m.glass ? 'true' : 'false';
-      const keys = {
-        bg: '--wb-bg', surface: '--wb-surface', surfaceElevated: '--wb-surface-elevated',
-        surfaceHover: '--wb-surface-hover', border: '--wb-border', borderStrong: '--wb-border-strong',
-        text: '--wb-text', textSecondary: '--wb-text-secondary', textMuted: '--wb-text-muted',
-        accent: '--wb-accent', accentHover: '--wb-accent-hover', accentFg: '--wb-accent-fg',
-        accentSoft: '--wb-accent-soft', inputBg: '--wb-input-bg',
-        glassBlur: '--wb-glass-blur', glassSaturate: '--wb-glass-saturate',
-        glassSpecular: '--wb-glass-specular',
-      };
-      if (m.tokens) {
-        for (const [k, cssVar] of Object.entries(keys)) {
-          if (m.tokens[k]) r.style.setProperty(cssVar, m.tokens[k]);
-        }
+    document.getElementById('fmtSelect').addEventListener('change', (e) => {
+      console.log('Selected format:', e.detail.value);
+    });
+    document.getElementById('runBtn').addEventListener('click', async () => {
+      if (window.obox?.commands) {
+        await window.obox.commands.executeCommand('myTool.run', document.getElementById('queryInput').value);
       }
     });
   </script>
