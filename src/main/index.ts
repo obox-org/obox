@@ -30,6 +30,7 @@ import {
   updateInternalHostBridgeOptions,
 } from './system/internalBridge';
 import { createNodeExtensionSandbox } from './sandbox/nodeExtensionSandbox';
+import { cleanupCompletedUpdateInstallers } from './system/appUpdater';
 import { createExtensionFsGuard } from './system/fsGuard';
 import { resolveOboxHomeDir } from './system/oboxHome';
 import { createPermissionManager } from './system/permissionManager';
@@ -1778,7 +1779,12 @@ export async function bootstrapOboxMain(): Promise<void> {
     if (!isQuitting && !activeWatcher) {
       watchExtensionsDir(activeUserExtensionsDir);
     }
-  }, 600);
+    if (!isQuitting) {
+      void cleanupCompletedUpdateInstallers(activeOboxHomeDir, activeUserExtensionsDir).catch(
+        () => {},
+      );
+    }
+  }, 1500);
   if (typeof (deferredWatcherTimer as { unref?: () => void }).unref === 'function') {
     (deferredWatcherTimer as { unref: () => void }).unref();
   }

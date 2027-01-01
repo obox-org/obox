@@ -291,6 +291,9 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
       ? await deps.nativeExtManager.releaseForOverwrite(targetExtId).catch(() => false)
       : false;
     const result = await installOixFileFromDiskAsync(deps.getUserExtensionsDir(), resolvedFile);
+    if (result.ok) {
+      await fs.promises.unlink(resolvedFile).catch(() => {});
+    }
     return finalizeOixResult(result, wasReleased);
   });
 

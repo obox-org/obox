@@ -29,6 +29,15 @@ const ALLOWED_INSTALLER_EXTS = new Set([
   '.zip',
 ]);
 
+const PENDING_CLEANUP_MANIFEST = '.pending-cleanup.json';
+const MAX_PENDING_CLEANUP_ENTRIES = 32;
+const STALE_PART_MAX_AGE_MS = 60 * 60 * 1000;
+
+interface PendingCleanupEntry {
+  filePath: string;
+  launchedAt: number;
+}
+
 export interface AppRuntimeUpdateInfo {
   appVersion: string;
   platform: string;
@@ -178,6 +187,178 @@ function isConfinedUpdateOrStorageFile(
   };
 }
 
+function getPendingCleanupManifestPath(oboxHomeDir: string): string {
+  return path.join(getUpdatesStagingDir(oboxHomeDir), PENDING_CLEANUP_MANIFEST);
+}
+
+function readPendingCleanupEntries(oboxHomeDir: string): PendingCleanupEntry[] {
+  const manifestPath = getPendingCleanupManifestPath(oboxHomeDir);
+  try {
+    if (!fs.existsSync(manifestPath)) return [];
+    const raw = fs.readFileSync(manifestPath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is PendingCleanupEntry =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as PendingCleanupEntry).filePath === 'string' &&
+          (item as PendingCleanupEntry).filePath.trim().length > 0,
+      )
+      .slice(-MAX_PENDING_CLEANUP_ENTRIES);
+  } catch {
+    return [];
+  }
+}
+
+function writePendingCleanupEntries(oboxHomeDir: string, entries: PendingCleanupEntry[]): void {
+  const manifestPath = getPendingCleanupManifestPath(oboxHomeDir);
+  try {
+    if (entries.length === 0) {
+      if (fs.existsSync(manifestPath)) {
+        fs.unlinkSync(manifestPath);
+      }
+      return;
+    }
+    fs.writeFileSync(
+      manifestPath,
+      JSON.stringify(entries.slice(-MAX_PENDING_CLEANUP_ENTRIES), null, 2),
+      'utf-8',
+    );
+  } catch {
+    // Best-effort cleanup tracking
+  }
+}
+
+function recordPendingInstallerCleanup(oboxHomeDir: string, filePath: string): void {
+  const normalized = path.resolve(filePath);
+  const existing = readPendingCleanupEntries(oboxHomeDir).filter(
+    (entry) =>
+      (process.platform === 'win32'
+        ? entry.filePath.toLowerCase() !== normalized.toLowerCase()
+        : entry.filePath !== normalized),
+  );
+  existing.push({ filePath: normalized, launchedAt: Date.now() });
+  writePendingCleanupEntries(oboxHomeDir, existing);
+}
+
+function removePendingInstallerCleanup(oboxHomeDir: string, filePath: string): void {
+  const normalized = path.resolve(filePath);
+  const remaining = readPendingCleanupEntries(oboxHomeDir).filter(
+    (entry) =>
+      (process.platform === 'win32'
+        ? entry.filePath.toLowerCase() !== normalized.toLowerCase()
+        : entry.filePath !== normalized),
+  );
+  writePendingCleanupEntries(oboxHomeDir, remaining);
+}
+
+async function safeUnlinkConfinedInstaller(
+  rawFilePath: string,
+  oboxHomeDir: string,
+  userExtensionsDir: string,
+): Promise<'deleted' | 'missing' | 'busy' | 'blocked'> {
+  const trimmed = String(rawFilePath || '').trim();
+  if (!trimmed) return 'missing';
+
+  let realTarget: string;
+  try {
+    realTarget = fs.realpathSync(path.resolve(trimmed));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') return 'missing';
+    return 'blocked';
+  }
+
+  const confinement = isConfinedUpdateOrStorageFile(realTarget, oboxHomeDir, userExtensionsDir);
+  if (!confinement.ok || !confinement.resolvedPath) {
+    return 'blocked';
+  }
+
+  const fileName = path.basename(confinement.resolvedPath);
+  if (!isAllowedInstallerFileName(fileName)) {
+    return 'blocked';
+  }
+
+  try {
+    await fs.promises.unlink(confinement.resolvedPath);
+    return 'deleted';
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') return 'missing';
+    return 'busy';
+  }
+}
+
+/**
+ * Deletes update installer packages that were previously launched for installation,
+ * plus any stale `.part` temporary files left behind in `<oboxHome>/updates/`.
+ * If a file is still briefly locked by an exiting installer (common on Windows),
+ * retries with short backoff without blocking app startup.
+ */
+export async function cleanupCompletedUpdateInstallers(
+  oboxHomeDir: string,
+  userExtensionsDir: string,
+  retryAttempt = 0,
+): Promise<{ deletedCount: number; remainingCount: number }> {
+  let deletedCount = 0;
+  const pending = readPendingCleanupEntries(oboxHomeDir);
+  const stillBusy: PendingCleanupEntry[] = [];
+
+  for (const entry of pending) {
+    const outcome = await safeUnlinkConfinedInstaller(
+      entry.filePath,
+      oboxHomeDir,
+      userExtensionsDir,
+    );
+    if (outcome === 'deleted') {
+      deletedCount += 1;
+    } else if (outcome === 'busy') {
+      stillBusy.push(entry);
+    }
+    // 'missing' or 'blocked' entries are dropped from the queue
+  }
+
+  writePendingCleanupEntries(oboxHomeDir, stillBusy);
+
+  // Sweep stale incomplete `.part` files inside `<oboxHome>/updates/`
+  try {
+    const updatesDir = getUpdatesStagingDir(oboxHomeDir);
+    const now = Date.now();
+    const items = await fs.promises.readdir(updatesDir, { withFileTypes: true });
+    for (const item of items) {
+      if (!item.isFile() || !item.name.endsWith('.part')) continue;
+      const fullPath = path.join(updatesDir, item.name);
+      try {
+        const st = await fs.promises.stat(fullPath);
+        if (now - st.mtimeMs >= STALE_PART_MAX_AGE_MS) {
+          await fs.promises.unlink(fullPath);
+        }
+      } catch {
+        // ignore individual temp cleanup errors
+      }
+    }
+  } catch {
+    // ignore staging directory sweep errors
+  }
+
+  // Retry briefly if Windows installer still holds a handle on the executable right after launching obox
+  if (stillBusy.length > 0 && retryAttempt < 3) {
+    const delayMs = retryAttempt === 0 ? 5_000 : retryAttempt === 1 ? 15_000 : 30_000;
+    const timer = setTimeout(() => {
+      void cleanupCompletedUpdateInstallers(oboxHomeDir, userExtensionsDir, retryAttempt + 1).catch(
+        () => {},
+      );
+    }, delayMs);
+    if (typeof (timer as { unref?: () => void }).unref === 'function') {
+      (timer as { unref: () => void }).unref();
+    }
+  }
+
+  return { deletedCount, remainingCount: stillBusy.length };
+}
+
 export function getAppUpdateRuntimeInfo(
   app: ElectronModule['app'] | undefined,
   oboxHomeDir: string,
@@ -306,6 +487,9 @@ export async function installDownloadedUpdate(
       ? options.expectedSha256.trim().toLowerCase()
       : '';
   if (expected && expected !== actualSha256.toLowerCase()) {
+    await safeUnlinkConfinedInstaller(resolvedPath, deps.oboxHomeDir, deps.userExtensionsDir).catch(
+      () => {},
+    );
     return {
       ok: false,
       launched: false,
@@ -320,6 +504,18 @@ export async function installDownloadedUpdate(
   let launched = false;
   let launchErr = '';
 
+  const attachChildExitCleanup = (child: ReturnType<typeof spawn>) => {
+    child.once('exit', () => {
+      void safeUnlinkConfinedInstaller(resolvedPath, deps.oboxHomeDir, deps.userExtensionsDir)
+        .then((outcome) => {
+          if (outcome === 'deleted' || outcome === 'missing') {
+            removePendingInstallerCleanup(deps.oboxHomeDir, resolvedPath);
+          }
+        })
+        .catch(() => {});
+    });
+  };
+
   try {
     if (process.platform === 'win32' && ext === '.exe') {
       const child = spawn(resolvedPath, [], {
@@ -328,6 +524,7 @@ export async function installDownloadedUpdate(
         shell: false,
         windowsHide: false,
       });
+      attachChildExitCleanup(child);
       child.unref();
       launched = true;
     } else if (process.platform === 'linux' && ext === '.appimage') {
@@ -337,6 +534,7 @@ export async function installDownloadedUpdate(
         stdio: 'ignore',
         shell: false,
       });
+      attachChildExitCleanup(child);
       child.unref();
       launched = true;
     } else {
@@ -362,6 +560,9 @@ export async function installDownloadedUpdate(
     };
   }
 
+  // Record installer for automatic deletion once installation completes (and on next obox launch)
+  recordPendingInstallerCleanup(deps.oboxHomeDir, resolvedPath);
+
   const shouldQuit =
     options.quitAfterLaunch !== false &&
     (ext === '.exe' || ext === '.msi' || ext === '.appimage');
@@ -383,7 +584,7 @@ export async function installDownloadedUpdate(
     verified: expected ? true : undefined,
     willQuit: shouldQuit,
     message: shouldQuit
-      ? 'Installer launched; obox will close to complete the update.'
-      : 'Installer opened.',
+      ? 'Installer launched; obox will close and automatically remove the installer after installation completes.'
+      : 'Installer opened; the package will be automatically cleaned up after installation.',
   };
 }
