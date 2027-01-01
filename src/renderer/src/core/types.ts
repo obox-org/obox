@@ -395,6 +395,10 @@ export interface AppUpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
   hasUpdate: boolean;
+  versionIsNewer?: boolean;
+  noCompatibleAsset?: boolean;
+  platform?: string;
+  arch?: string;
   releaseName?: string;
   releaseNotes?: string;
   publishedAt?: string;

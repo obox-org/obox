@@ -35,6 +35,7 @@ export function UpdateSettingsPanel() {
     updateSetting,
     registeredUpdateProviders,
     extensionSettingSchemas,
+    openUpdatePrompt,
     oboxApi,
     setActiveView,
     notify,
@@ -132,7 +133,18 @@ export function UpdateSettingsPanel() {
       setSelectedAssetName(res.recommendedAsset?.name ?? res.assets?.[0]?.name ?? '');
       if (!res.ok) {
         setActionError(res.error || 'Check for updates failed');
-      } else if (!res.hasUpdate) {
+      } else if (res.hasUpdate && res.recommendedAsset) {
+        openUpdatePrompt(res, effectiveProviderId, res.recommendedAsset);
+      } else if (res.noCompatibleAsset) {
+        notify(
+          t('settings.updates.noMatchingArch', {
+            latest: res.latestVersion,
+            platform: res.platform || appInfo?.platform || '',
+            arch: res.arch || appInfo?.arch || '',
+          }),
+          'warning',
+        );
+      } else {
         notify(t('settings.updates.upToDate', { version: res.currentVersion }), 'success');
       }
     } catch (err) {
@@ -476,7 +488,17 @@ export function UpdateSettingsPanel() {
               )}
             </div>
 
-            {availableAssets.length > 0 && (
+            {checkResult.noCompatibleAsset && (
+              <obox-alert tone="warning">
+                {t('settings.updates.noMatchingArch', {
+                  latest: checkResult.latestVersion,
+                  platform: checkResult.platform || appInfo?.platform || '',
+                  arch: checkResult.arch || appInfo?.arch || '',
+                })}
+              </obox-alert>
+            )}
+
+            {checkResult.hasUpdate && availableAssets.length > 0 && (
               <div className="flex flex-col gap-2 pt-2 border-t border-[var(--wb-border)]">
                 <div className="text-xs font-medium text-[var(--wb-text)]">
                   {t('settings.updates.assetLabel')}
@@ -510,7 +532,11 @@ export function UpdateSettingsPanel() {
                     size="sm"
                     loading={downloading || installing}
                     disabled={downloading || installing || !selectedAsset}
-                    onClick={() => void handleDownloadAndMaybeInstall(true)}
+                    onClick={() => {
+                      if (checkResult && selectedAsset) {
+                        openUpdatePrompt(checkResult, effectiveProviderId, selectedAsset);
+                      }
+                    }}
                   >
                     {!(downloading || installing) && <Download className="w-3.5 h-3.5" />}
                     {installing

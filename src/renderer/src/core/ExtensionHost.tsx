@@ -126,6 +126,17 @@ export interface WorkbenchContextValue {
   registeredSearchProviders: SearchProviderContribution[];
   registeredMarketplaceProviders: MarketplaceProviderContribution[];
   registeredUpdateProviders: UpdateProviderContribution[];
+  pendingUpdatePrompt: {
+    checkResult: import('./types').AppUpdateCheckResult;
+    providerId: string;
+    asset?: import('./types').AppUpdateAsset;
+  } | null;
+  openUpdatePrompt: (
+    checkResult: import('./types').AppUpdateCheckResult,
+    providerId: string,
+    asset?: import('./types').AppUpdateAsset,
+  ) => void;
+  dismissUpdatePrompt: () => void;
   resolvedKeybindings: ResolvedKeybinding[];
   updateKeybinding: (id: string, key: string, scope?: KeybindingScope) => void;
   updateKeybindingScope: (id: string, scope: KeybindingScope) => void;
@@ -910,29 +921,52 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     return [...oboxApi.updater.getProviders()];
   }, [contributions.manifestUpdateProviders, oboxApi, runtimeUpdaterVersion]);
 
+  const [pendingUpdatePrompt, setPendingUpdatePrompt] = useState<{
+    checkResult: import('./types').AppUpdateCheckResult;
+    providerId: string;
+    asset?: import('./types').AppUpdateAsset;
+  } | null>(null);
+
+  const openUpdatePrompt = useCallback(
+    (
+      checkResult: import('./types').AppUpdateCheckResult,
+      providerId: string,
+      asset?: import('./types').AppUpdateAsset,
+    ) => {
+      setPendingUpdatePrompt({ checkResult, providerId, asset });
+    },
+    [],
+  );
+
+  const dismissUpdatePrompt = useCallback(() => {
+    setPendingUpdatePrompt(null);
+  }, []);
+
   const autoUpdateCheckedRef = useRef(false);
   useEffect(() => {
     if (!isMainWorkbenchWindow || autoUpdateCheckedRef.current) return;
     if (!settingsState.settings['updater.autoCheck']) return;
-    const providerId = String(settingsState.settings['updater.providerId'] ?? '').trim();
-    if (!providerId) return;
-    const hasProvider = registeredUpdateProviders.some(
-      (p) => p.id === providerId || p.extensionId === providerId,
-    );
-    if (!hasProvider) return;
+    const configuredId = String(settingsState.settings['updater.providerId'] ?? '').trim();
+    const matchedProvider =
+      (configuredId &&
+        registeredUpdateProviders.find(
+          (p) => p.id === configuredId || p.extensionId === configuredId,
+        )) ||
+      (!configuredId && registeredUpdateProviders.length === 1
+        ? registeredUpdateProviders[0]
+        : undefined);
+    if (!matchedProvider) return;
+    const providerId = matchedProvider.id;
     autoUpdateCheckedRef.current = true;
     const timer = setTimeout(() => {
       void oboxApi.updater
         .checkForUpdates(providerId)
         .then((res) => {
-          if (res.ok && res.hasUpdate) {
-            void oboxApi.window.showNotification({
-              title: 'obox',
-              body: settingsState.t('settings.updates.newVersion', {
-                latest: res.latestVersion,
-                current: res.currentVersion,
-              }),
-              tone: 'info',
+          if (res.ok && res.hasUpdate && res.recommendedAsset) {
+            setPendingUpdatePrompt({
+              checkResult: res,
+              providerId,
+              asset: res.recommendedAsset,
             });
           }
         })
@@ -945,7 +979,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     registeredUpdateProviders,
     settingsState.settings['updater.autoCheck'],
     settingsState.settings['updater.providerId'],
-    settingsState.t,
   ]);
 
   useEffect(() => {
@@ -1092,6 +1125,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     registeredSearchProviders,
     registeredMarketplaceProviders,
     registeredUpdateProviders,
+    pendingUpdatePrompt,
+    openUpdatePrompt,
+    dismissUpdatePrompt,
     ...keybindingsState,
     registeredTrayMenuItems: trayMenuState.registeredTrayMenuItems,
     activeTheme,

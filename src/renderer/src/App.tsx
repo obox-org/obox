@@ -33,6 +33,9 @@ const TrayContextMenuWindow = lazy(() =>
 const WindowManager = lazy(() =>
   import('./components/WindowManager').then((m) => ({ default: m.WindowManager })),
 );
+const UpdateConfirmModal = lazy(() =>
+  import('./components/UpdateConfirmModal').then((m) => ({ default: m.UpdateConfirmModal })),
+);
 import { SandboxMicroApp } from './components/SandboxMicroApp';
 import { StatusBar } from './components/StatusBar';
 import { TitleBar } from './components/TitleBar';
@@ -506,6 +509,11 @@ function OboxWorkbenchShell() {
           <OboxApiOverlays />
         </Suspense>
       )}
+
+      {/* App Update Confirmation Modal */}
+      <Suspense fallback={null}>
+        <UpdateConfirmModal />
+      </Suspense>
 
       {/* Workbench Toasts & Actionable Notifications (`obox.window.show*Message`) */}
       {toasts.length > 0 && (
