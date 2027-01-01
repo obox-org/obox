@@ -457,6 +457,29 @@ function createWebExtensionsFallback() {
         i18nFiles: pkg.i18nFiles,
       };
     },
+    installOixFromPath: async () => ({
+      ok: false,
+      error: 'Installing .oix from a disk path requires the Electron desktop obox runtime.',
+    }),
+    readExtensionReadme: async (
+      target: string | { extensionId?: string; folderName?: string },
+    ) => {
+      const q = typeof target === 'string' ? { extensionId: target, folderName: target } : target;
+      const folder = (q.folderName || q.extensionId || '').replace(/\.obox$/i, '').replace(/[^a-zA-Z0-9._-]/g, '');
+      if (!folder) return { ok: true, found: false, content: '' };
+      try {
+        const res = await fetch(`/extensions/${encodeURIComponent(folder)}/README.md`);
+        if (res.ok) {
+          const text = await res.text();
+          if (text && !text.trim().startsWith('<!doctype') && !text.trim().startsWith('<html')) {
+            return { ok: true, found: true, content: text };
+          }
+        }
+      } catch {
+        // ignore in web preview
+      }
+      return { ok: true, found: false, content: '' };
+    },
     uninstallUserExtension: async (
       payload: string | { folderName: string; extensionId?: string; appIds?: string[] },
     ) => {
@@ -745,6 +768,38 @@ function createWebNetAndAiFallback() {
         };
       }
     },
+    netDownloadFile: async (url: string, destPath: string) => ({
+      ok: false,
+      status: 0,
+      url,
+      filePath: destPath,
+      fileName: destPath.split(/[\\/]/).pop() || '',
+      size: 0,
+      proxied: false,
+      error: 'Streaming file download requires the Electron desktop obox runtime.',
+    }),
+    onNetDownloadProgress: () => () => {},
+    updaterGetAppInfo: async () => ({
+      appVersion: '1.0.0',
+      platform: 'web',
+      arch: 'x64',
+      isPackaged: false,
+      updatesDir: '~/obox/updates',
+    }),
+    updaterDownloadToStaging: async (opts: { url: string; fileName: string }) => ({
+      ok: false,
+      filePath: '',
+      fileName: opts?.fileName || '',
+      size: 0,
+      error: 'Downloading desktop updates requires the Electron desktop obox runtime.',
+    }),
+    updaterInstallDownloaded: async (opts: { filePath: string }) => ({
+      ok: false,
+      launched: false,
+      filePath: opts?.filePath || '',
+      error: 'Installing desktop updates requires the Electron desktop obox runtime.',
+    }),
+    onUpdaterDownloadProgress: () => () => {},
     setAiConfig: async (patch: Partial<AiConfig>) => {
       aiConfig = { ...aiConfig, ...patch };
       return toPublicAi();

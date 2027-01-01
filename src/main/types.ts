@@ -99,6 +99,7 @@ export interface ElectronDisplayInfo {
 export interface ElectronModule {
   app: {
     isPackaged: boolean;
+    getVersion?: () => string;
     whenReady: () => Promise<void>;
     getPath: (name: string) => string;
     setPath?: (name: string, value: string) => void;

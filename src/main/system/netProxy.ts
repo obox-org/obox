@@ -6,9 +6,12 @@
  * HTTP CONNECT, SOCKS5 (RFC 1928 / RFC 1929), `strictSSL`, and `bypassList` support.
  */
 
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import path from 'node:path';
 import tls from 'node:tls';
 
 import type { PermissionManager } from './permissionManager';
@@ -43,6 +46,48 @@ export interface NetFetchResponse {
   body: string;
   proxied: boolean;
   error?: string;
+}
+
+export interface NetDownloadProgress {
+  downloadId: string;
+  url: string;
+  fileName: string;
+  bytesReceived: number;
+  totalBytes: number;
+  percent: number;
+}
+
+export interface NetDownloadOptions {
+  downloadId?: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  maxRedirects?: number;
+  maxDownloadBytes?: number;
+  expectedSha256?: string;
+  proxyOverride?: Partial<ProxyConfig>;
+  extensionId?: string;
+  permissionManager?: PermissionManager;
+  onProgress?: (progress: NetDownloadProgress) => void;
+}
+
+export interface NetDownloadResult {
+  ok: boolean;
+  status: number;
+  url: string;
+  filePath: string;
+  fileName: string;
+  size: number;
+  sha256?: string;
+  verified?: boolean;
+  proxied: boolean;
+  error?: string;
+}
+
+interface StreamSink {
+  onStatus: (status: number, headers: Record<string, string>) => boolean;
+  onChunk: (chunk: Buffer) => void;
+  onFinish: () => Promise<void>;
+  onAbort: () => void;
 }
 
 export interface ProxyTestResult {
@@ -653,6 +698,7 @@ async function executeSingleRequest(
   targetUrl: URL,
   options: NetFetchOptions,
   cfg: ProxyConfig,
+  streamSink?: StreamSink,
 ): Promise<{
   status: number;
   statusText: string;
@@ -660,7 +706,7 @@ async function executeSingleRequest(
   buffer: Buffer;
   proxied: boolean;
 }> {
-  const timeoutMs = Math.max(1000, Math.min(options.timeoutMs ?? 60_000, 300_000));
+  const timeoutMs = Math.max(1000, Math.min(options.timeoutMs ?? 60_000, 600_000));
   const method = (options.method || 'GET').toUpperCase();
   const isHttpsTarget = targetUrl.protocol === 'https:';
   const targetPort = Number(targetUrl.port) || defaultPortForProtocol(targetUrl.protocol);
@@ -720,37 +766,65 @@ async function executeSingleRequest(
 
       const maxBytes = Math.max(
         1024,
-        Math.min(options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES, 200 * 1024 * 1024),
+        Math.min(
+          options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+          streamSink ? 512 * 1024 * 1024 : 200 * 1024 * 1024,
+        ),
       );
       const req = reqModule.request(reqOptions, (res) => {
+        const headersOut: Record<string, string> = {};
+        for (const [hk, hv] of Object.entries(res.headers)) {
+          if (Array.isArray(hv)) headersOut[hk] = hv.join(', ');
+          else if (typeof hv === 'string') headersOut[hk] = hv;
+        }
+        const status = res.statusCode ?? 0;
+        const streaming = Boolean(streamSink && streamSink.onStatus(status, headersOut));
         const chunks: Buffer[] = [];
         let totalBytes = 0;
         res.on('data', (chunk: Buffer) => {
           totalBytes += chunk.length;
           if (totalBytes > maxBytes) {
+            if (streaming) streamSink?.onAbort();
             req.destroy(new Error(`Response exceeded maximum allowed size (${maxBytes} bytes)`));
             return;
           }
-          chunks.push(chunk);
+          if (streaming) {
+            try {
+              streamSink!.onChunk(chunk);
+            } catch (writeErr) {
+              streamSink?.onAbort();
+              req.destroy(writeErr instanceof Error ? writeErr : new Error(String(writeErr)));
+            }
+          } else {
+            chunks.push(chunk);
+          }
         });
         res.on('end', () => {
-          const headersOut: Record<string, string> = {};
-          for (const [hk, hv] of Object.entries(res.headers)) {
-            if (Array.isArray(hv)) headersOut[hk] = hv.join(', ');
-            else if (typeof hv === 'string') headersOut[hk] = hv;
-          }
-          done(null, {
-            status: res.statusCode ?? 0,
-            statusText: res.statusMessage ?? '',
-            headers: headersOut,
-            buffer: Buffer.concat(chunks),
-            proxied,
+          const finish = async () => {
+            if (streaming) {
+              await streamSink!.onFinish();
+            }
+            done(null, {
+              status,
+              statusText: res.statusMessage ?? '',
+              headers: headersOut,
+              buffer: streaming ? Buffer.alloc(0) : Buffer.concat(chunks),
+              proxied,
+            });
+          };
+          void finish().catch((err) => {
+            if (streaming) streamSink?.onAbort();
+            done(err instanceof Error ? err : new Error(String(err)));
           });
         });
-        res.on('error', (err) => done(err instanceof Error ? err : new Error(String(err))));
+        res.on('error', (err) => {
+          if (streaming) streamSink?.onAbort();
+          done(err instanceof Error ? err : new Error(String(err)));
+        });
       });
 
       const timer = setTimeout(() => {
+        streamSink?.onAbort();
         req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
       }, timeoutMs);
 
@@ -1036,6 +1110,237 @@ export async function proxiedFetch(
       url: currentUrl.toString(),
       headers: {},
       body: '',
+      proxied: Boolean(cfg.enabled && cfg.url),
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function proxiedDownloadFile(
+  rawUrl: string,
+  destPath: string,
+  options: NetDownloadOptions = {},
+): Promise<NetDownloadResult> {
+  const cfg = options.proxyOverride
+    ? normalizeProxyConfig({ ...activeProxyConfig, ...options.proxyOverride })
+    : getProxyConfig();
+
+  const resolvedDest = path.resolve(String(destPath || '').trim());
+  const fileName = path.basename(resolvedDest);
+  const downloadId =
+    options.downloadId?.trim() || `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  let currentUrl: URL;
+  try {
+    currentUrl = new URL(String(rawUrl || '').trim());
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      url: String(rawUrl || ''),
+      filePath: resolvedDest,
+      fileName,
+      size: 0,
+      proxied: false,
+      error: `Invalid URL: ${rawUrl}`,
+    };
+  }
+
+  if (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') {
+    return {
+      ok: false,
+      status: 0,
+      url: currentUrl.toString(),
+      filePath: resolvedDest,
+      fileName,
+      size: 0,
+      proxied: false,
+      error: `Unsupported protocol "${currentUrl.protocol}". Only http: and https: are allowed.`,
+    };
+  }
+
+  await fs.promises.mkdir(path.dirname(resolvedDest), { recursive: true });
+  const tempPath = `${resolvedDest}.part-${Date.now()}`;
+  const maxRedirects = Math.max(0, Math.min(options.maxRedirects ?? 8, 12));
+  const maxDownloadBytes = Math.max(
+    1024,
+    Math.min(options.maxDownloadBytes ?? 512 * 1024 * 1024, 512 * 1024 * 1024),
+  );
+
+  const cleanupTemp = () => {
+    try {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    } catch {
+      // ignore
+    }
+  };
+
+  try {
+    for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount++) {
+      await assertUrlAllowedForCaller(currentUrl, {
+        extensionId: options.extensionId,
+        permissionManager: options.permissionManager,
+      });
+
+      let writeStream: fs.WriteStream | null = null;
+      let hash: crypto.Hash | null = null;
+      let bytesReceived = 0;
+      let totalBytes = 0;
+      let lastProgressAt = 0;
+      let streamStarted = false;
+
+      const emitProgress = (force = false) => {
+        if (!options.onProgress) return;
+        const now = Date.now();
+        if (!force && now - lastProgressAt < 120) return;
+        lastProgressAt = now;
+        const percent =
+          totalBytes > 0 ? Math.min(100, Math.round((bytesReceived / totalBytes) * 100)) : 0;
+        options.onProgress({
+          downloadId,
+          url: currentUrl.toString(),
+          fileName,
+          bytesReceived,
+          totalBytes,
+          percent,
+        });
+      };
+
+      const sink: StreamSink = {
+        onStatus(status, headers) {
+          if (status >= 200 && status < 300) {
+            totalBytes = Number(headers['content-length'] ?? 0) || 0;
+            writeStream = fs.createWriteStream(tempPath);
+            hash = crypto.createHash('sha256');
+            streamStarted = true;
+            emitProgress(true);
+            return true;
+          }
+          return false;
+        },
+        onChunk(chunk) {
+          bytesReceived += chunk.length;
+          hash?.update(chunk);
+          writeStream?.write(chunk);
+          emitProgress(false);
+        },
+        async onFinish() {
+          if (!writeStream) return;
+          const ws = writeStream;
+          await new Promise<void>((resolve, reject) => {
+            ws.once('error', reject);
+            ws.end(() => resolve());
+          });
+          emitProgress(true);
+        },
+        onAbort() {
+          try {
+            writeStream?.destroy();
+          } catch {
+            // ignore
+          }
+          writeStream = null;
+          cleanupTemp();
+        },
+      };
+
+      const res = await executeSingleRequest(
+        currentUrl,
+        {
+          method: 'GET',
+          headers: {
+            'User-Agent': 'obox-downloader/1.0',
+            ...options.headers,
+          },
+          timeoutMs: options.timeoutMs ?? 180_000,
+          maxResponseBytes: maxDownloadBytes,
+          extensionId: options.extensionId,
+          permissionManager: options.permissionManager,
+        },
+        cfg,
+        sink,
+      );
+
+      const location = res.headers['location'];
+      if (
+        location &&
+        redirectCount < maxRedirects &&
+        (res.status === 301 ||
+          res.status === 302 ||
+          res.status === 303 ||
+          res.status === 307 ||
+          res.status === 308)
+      ) {
+        cleanupTemp();
+        const nextUrl = new URL(location, currentUrl);
+        if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+          throw new Error(`Blocked redirect to disallowed protocol: ${nextUrl.protocol}`);
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      if (res.status < 200 || res.status >= 300 || !streamStarted) {
+        cleanupTemp();
+        return {
+          ok: false,
+          status: res.status,
+          url: currentUrl.toString(),
+          filePath: resolvedDest,
+          fileName,
+          size: 0,
+          proxied: res.proxied,
+          error: `HTTP ${res.status} ${res.statusText || 'Download failed'}`,
+        };
+      }
+
+      const activeHash = hash as crypto.Hash | null;
+      const actualSha256 = activeHash ? activeHash.digest('hex') : '';
+      const expected =
+        typeof options.expectedSha256 === 'string'
+          ? options.expectedSha256.trim().toLowerCase()
+          : '';
+      if (expected && actualSha256.toLowerCase() !== expected) {
+        cleanupTemp();
+        return {
+          ok: false,
+          status: res.status,
+          url: currentUrl.toString(),
+          filePath: resolvedDest,
+          fileName,
+          size: bytesReceived,
+          sha256: actualSha256,
+          verified: false,
+          proxied: res.proxied,
+          error: `SHA-256 verification failed (expected ${expected.slice(0, 12)}..., got ${actualSha256.slice(0, 12)}...)`,
+        };
+      }
+
+      await fs.promises.rename(tempPath, resolvedDest);
+      return {
+        ok: true,
+        status: res.status,
+        url: currentUrl.toString(),
+        filePath: resolvedDest,
+        fileName,
+        size: bytesReceived,
+        sha256: actualSha256,
+        verified: expected ? true : undefined,
+        proxied: res.proxied,
+      };
+    }
+
+    cleanupTemp();
+    throw new Error(`Exceeded maximum redirects (${maxRedirects})`);
+  } catch (err) {
+    cleanupTemp();
+    return {
+      ok: false,
+      status: 0,
+      url: currentUrl.toString(),
+      filePath: resolvedDest,
+      fileName,
+      size: 0,
       proxied: Boolean(cfg.enabled && cfg.url),
       error: err instanceof Error ? err.message : String(err),
     };

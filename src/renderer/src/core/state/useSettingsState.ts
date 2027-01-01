@@ -37,6 +37,8 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   'web.host': '127.0.0.1',
   'web.port': 18080,
   'web.commandApiEnabled': true,
+  'updater.providerId': '',
+  'updater.autoCheck': false,
 };
 
 function loadStoredSettings(): WorkbenchSettings {

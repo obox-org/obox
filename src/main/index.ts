@@ -711,6 +711,7 @@ async function bootstrapFloatingWindowProcess(
   });
 
   const floatingNodeSandbox = createNodeExtensionSandbox({
+    app,
     permissionManager: floatingPermissionManager,
     fsGuard: floatingFsGuard,
     sqliteManager,
@@ -1328,12 +1329,14 @@ export async function bootstrapOboxMain(): Promise<void> {
   });
 
   const nodeSandbox = createNodeExtensionSandbox({
+    app,
     permissionManager,
     fsGuard,
     sqliteManager,
     systemExtensionsDir,
     getUserExtensionsDir: () => activeUserExtensionsDir,
     getOboxHomeDir: () => activeOboxHomeDir,
+    onBroadcast: broadcastToAllWindows,
     onShowNotification: (opts) =>
       notificationManager.show(opts as unknown as DesktopNotificationOptions),
     onCloseNotification: (id) => notificationManager.close(id),

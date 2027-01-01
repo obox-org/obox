@@ -12,12 +12,21 @@ import {
 import { launchWindowsMstsc, type MstscLaunchOptions } from '../system/mstscLauncher';
 import {
   getProxyConfig,
+  proxiedDownloadFile,
   proxiedFetch,
   setProxyConfig,
   testProxyConnection,
+  type NetDownloadOptions,
   type NetFetchOptions,
   type ProxyConfig,
 } from '../system/netProxy';
+import {
+  downloadUpdateArtifact,
+  getAppUpdateRuntimeInfo,
+  installDownloadedUpdate,
+  type DownloadUpdateArtifactOptions,
+  type InstallDownloadedUpdateOptions,
+} from '../system/appUpdater';
 import { isSafeExternalUrl } from '../windows/childWindowManager';
 import { parseOboxProtocolUrl } from '../../shared/protocolUrl';
 import { OBOX_PERMISSIONS } from '../system/permissionManager';
@@ -434,6 +443,78 @@ function registerNetworkAndAiHandlers(deps: RegisterIpcDeps): void {
       extensionId: extId,
       permissionManager: deps.permissionManager,
     });
+  });
+
+  ipcMain.handle('net:download-file', async (_event, rawUrl, rawDestPath, rawOptions) => {
+    const url = String(rawUrl ?? '');
+    const options = asRecord<NetDownloadOptions & { extensionId?: string }>(rawOptions);
+    const extId =
+      typeof options.extensionId === 'string' && options.extensionId.trim()
+        ? options.extensionId.trim()
+        : undefined;
+    if (extId && deps.permissionManager) {
+      await deps.permissionManager.enforcePermission(extId, OBOX_PERMISSIONS.NET_ACCESS, {
+        target: url,
+      });
+    }
+    const resolvedDest = await deps.fsGuard.assertAuthorized({
+      extensionId: extId,
+      operation: 'writeFile',
+      targetPath: String(rawDestPath ?? ''),
+    });
+    return proxiedDownloadFile(url, resolvedDest, {
+      ...options,
+      extensionId: extId,
+      permissionManager: deps.permissionManager,
+      onProgress: (progress) => {
+        deps.broadcastToAllWindows('net:download-progress', progress);
+      },
+    });
+  });
+
+  const getCurrentOboxHome = () =>
+    deps.getOboxHomeDir?.() ?? path.dirname(deps.getUserExtensionsDir());
+
+  ipcMain.handle('updater:get-app-info', () =>
+    getAppUpdateRuntimeInfo(deps.app, getCurrentOboxHome()),
+  );
+
+  ipcMain.handle('updater:download-to-staging', async (_event, rawOptions) => {
+    const opts = asRecord<DownloadUpdateArtifactOptions>(rawOptions);
+    const extId =
+      typeof opts.extensionId === 'string' && opts.extensionId.trim()
+        ? opts.extensionId.trim()
+        : undefined;
+    return downloadUpdateArtifact(getCurrentOboxHome(), {
+      url: String(opts.url ?? ''),
+      fileName: String(opts.fileName ?? ''),
+      expectedSha256: typeof opts.expectedSha256 === 'string' ? opts.expectedSha256 : undefined,
+      downloadId: typeof opts.downloadId === 'string' ? opts.downloadId : undefined,
+      extensionId: extId,
+      headers: opts.headers,
+      timeoutMs: typeof opts.timeoutMs === 'number' ? opts.timeoutMs : undefined,
+      permissionManager: deps.permissionManager,
+      onProgress: (progress) => {
+        deps.broadcastToAllWindows('updater:download-progress', progress);
+      },
+    });
+  });
+
+  ipcMain.handle('updater:install-downloaded', async (_event, rawOptions) => {
+    const opts = asRecord<InstallDownloadedUpdateOptions>(rawOptions);
+    return installDownloadedUpdate(
+      {
+        oboxHomeDir: getCurrentOboxHome(),
+        userExtensionsDir: deps.getUserExtensionsDir(),
+        shell: deps.shell,
+        onQuitApp: deps.onQuitApp,
+      },
+      {
+        filePath: String(opts.filePath ?? ''),
+        expectedSha256: typeof opts.expectedSha256 === 'string' ? opts.expectedSha256 : undefined,
+        quitAfterLaunch: opts.quitAfterLaunch,
+      },
+    );
   });
 
   ipcMain.handle('ai:set-config', (_event, rawConfig) => {

@@ -395,6 +395,10 @@ export interface OboxElectronAPI {
   ) => Promise<{ ok: boolean; installedDir?: string; folderName?: string; error?: string }>;
   pickAndInstallOix: () => Promise<OixInstallResponse>;
   installOixBuffer: (fileName: string, bytes: Uint8Array) => Promise<OixInstallResponse>;
+  installOixFromPath: (filePath: string) => Promise<OixInstallResponse>;
+  readExtensionReadme: (
+    target: string | { extensionId?: string; folderName?: string },
+  ) => Promise<ExtensionReadmeResponse>;
   uninstallUserExtension: (
     payload: string | { folderName: string; extensionId?: string; appIds?: string[] },
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -421,6 +425,22 @@ export interface OboxElectronAPI {
     targetUrl?: string,
   ) => Promise<ProxyTestResult>;
   netFetch: (url: string, options?: NetFetchOptions) => Promise<NetFetchResponse>;
+  netDownloadFile: (
+    url: string,
+    destPath: string,
+    options?: NetDownloadOptions,
+  ) => Promise<NetDownloadResult>;
+  onNetDownloadProgress: (callback: (progress: NetDownloadProgress) => void) => () => void;
+
+  // Application Update Staging & Installation (`obox.updater`)
+  updaterGetAppInfo: () => Promise<AppUpdateRuntimeInfo>;
+  updaterDownloadToStaging: (
+    options: UpdaterDownloadToStagingOptions,
+  ) => Promise<UpdaterDownloadToStagingResult>;
+  updaterInstallDownloaded: (
+    options: UpdaterInstallDownloadedOptions,
+  ) => Promise<UpdaterInstallDownloadedResult>;
+  onUpdaterDownloadProgress: (callback: (progress: NetDownloadProgress) => void) => () => void;
 
   // Single-Turn AI Service (`obox.ai`, OpenAI & Anthropic + Vision)
   setAiConfig: (config: Partial<AiConfig>) => Promise<AiPublicConfig>;
@@ -841,6 +861,7 @@ export interface NetFetchOptions {
   timeoutMs?: number;
   responseType?: 'text' | 'json' | 'base64';
   maxRedirects?: number;
+  extensionId?: string;
 }
 
 export interface NetFetchResponse {
@@ -1644,6 +1665,92 @@ export interface NodeSandboxActivateResult {
 export interface NodeSandboxInvokeResult {
   ok: boolean;
   result?: unknown;
+  error?: string;
+}
+
+export interface ExtensionReadmeResponse {
+  ok: boolean;
+  found: boolean;
+  content: string;
+  path?: string;
+  error?: string;
+}
+
+export interface NetDownloadProgress {
+  downloadId: string;
+  url: string;
+  fileName: string;
+  bytesReceived: number;
+  totalBytes: number;
+  percent: number;
+}
+
+export interface NetDownloadOptions {
+  downloadId?: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  maxRedirects?: number;
+  maxDownloadBytes?: number;
+  expectedSha256?: string;
+  extensionId?: string;
+}
+
+export interface NetDownloadResult {
+  ok: boolean;
+  status: number;
+  url: string;
+  filePath: string;
+  fileName: string;
+  size: number;
+  sha256?: string;
+  verified?: boolean;
+  proxied: boolean;
+  error?: string;
+}
+
+export interface AppUpdateRuntimeInfo {
+  appVersion: string;
+  platform: string;
+  arch: string;
+  isPackaged: boolean;
+  updatesDir: string;
+}
+
+export interface UpdaterDownloadToStagingOptions {
+  url: string;
+  fileName: string;
+  expectedSha256?: string;
+  downloadId?: string;
+  extensionId?: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+}
+
+export interface UpdaterDownloadToStagingResult {
+  ok: boolean;
+  filePath: string;
+  fileName: string;
+  size: number;
+  sha256?: string;
+  verified?: boolean;
+  status?: number;
+  error?: string;
+}
+
+export interface UpdaterInstallDownloadedOptions {
+  filePath: string;
+  expectedSha256?: string;
+  quitAfterLaunch?: boolean;
+}
+
+export interface UpdaterInstallDownloadedResult {
+  ok: boolean;
+  launched: boolean;
+  filePath: string;
+  sha256?: string;
+  verified?: boolean;
+  willQuit?: boolean;
+  message?: string;
   error?: string;
 }
 

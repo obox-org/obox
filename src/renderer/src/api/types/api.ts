@@ -1,13 +1,21 @@
 import type {
   AppContribution,
   AppLaunchMode,
+  AppUpdateAsset,
+  AppUpdateCheckResult,
+  AppUpdateDownloadResult,
   KeybindingContribution,
   LocaleCode,
   LocalizedText,
+  MarketplaceExtensionItem,
+  MarketplaceInstallResponse,
+  MarketplaceListResponse,
+  MarketplaceProviderContribution,
   ResolvedKeybinding,
   SearchProviderContribution,
   ThemeContribution,
   TrayMenuContribution,
+  UpdateProviderContribution,
 } from '../../core/types';
 import type {
   ColorThemeKind,
@@ -30,14 +38,24 @@ import type {
   AiModelInfo,
   AiProvider,
   AiPublicConfig,
+  AppUpdateRuntimeInfo,
   CaptureScreenOptions,
   CaptureScreenResponse,
   CaptureSourceItem,
   CaptureSourcesResponse,
+  ExtensionReadmeResponse,
+  NetDownloadOptions,
+  NetDownloadProgress,
+  NetDownloadResult,
   NetFetchOptions,
   NetFetchResponse,
+  OixInstallResponse,
   ProxyConfig,
   ProxyTestResult,
+  UpdaterDownloadToStagingOptions,
+  UpdaterDownloadToStagingResult,
+  UpdaterInstallDownloadedOptions,
+  UpdaterInstallDownloadedResult,
   PyAnalyzeOixResult,
   PyCallFileOptions,
   PyCallFileResult,
@@ -70,14 +88,24 @@ export type {
   AiModelInfo,
   AiProvider,
   AiPublicConfig,
+  AppUpdateRuntimeInfo,
   CaptureScreenOptions,
   CaptureScreenResponse,
   CaptureSourceItem,
   CaptureSourcesResponse,
+  ExtensionReadmeResponse,
+  NetDownloadOptions,
+  NetDownloadProgress,
+  NetDownloadResult,
   NetFetchOptions,
   NetFetchResponse,
+  OixInstallResponse,
   ProxyConfig,
   ProxyTestResult,
+  UpdaterDownloadToStagingOptions,
+  UpdaterDownloadToStagingResult,
+  UpdaterInstallDownloadedOptions,
+  UpdaterInstallDownloadedResult,
   PyAnalyzeOixResult,
   PyCallFileOptions,
   PyCallFileResult,
@@ -133,6 +161,10 @@ export interface OboxExtensionsAPI {
   getExtension<T = unknown>(extensionId: string): ExtensionInfo<T> | undefined;
   readonly onDidChange: Event<void>;
   rescan(): Promise<void>;
+  readReadme(
+    target: string | { extensionId?: string; folderName?: string },
+  ): Promise<ExtensionReadmeResponse>;
+  installOixFromPath(filePath: string): Promise<OixInstallResponse>;
 }
 
 export interface OboxEnvAPI {
@@ -278,7 +310,53 @@ export interface OboxPythonAPI {
 
 export interface OboxNetAPI {
   fetch(url: string, options?: NetFetchOptions): Promise<NetFetchResponse>;
+  downloadFile(
+    url: string,
+    destPath: string,
+    options?: NetDownloadOptions,
+  ): Promise<NetDownloadResult>;
+  onDownloadProgress(listener: (progress: NetDownloadProgress) => void): DisposableLike;
   getProxyConfig(): Promise<ProxyConfig>;
+}
+
+export interface OboxMarketplaceAPI {
+  registerProvider(provider: MarketplaceProviderContribution): DisposableLike;
+  getProviders(): readonly MarketplaceProviderContribution[];
+  listExtensions(
+    providerId?: string,
+    query?: { search?: string; category?: string },
+  ): Promise<MarketplaceListResponse>;
+  getReadme(
+    item: MarketplaceExtensionItem,
+    providerId?: string,
+  ): Promise<{ ok: boolean; content: string; error?: string }>;
+  installExtension(
+    item: MarketplaceExtensionItem,
+    providerId?: string,
+  ): Promise<MarketplaceInstallResponse>;
+  readonly onDidChangeProviders: Event<void>;
+}
+
+export interface OboxUpdaterAPI {
+  registerProvider(provider: UpdateProviderContribution): DisposableLike;
+  getProviders(): readonly UpdateProviderContribution[];
+  getAppInfo(): Promise<AppUpdateRuntimeInfo>;
+  getConfiguredProviderId(): string;
+  setConfiguredProviderId(providerId: string): void;
+  checkForUpdates(providerId?: string): Promise<AppUpdateCheckResult>;
+  downloadToStaging(
+    options: UpdaterDownloadToStagingOptions,
+  ): Promise<UpdaterDownloadToStagingResult>;
+  downloadUpdate(options: {
+    providerId?: string;
+    asset?: AppUpdateAsset;
+    version?: string;
+  }): Promise<AppUpdateDownloadResult>;
+  installDownloadedUpdate(
+    options: UpdaterInstallDownloadedOptions,
+  ): Promise<UpdaterInstallDownloadedResult>;
+  readonly onDidChangeProviders: Event<void>;
+  onDownloadProgress(listener: (progress: NetDownloadProgress) => void): DisposableLike;
 }
 
 export interface OboxAiAPI {
@@ -298,6 +376,8 @@ export interface OboxAPI {
   readonly apps: OboxAppsAPI;
   readonly themes: OboxThemesAPI;
   readonly search: OboxSearchAPI;
+  readonly marketplace: OboxMarketplaceAPI;
+  readonly updater: OboxUpdaterAPI;
   readonly keybindings: OboxKeybindingsAPI;
   readonly tray: OboxTrayAPI;
   readonly python: OboxPythonAPI;

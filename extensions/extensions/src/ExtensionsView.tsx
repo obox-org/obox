@@ -8,8 +8,8 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
-import { useWorkbench, VirtualList, WorkbenchIcon } from '@obox/api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { MarkdownView, useWorkbench, VirtualList, WorkbenchIcon } from '@obox/api';
 
 type ExtensionFilter = 'all' | 'system' | 'user';
 
@@ -27,6 +27,7 @@ export default function ExtensionsView() {
     restartApp,
     rescanLocalExtensions,
     electronBridge,
+    oboxApi,
     openApp,
     updateSetting,
     locale,
@@ -39,7 +40,10 @@ export default function ExtensionsView() {
   const [filter, setFilter] = useState<ExtensionFilter>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>('apps.obox');
-  const [detailTab, setDetailTab] = useState<'overview' | 'manifest'>('overview');
+  const [detailTab, setDetailTab] = useState<'readme' | 'overview' | 'manifest'>('readme');
+  const [readmeLoading, setReadmeLoading] = useState(false);
+  const [readmeContent, setReadmeContent] = useState('');
+  const [readmeError, setReadmeError] = useState('');
 
   const [isDragging, setIsDragging] = useState(false);
   const [pendingUninstall, setPendingUninstall] = useState<{
@@ -91,6 +95,43 @@ export default function ExtensionsView() {
       extensions[0],
     [extensions, filteredExtensions, selectedId],
   );
+
+  useEffect(() => {
+    if (!selectedRecord) {
+      setReadmeContent('');
+      setReadmeError('');
+      setReadmeLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setReadmeLoading(true);
+    setReadmeContent('');
+    setReadmeError('');
+    void oboxApi.extensions
+      .readReadme({
+        extensionId: selectedRecord.manifest.id,
+        folderName: selectedRecord.manifest.folderName,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.found) {
+          setReadmeContent(res.content);
+        } else if (!res.ok && res.error) {
+          setReadmeError(res.error);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setReadmeError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setReadmeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [oboxApi, selectedRecord]);
 
   const handleOixFiles = async (file: File | undefined) => {
     if (!file) return;
@@ -591,15 +632,38 @@ npm run pack:oix -- <extensionName>`}
               variant="line"
               value={detailTab}
               onobox-change={(e) => {
-                const next = String(e.detail?.value ?? 'overview');
-                if (next === 'overview' || next === 'manifest') setDetailTab(next);
+                const next = String(e.detail?.value ?? 'readme');
+                if (next === 'readme' || next === 'overview' || next === 'manifest') {
+                  setDetailTab(next);
+                }
               }}
             >
+              <obox-tab value="readme">{t('ext.readme')}</obox-tab>
               <obox-tab value="overview">{t('ext.contributions')}</obox-tab>
               <obox-tab value="manifest">{t('ext.manifestJson')}</obox-tab>
             </obox-tabs>
 
-            {detailTab === 'overview' ? (
+            {detailTab === 'readme' ? (
+              <obox-card padding="lg">
+                {readmeLoading ? (
+                  <div className="py-10 flex items-center justify-center">
+                    <obox-spin tip={t('apps.detail.loadingReadme')} />
+                  </div>
+                ) : readmeError ? (
+                  <obox-alert tone="warning">{readmeError}</obox-alert>
+                ) : readmeContent.trim() ? (
+                  <MarkdownView
+                    content={readmeContent}
+                    onOpenLink={(url) => void oboxApi.env.openExternal(url)}
+                  />
+                ) : (
+                  <obox-empty
+                    title={t('ext.readmeEmpty')}
+                    description={rt(selectedRecord.manifest.description)}
+                  />
+                )}
+              </obox-card>
+            ) : detailTab === 'overview' ? (
               <div className="flex flex-col gap-5">
                 {selectedRecord.manifest.contributes.activityBar && (
                   <section className="flex flex-col gap-2">
@@ -771,6 +835,48 @@ npm run pack:oix -- <extensionName>`}
                       </div>
                     </section>
                   )}
+                {selectedRecord.manifest.contributes.marketplaceProviders &&
+                  selectedRecord.manifest.contributes.marketplaceProviders.length > 0 && (
+                    <section className="flex flex-col gap-2">
+                      <h3 className="text-xs font-semibold text-[var(--wb-text-secondary)]">
+                        {t('ext.contrib.marketplaceProviders')}
+                      </h3>
+                      <div className="rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] divide-y divide-[var(--wb-border)]">
+                        {selectedRecord.manifest.contributes.marketplaceProviders.map((provider) => (
+                          <div
+                            key={provider.id}
+                            className="px-4 py-2.5 flex items-center justify-between gap-4 text-xs"
+                          >
+                            <span className="font-medium">{rt(provider.name)}</span>
+                            <span className="font-mono text-[11px] text-[var(--wb-text-muted)] truncate">
+                              {provider.listCommand} · {provider.installCommand}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                {selectedRecord.manifest.contributes.updateProviders &&
+                  selectedRecord.manifest.contributes.updateProviders.length > 0 && (
+                    <section className="flex flex-col gap-2">
+                      <h3 className="text-xs font-semibold text-[var(--wb-text-secondary)]">
+                        {t('ext.contrib.updateProviders')}
+                      </h3>
+                      <div className="rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] divide-y divide-[var(--wb-border)]">
+                        {selectedRecord.manifest.contributes.updateProviders.map((provider) => (
+                          <div
+                            key={provider.id}
+                            className="px-4 py-2.5 flex items-center justify-between gap-4 text-xs"
+                          >
+                            <span className="font-medium">{rt(provider.name)}</span>
+                            <span className="font-mono text-[11px] text-[var(--wb-text-muted)] truncate">
+                              {provider.checkCommand} · {provider.downloadCommand}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
               </div>
             ) : (
               <pre className="p-4 rounded-lg border border-[var(--wb-border)] bg-[var(--wb-input-bg)] font-mono text-xs leading-6 overflow-auto select-text m-0">
@@ -797,6 +903,8 @@ npm run pack:oix -- <extensionName>`}
                         type: th.type,
                       })),
                       searchProviders: selectedRecord.manifest.contributes.searchProviders,
+                      marketplaceProviders: selectedRecord.manifest.contributes.marketplaceProviders,
+                      updateProviders: selectedRecord.manifest.contributes.updateProviders,
                     },
                   },
                   null,

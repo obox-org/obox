@@ -10,8 +10,10 @@ import type {
   AppLaunchMode,
   ExtensionRecord,
   KeybindingContribution,
+  MarketplaceProviderContribution,
   SearchProviderContribution,
   TrayMenuContribution,
+  UpdateProviderContribution,
   WorkbenchSettings,
   WorkbenchToast,
 } from '../types';
@@ -33,6 +35,8 @@ interface NativeReplayHandles {
   webviewPanels: Map<string, ReturnType<OboxAPI['window']['createWebviewPanel']>>;
   openedWindowIds: Set<string>;
   searchDisposables: Map<string, { dispose: () => void }>;
+  marketplaceDisposables: Map<string, { dispose: () => void }>;
+  updaterDisposables: Map<string, { dispose: () => void }>;
   keybindingDisposables: Map<string, { dispose: () => void }>;
   trayDisposables: Map<string, { dispose: () => void }>;
 }
@@ -44,6 +48,8 @@ function createNativeReplayHandles(): NativeReplayHandles {
     webviewPanels: new Map(),
     openedWindowIds: new Set(),
     searchDisposables: new Map(),
+    marketplaceDisposables: new Map(),
+    updaterDisposables: new Map(),
     keybindingDisposables: new Map(),
     trayDisposables: new Map(),
   };
@@ -90,6 +96,22 @@ function disposeNativeReplayHandles(handles: NativeReplayHandles, oboxApi: OboxA
     }
   }
   handles.searchDisposables.clear();
+  for (const disp of handles.marketplaceDisposables.values()) {
+    try {
+      disp.dispose();
+    } catch {
+      // ignore
+    }
+  }
+  handles.marketplaceDisposables.clear();
+  for (const disp of handles.updaterDisposables.values()) {
+    try {
+      disp.dispose();
+    } catch {
+      // ignore
+    }
+  }
+  handles.updaterDisposables.clear();
   for (const disp of handles.keybindingDisposables.values()) {
     try {
       disp.dispose();
@@ -612,6 +634,80 @@ function replayNativeHostCalls(
         const id = String(params.id ?? '');
         handles.searchDisposables.get(id)?.dispose();
         handles.searchDisposables.delete(id);
+        break;
+      }
+
+      // ---------------- Marketplace & Updater Providers ----------------
+      case 'marketplace.registerProvider': {
+        const id = String(params.id ?? '');
+        const listCommand = String(params.listCommand ?? '');
+        const installCommand = String(params.installCommand ?? '');
+        if (id && listCommand && installCommand) {
+          handles.marketplaceDisposables.get(id)?.dispose();
+          const provider: MarketplaceProviderContribution = {
+            id,
+            name:
+              typeof params.name === 'string' || (params.name && typeof params.name === 'object')
+                ? (params.name as MarketplaceProviderContribution['name'])
+                : id,
+            description:
+              typeof params.description === 'string' ||
+              (params.description && typeof params.description === 'object')
+                ? (params.description as MarketplaceProviderContribution['description'])
+                : undefined,
+            icon: typeof params.icon === 'string' ? params.icon : undefined,
+            listCommand,
+            installCommand,
+            readmeCommand:
+              typeof params.readmeCommand === 'string' ? params.readmeCommand : undefined,
+            priority: typeof params.priority === 'number' ? params.priority : 10,
+            extensionId: extId,
+          };
+          const disp = oboxApi.marketplace.registerProvider(provider);
+          handles.marketplaceDisposables.set(id, disp);
+          ctx.subscriptions.push(disp);
+        }
+        break;
+      }
+      case 'marketplace.unregisterProvider': {
+        const id = String(params.id ?? '');
+        handles.marketplaceDisposables.get(id)?.dispose();
+        handles.marketplaceDisposables.delete(id);
+        break;
+      }
+      case 'updater.registerProvider': {
+        const id = String(params.id ?? '');
+        const checkCommand = String(params.checkCommand ?? '');
+        const downloadCommand = String(params.downloadCommand ?? '');
+        if (id && checkCommand && downloadCommand) {
+          handles.updaterDisposables.get(id)?.dispose();
+          const provider: UpdateProviderContribution = {
+            id,
+            name:
+              typeof params.name === 'string' || (params.name && typeof params.name === 'object')
+                ? (params.name as UpdateProviderContribution['name'])
+                : id,
+            description:
+              typeof params.description === 'string' ||
+              (params.description && typeof params.description === 'object')
+                ? (params.description as UpdateProviderContribution['description'])
+                : undefined,
+            icon: typeof params.icon === 'string' ? params.icon : undefined,
+            checkCommand,
+            downloadCommand,
+            priority: typeof params.priority === 'number' ? params.priority : 10,
+            extensionId: extId,
+          };
+          const disp = oboxApi.updater.registerProvider(provider);
+          handles.updaterDisposables.set(id, disp);
+          ctx.subscriptions.push(disp);
+        }
+        break;
+      }
+      case 'updater.unregisterProvider': {
+        const id = String(params.id ?? '');
+        handles.updaterDisposables.get(id)?.dispose();
+        handles.updaterDisposables.delete(id);
         break;
       }
 
@@ -1376,12 +1472,24 @@ export function useExtensionLifecycle(deps: {
     return activatedRef.current.get(extensionId)?.registeredCommands ?? new Set<string>();
   }, []);
 
+  const ensureExtensionActivated = useCallback(
+    async (extensionId: string): Promise<boolean> => {
+      const existing = activatedRef.current.get(extensionId);
+      if (existing?.activated) return true;
+      const found = enabledRef.current.find((r) => r.manifest.id === extensionId);
+      if (!found) return false;
+      return activateOne(found);
+    },
+    [activateOne],
+  );
+
   return {
     activatedIds,
     getExtensionContext,
     getExtensionExports,
     getExtensionLifecycleMetrics,
     getExtensionRegisteredCommands,
+    ensureExtensionActivated,
     reloadExtension,
     deactivateAllExtensions,
   };

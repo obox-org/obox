@@ -7,6 +7,7 @@ import type {
   MplRenderPngOptions,
   MplSubplotParams,
   MstscLaunchOptions,
+  NetDownloadOptions,
   NetFetchOptions,
   OboxAPI,
   OpenDialogOptions,
@@ -24,15 +25,21 @@ import type {
   RemoteOpenDialogOptions,
   SaveDialogOptions,
   ScreenRegionSelectionOptions,
+  UpdaterDownloadToStagingOptions,
+  UpdaterInstallDownloadedOptions,
   WindowCustomizationOptions,
 } from '../api/types';
 import type { OboxElectronAPI } from '../core/electronBridge';
 import type {
   AppContribution,
+  AppUpdateAsset,
   KeybindingContribution,
   LocaleCode,
+  MarketplaceExtensionItem,
+  MarketplaceProviderContribution,
   ThemeContribution,
   TrayMenuContribution,
+  UpdateProviderContribution,
 } from '../core/types';
 export { injectOboxShim } from '../../../shared/sandboxShim';
 
@@ -461,8 +468,90 @@ export async function dispatchSandboxRpc(
         ...(context?.extensionId ? { extensionId: context.extensionId } : {}),
       } as NetFetchOptions);
     }
+    case 'net.downloadFile': {
+      const opts = (args[2] && typeof args[2] === 'object' ? args[2] : {}) as NetDownloadOptions & {
+        extensionId?: string;
+      };
+      return obox.net.downloadFile(String(args[0] ?? ''), String(args[1] ?? ''), {
+        ...opts,
+        ...(context?.extensionId ? { extensionId: context.extensionId } : {}),
+      });
+    }
     case 'net.getProxyConfig':
       return obox.net.getProxyConfig();
+    case 'extensions.readReadme': {
+      const rawTarget = args[0];
+      const target =
+        typeof rawTarget === 'string'
+          ? rawTarget
+          : rawTarget && typeof rawTarget === 'object'
+            ? (rawTarget as { extensionId?: string; folderName?: string })
+            : context?.extensionId || '';
+      return obox.extensions.readReadme(target);
+    }
+    case 'marketplace.getProviders':
+      return obox.marketplace.getProviders();
+    case 'marketplace.registerProvider': {
+      const payload = (args[0] ?? {}) as MarketplaceProviderContribution;
+      obox.marketplace.registerProvider({
+        ...payload,
+        extensionId: payload.extensionId || context?.extensionId,
+      });
+      return true;
+    }
+    case 'marketplace.listExtensions':
+      return obox.marketplace.listExtensions(
+        typeof args[0] === 'string' ? args[0] : undefined,
+        args[1] as { search?: string; category?: string } | undefined,
+      );
+    case 'marketplace.getReadme':
+      return obox.marketplace.getReadme(
+        (args[0] ?? {}) as MarketplaceExtensionItem,
+        typeof args[1] === 'string' ? args[1] : undefined,
+      );
+    case 'marketplace.installExtension':
+      return obox.marketplace.installExtension(
+        (args[0] ?? {}) as MarketplaceExtensionItem,
+        typeof args[1] === 'string' ? args[1] : undefined,
+      );
+    case 'updater.getProviders':
+      return obox.updater.getProviders();
+    case 'updater.registerProvider': {
+      const payload = (args[0] ?? {}) as UpdateProviderContribution;
+      obox.updater.registerProvider({
+        ...payload,
+        extensionId: payload.extensionId || context?.extensionId,
+      });
+      return true;
+    }
+    case 'updater.getAppInfo':
+      return obox.updater.getAppInfo();
+    case 'updater.getConfiguredProviderId':
+      return obox.updater.getConfiguredProviderId();
+    case 'updater.setConfiguredProviderId':
+      obox.updater.setConfiguredProviderId(String(args[0] ?? ''));
+      return true;
+    case 'updater.checkForUpdates':
+      return obox.updater.checkForUpdates(typeof args[0] === 'string' ? args[0] : undefined);
+    case 'updater.downloadToStaging': {
+      const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as UpdaterDownloadToStagingOptions;
+      return obox.updater.downloadToStaging({
+        ...opts,
+        ...(context?.extensionId ? { extensionId: context.extensionId } : {}),
+      });
+    }
+    case 'updater.downloadUpdate':
+      return obox.updater.downloadUpdate(
+        (args[0] && typeof args[0] === 'object' ? args[0] : {}) as {
+          providerId?: string;
+          asset?: AppUpdateAsset;
+          version?: string;
+        },
+      );
+    case 'updater.installDownloadedUpdate':
+      return obox.updater.installDownloadedUpdate(
+        (args[0] && typeof args[0] === 'object' ? args[0] : { filePath: '' }) as UpdaterInstallDownloadedOptions,
+      );
     case 'ai.chat': {
       const req = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as AiChatRequest & {
         extensionId?: string;

@@ -19,8 +19,10 @@ import path from 'node:path';
 import vm from 'node:vm';
 import type { ExtensionSqliteManager } from '../db/sqliteManager';
 import type { ExtensionFsGuard } from '../system/fsGuard';
-import { proxiedFetch } from '../system/netProxy';
+import { proxiedDownloadFile, proxiedFetch } from '../system/netProxy';
+import { downloadUpdateArtifact, getAppUpdateRuntimeInfo } from '../system/appUpdater';
 import { runSingleTurnAiChat } from '../system/aiService';
+import type { ElectronModule } from '../types';
 import {
   OBOX_PERMISSIONS,
   type PermissionManager,
@@ -35,12 +37,14 @@ import {
 } from '../python/pyRuntime';
 
 export interface NodeSandboxDeps {
+  app?: ElectronModule['app'];
   permissionManager: PermissionManager;
   fsGuard: ExtensionFsGuard;
   sqliteManager: ExtensionSqliteManager;
   systemExtensionsDir: string;
   getUserExtensionsDir: () => string;
   getOboxHomeDir: () => string;
+  onBroadcast?: (channel: string, payload?: unknown) => void;
   onDispatchHostCall?: (payload: {
     extensionId: string;
     method: string;
@@ -53,8 +57,10 @@ export interface NodeSandboxDeps {
 export interface NodeSandboxActivatePayload {
   extensionId: string;
   extensionName?: string;
-  extensionPath: string;
-  code: string;
+  extensionPath?: string;
+  extensionDir?: string;
+  code?: string;
+  sourceCode?: string;
   locale?: string;
   settings?: Record<string, unknown>;
   permissions?: string[];
@@ -87,7 +93,7 @@ interface ActiveSandboxedExtension {
 
 const MAX_TIMERS_PER_EXTENSION = 64;
 const MAX_ACTIVATION_TIMEOUT_MS = 5000;
-const MAX_COMMAND_TIMEOUT_MS = 10000;
+const MAX_COMMAND_TIMEOUT_MS = 240_000;
 
 function cloneSafeData<T>(value: T): T {
   if (value === null || value === undefined) return value;
@@ -319,6 +325,23 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
           }),
         );
       },
+      downloadFile: async (url: string, destPath: string, options?: Record<string, unknown>) => {
+        const cleanUrl = String(url ?? '').trim();
+        await deps.permissionManager.enforcePermission(extId, OBOX_PERMISSIONS.NET_ACCESS, {
+          target: cleanUrl,
+        });
+        const resolvedDest = await assertFsPath('writeFile', String(destPath ?? ''));
+        return cloneSafeData(
+          await proxiedDownloadFile(cleanUrl, resolvedDest, {
+            ...(options ?? {}),
+            extensionId: extId,
+            permissionManager: deps.permissionManager,
+            onProgress: (progress) => {
+              deps.onBroadcast?.('net:download-progress', progress);
+            },
+          }),
+        );
+      },
     });
 
     const aiApi = Object.freeze({
@@ -395,13 +418,52 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
         dispatchHost('apps.open', { appId: String(appId ?? ''), mode }),
     });
 
+    const appInfo = getAppUpdateRuntimeInfo(deps.app, deps.getOboxHomeDir());
     const envApi = Object.freeze({
       language: locale,
       appName: 'obox',
+      appVersion: appInfo.appVersion,
+      platform: appInfo.platform,
+      arch: appInfo.arch,
+    });
+
+    const updaterApi = Object.freeze({
+      getAppInfo: async () => cloneSafeData(getAppUpdateRuntimeInfo(deps.app, deps.getOboxHomeDir())),
+      downloadToStaging: async (
+        url: string,
+        fileName: string,
+        options?: { expectedSha256?: string; downloadId?: string; headers?: Record<string, string>; timeoutMs?: number },
+      ) =>
+        cloneSafeData(
+          await downloadUpdateArtifact(deps.getOboxHomeDir(), {
+            url: String(url ?? ''),
+            fileName: String(fileName ?? ''),
+            expectedSha256: options?.expectedSha256,
+            downloadId: options?.downloadId,
+            headers: options?.headers,
+            timeoutMs: options?.timeoutMs,
+            extensionId: extId,
+            permissionManager: deps.permissionManager,
+            onProgress: (progress) => {
+              deps.onBroadcast?.('updater:download-progress', progress);
+            },
+          }),
+        ),
+      registerProvider: (provider: Record<string, unknown>) => {
+        void dispatchHost('updater.registerProvider', { provider: cloneSafeData(provider) });
+        return Object.freeze({ dispose: () => {} });
+      },
+    });
+
+    const marketplaceApi = Object.freeze({
+      registerProvider: (provider: Record<string, unknown>) => {
+        void dispatchHost('marketplace.registerProvider', { provider: cloneSafeData(provider) });
+        return Object.freeze({ dispose: () => {} });
+      },
     });
 
     return Object.freeze({
-      version: '2.0.0',
+      version: appInfo.appVersion,
       sandboxed: true,
       commands: commandsApi,
       window: windowApi,
@@ -413,6 +475,8 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
       db: dbApi,
       apps: appsApi,
       env: envApi,
+      updater: updaterApi,
+      marketplace: marketplaceApi,
     });
   };
 
@@ -442,9 +506,10 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
       });
     }
 
+    const resolvedExtPath = String(payload.extensionPath ?? payload.extensionDir ?? '').trim();
     const entry: ActiveSandboxedExtension = {
       extensionId: extId,
-      extensionPath: payload.extensionPath,
+      extensionPath: resolvedExtPath,
       commands: new Map(),
       timers: new Set(),
       intervals: new Set(),
@@ -461,7 +526,7 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
     const storageDir = path.join(deps.getOboxHomeDir(), 'storage', extId);
     const hostContextSpec = {
       extensionId: extId,
-      extensionPath: payload.extensionPath,
+      extensionPath: resolvedExtPath,
       globalStoragePath: storageDir,
       log: {
         info: (...args: unknown[]) => console.info(`[sandbox:${extId}]`, ...args),
@@ -791,7 +856,7 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
       );
 
       // Normalize simple ESM export syntax into CommonJS exports inside the isolated VM
-      const normalizedCode = String(payload.code ?? '')
+      const normalizedCode = String(payload.code ?? payload.sourceCode ?? '')
         .replace(/export\s+default\s+/g, 'module.exports.default = ')
         .replace(/export\s+(async\s+)?function\s+activate\b/g, 'module.exports.activate = $1function activate')
         .replace(/export\s+(async\s+)?function\s+deactivate\b/g, 'module.exports.deactivate = $1function deactivate')

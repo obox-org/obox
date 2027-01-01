@@ -7,11 +7,13 @@ import type {
   ExtensionRecord,
   KeybindingContribution,
   LocalizedText,
+  MarketplaceProviderContribution,
   SearchProviderContribution,
   SettingSchemaContribution,
   StatusBarContribution,
   ThemeContribution,
   TrayMenuContribution,
+  UpdateProviderContribution,
   ViewContribution,
 } from '../types';
 
@@ -38,6 +40,8 @@ export interface AggregatedContributions {
   registeredThemes: ThemeContribution[];
   extensionSettingSchemas: SettingSchemaContribution[];
   manifestSearchProviders: SearchProviderContribution[];
+  manifestMarketplaceProviders: MarketplaceProviderContribution[];
+  manifestUpdateProviders: UpdateProviderContribution[];
   manifestKeybindings: KeybindingContribution[];
   manifestTrayMenus: TrayMenuContribution[];
 }
@@ -82,6 +86,8 @@ export function collectExtensionContributions(
   const registeredThemes: ThemeContribution[] = [];
   const extensionSettingSchemas: SettingSchemaContribution[] = [];
   const manifestSearchProviders: SearchProviderContribution[] = [];
+  const manifestMarketplaceProviders: MarketplaceProviderContribution[] = [];
+  const manifestUpdateProviders: UpdateProviderContribution[] = [];
   const manifestKeybindings: KeybindingContribution[] = [];
   const manifestTrayMenus: TrayMenuContribution[] = [];
   const seenThemes = new Set<string>();
@@ -104,6 +110,18 @@ export function collectExtensionContributions(
     if (c.searchProviders) {
       for (const provider of c.searchProviders) {
         manifestSearchProviders.push({ ...provider, extensionId: rec.manifest.id });
+      }
+    }
+    if (c.marketplaceProviders) {
+      for (const provider of c.marketplaceProviders) {
+        if (!provider?.id || !provider.listCommand || !provider.installCommand) continue;
+        manifestMarketplaceProviders.push({ ...provider, extensionId: rec.manifest.id });
+      }
+    }
+    if (c.updateProviders) {
+      for (const provider of c.updateProviders) {
+        if (!provider?.id || !provider.checkCommand || !provider.downloadCommand) continue;
+        manifestUpdateProviders.push({ ...provider, extensionId: rec.manifest.id });
       }
     }
     if (c.keybindings) {
@@ -150,6 +168,8 @@ export function collectExtensionContributions(
   activityBarItems.sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
   statusBarItems.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   manifestSearchProviders.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  manifestMarketplaceProviders.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  manifestUpdateProviders.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   manifestTrayMenus.sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
 
   return {
@@ -161,6 +181,8 @@ export function collectExtensionContributions(
     registeredThemes: registeredThemes.length > 0 ? registeredThemes : [FALLBACK_THEME],
     extensionSettingSchemas,
     manifestSearchProviders,
+    manifestMarketplaceProviders,
+    manifestUpdateProviders,
     manifestKeybindings,
     manifestTrayMenus,
   };

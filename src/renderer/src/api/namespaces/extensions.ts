@@ -16,6 +16,12 @@ export function createExtensionsNamespace(host: OboxHostBridge) {
     },
     onDidChange: extEmitter.event,
     rescan: () => host.rescanExtensions(),
+    readReadme(target: string | { extensionId?: string; folderName?: string }) {
+      return host.electronBridge.readExtensionReadme(target);
+    },
+    installOixFromPath(filePath: string) {
+      return host.electronBridge.installOixFromPath(filePath);
+    },
   };
 
   return {

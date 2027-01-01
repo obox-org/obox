@@ -5,8 +5,10 @@ import type {
   ExtensionManifest,
   LocaleCode,
   LocalizedText,
+  MarketplaceProviderContribution,
   ResolvedKeybinding,
   ThemeContribution,
+  UpdateProviderContribution,
   WorkbenchSettings,
 } from '../../core/types';
 import type {
@@ -89,6 +91,9 @@ export interface OboxHostBridge {
   reloadExtension: (extensionId: string) => Promise<boolean>;
   setDebugPanelState: (open: boolean, extensionId?: string) => void;
   getResolvedKeybindings?: () => ResolvedKeybinding[];
+  getManifestMarketplaceProviders?: () => MarketplaceProviderContribution[];
+  getManifestUpdateProviders?: () => UpdateProviderContribution[];
+  ensureExtensionActivated?: (extensionId: string) => Promise<boolean>;
 }
 
 export interface OboxRuntimeController {

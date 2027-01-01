@@ -36,6 +36,7 @@ import { OboxHomeMigrationPanel } from './OboxHomeMigrationPanel';
 import { PermissionsSettingsPanel } from './PermissionsSettingsPanel';
 import { ProxySettingsPanel } from './ProxySettingsPanel';
 import { PythonPackagesPanel } from './PythonPackagesPanel';
+import { UpdateSettingsPanel } from './UpdateSettingsPanel';
 
 type SettingCategory =
   | 'common'
@@ -48,6 +49,7 @@ type SettingCategory =
   | 'ai'
   | 'python'
   | 'web'
+  | 'updates'
   | 'extensions';
 
 function parseTimeListValue(raw: unknown): string[] {
@@ -471,6 +473,7 @@ const SIDEBAR_CATEGORIES: { id: SettingCategory; labelKey: string }[] = [
   { id: 'ai', labelKey: 'settings.cat.ai' },
   { id: 'python', labelKey: 'settings.cat.python' },
   { id: 'web', labelKey: 'settings.cat.web' },
+  { id: 'updates', labelKey: 'settings.cat.updates' },
   { id: 'extensions', labelKey: 'settings.cat.extensions' },
 ];
 
@@ -1022,6 +1025,18 @@ export default function SettingsView() {
       );
     }
     return !selectedUserExtension && activeCategory === 'permissions';
+  }, [activeCategory, search, selectedUserExtension, t]);
+
+  const showUpdatesPanel = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      return (
+        'update updater version release upgrade github 版本 更新 升级 检查更新 アップデート'.includes(q) ||
+        t('settings.updates.title').toLowerCase().includes(q) ||
+        t('settings.updates.desc').toLowerCase().includes(q)
+      );
+    }
+    return !selectedUserExtension && activeCategory === 'updates';
   }, [activeCategory, search, selectedUserExtension, t]);
 
   const showOboxHomePanel = useMemo(() => {
@@ -1907,6 +1922,7 @@ export default function SettingsView() {
                 !showProxyPanel &&
                 !showAiPanel &&
                 !showPythonPanel &&
+                !showUpdatesPanel &&
                 !showOboxHomePanel ? (
                 <div className="py-12 text-center text-xs text-[var(--wb-text-muted)]">
                   {!search.trim() && selectedUserExtension
@@ -1920,6 +1936,7 @@ export default function SettingsView() {
                   {showProxyPanel && <ProxySettingsPanel />}
                   {showAiPanel && <AiSettingsPanel />}
                   {showPythonPanel && <PythonPackagesPanel />}
+                  {showUpdatesPanel && <UpdateSettingsPanel />}
                   {showOboxHomePanel && <OboxHomeMigrationPanel />}
 
                   {showSearchIndexSection && (

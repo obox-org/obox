@@ -304,6 +304,10 @@ const api = {
   pickAndInstallOix: () => ipcRenderer.invoke('extensions:pick-and-install-oix'),
   installOixBuffer: (fileName: string, bytes: Uint8Array) =>
     ipcRenderer.invoke('extensions:install-oix-buffer', { fileName, bytes }),
+  installOixFromPath: (filePath: string) =>
+    ipcRenderer.invoke('extensions:install-oix-file', filePath),
+  readExtensionReadme: (target: string | { extensionId?: string; folderName?: string }) =>
+    ipcRenderer.invoke('extensions:read-readme', target),
   uninstallUserExtension: (payload: string | Record<string, unknown>) =>
     ipcRenderer.invoke('extensions:uninstall-user-extension', payload),
   onExtensionsChanged: (callback: (payload: unknown) => void) => {
@@ -333,6 +337,25 @@ const api = {
     ipcRenderer.invoke('proxy:test', config, targetUrl),
   netFetch: (url: string, options?: Record<string, unknown>) =>
     ipcRenderer.invoke('net:fetch', url, options ?? {}),
+  netDownloadFile: (url: string, destPath: string, options?: Record<string, unknown>) =>
+    ipcRenderer.invoke('net:download-file', url, destPath, options ?? {}),
+  onNetDownloadProgress: (callback: (progress: unknown) => void) => {
+    const handler = (_event: unknown, progress: unknown) => callback(progress);
+    ipcRenderer.on('net:download-progress', handler);
+    return () => ipcRenderer.removeListener('net:download-progress', handler);
+  },
+
+  // Application Update Staging & Installation (`obox.updater`)
+  updaterGetAppInfo: () => ipcRenderer.invoke('updater:get-app-info'),
+  updaterDownloadToStaging: (options: Record<string, unknown>) =>
+    ipcRenderer.invoke('updater:download-to-staging', options ?? {}),
+  updaterInstallDownloaded: (options: Record<string, unknown>) =>
+    ipcRenderer.invoke('updater:install-downloaded', options ?? {}),
+  onUpdaterDownloadProgress: (callback: (progress: unknown) => void) => {
+    const handler = (_event: unknown, progress: unknown) => callback(progress);
+    ipcRenderer.on('updater:download-progress', handler);
+    return () => ipcRenderer.removeListener('updater:download-progress', handler);
+  },
 
   // Single-Turn AI Service (`obox.ai`, OpenAI & Anthropic + Vision)
   setAiConfig: (config: Record<string, unknown>) => ipcRenderer.invoke('ai:set-config', config),

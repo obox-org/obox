@@ -60,12 +60,14 @@ import type {
   KeybindingScope,
   LocaleCode,
   LocalizedText,
+  MarketplaceProviderContribution,
   OpenWindowInstance,
   ResolvedKeybinding,
   SearchProviderContribution,
   SettingSchemaContribution,
   StatusBarContribution,
   ThemeContribution,
+  UpdateProviderContribution,
   WorkbenchRuntimeActions,
   WorkbenchSettings,
   WorkbenchToast,
@@ -122,6 +124,8 @@ export interface WorkbenchContextValue {
   activeTheme: ThemeContribution;
   extensionSettingSchemas: SettingSchemaContribution[];
   registeredSearchProviders: SearchProviderContribution[];
+  registeredMarketplaceProviders: MarketplaceProviderContribution[];
+  registeredUpdateProviders: UpdateProviderContribution[];
   resolvedKeybindings: ResolvedKeybinding[];
   updateKeybinding: (id: string, key: string, scope?: KeybindingScope) => void;
   updateKeybindingScope: (id: string, scope: KeybindingScope) => void;
@@ -207,6 +211,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     (extId: string) => { activationMs?: number; lastError?: string } | undefined
   >(() => undefined);
   const reloadExtRef = useRef<(extId: string) => Promise<boolean>>(async () => false);
+  const ensureActivatedRef = useRef<(extId: string) => Promise<boolean>>(async () => false);
   const activatedIdsRef = useRef<ReadonlySet<string>>(new Set());
   const openSettingsSection = useCallback((section: string) => {
     setSettingsSection(section);
@@ -232,6 +237,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     openSettingsSection: (section: string) => void;
     cycleLocale: () => void;
     resolvedKeybindings: ResolvedKeybinding[];
+    manifestMarketplaceProviders: MarketplaceProviderContribution[];
+    manifestUpdateProviders: UpdateProviderContribution[];
   }>({
     settings: settingsState.settings,
     locale: settingsState.locale,
@@ -262,6 +269,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     openSettingsSection,
     cycleLocale: settingsState.cycleLocale,
     resolvedKeybindings: [],
+    manifestMarketplaceProviders: [],
+    manifestUpdateProviders: [],
   });
 
   const runtimeRef = useRef<OboxRuntimeController | null>(null);
@@ -319,6 +328,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         setDebugPanelOpen(open);
       },
       getResolvedKeybindings: () => bridgeRef.current.resolvedKeybindings,
+      getManifestMarketplaceProviders: () => bridgeRef.current.manifestMarketplaceProviders,
+      getManifestUpdateProviders: () => bridgeRef.current.manifestUpdateProviders,
+      ensureExtensionActivated: (extId) => ensureActivatedRef.current(extId),
     });
     bindGlobalOboxAPI(runtimeRef.current.api);
   }
@@ -356,6 +368,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   contextLookupRef.current = lifecycle.getExtensionContext;
   metricsLookupRef.current = lifecycle.getExtensionLifecycleMetrics;
   reloadExtRef.current = lifecycle.reloadExtension;
+  ensureActivatedRef.current = lifecycle.ensureExtensionActivated;
   activatedIdsRef.current = lifecycle.activatedIds;
 
   // Only extensions loaded through their own activate() lifecycle contribute to obox;
@@ -850,14 +863,28 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     openSettingsSection,
     cycleLocale: settingsState.cycleLocale,
     resolvedKeybindings: keybindingsState.resolvedKeybindings,
+    manifestMarketplaceProviders: contributions.manifestMarketplaceProviders,
+    manifestUpdateProviders: contributions.manifestUpdateProviders,
   };
 
   const [runtimeSearchVersion, setRuntimeSearchVersion] = useState(0);
+  const [runtimeMarketplaceVersion, setRuntimeMarketplaceVersion] = useState(0);
+  const [runtimeUpdaterVersion, setRuntimeUpdaterVersion] = useState(0);
   useEffect(() => {
-    const disp = oboxApi.search.onDidChangeProviders(() => {
+    const dispSearch = oboxApi.search.onDidChangeProviders(() => {
       setRuntimeSearchVersion((v) => v + 1);
     });
-    return () => disp.dispose();
+    const dispMarket = oboxApi.marketplace.onDidChangeProviders(() => {
+      setRuntimeMarketplaceVersion((v) => v + 1);
+    });
+    const dispUpdater = oboxApi.updater.onDidChangeProviders(() => {
+      setRuntimeUpdaterVersion((v) => v + 1);
+    });
+    return () => {
+      dispSearch.dispose();
+      dispMarket.dispose();
+      dispUpdater.dispose();
+    };
   }, [oboxApi]);
 
   const registeredSearchProviders = useMemo(() => {
@@ -872,6 +899,54 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     }
     return Array.from(merged.values()).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   }, [contributions.manifestSearchProviders, oboxApi, runtimeSearchVersion]);
+
+  const registeredMarketplaceProviders = useMemo(() => {
+    void runtimeMarketplaceVersion;
+    return [...oboxApi.marketplace.getProviders()];
+  }, [contributions.manifestMarketplaceProviders, oboxApi, runtimeMarketplaceVersion]);
+
+  const registeredUpdateProviders = useMemo(() => {
+    void runtimeUpdaterVersion;
+    return [...oboxApi.updater.getProviders()];
+  }, [contributions.manifestUpdateProviders, oboxApi, runtimeUpdaterVersion]);
+
+  const autoUpdateCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!isMainWorkbenchWindow || autoUpdateCheckedRef.current) return;
+    if (!settingsState.settings['updater.autoCheck']) return;
+    const providerId = String(settingsState.settings['updater.providerId'] ?? '').trim();
+    if (!providerId) return;
+    const hasProvider = registeredUpdateProviders.some(
+      (p) => p.id === providerId || p.extensionId === providerId,
+    );
+    if (!hasProvider) return;
+    autoUpdateCheckedRef.current = true;
+    const timer = setTimeout(() => {
+      void oboxApi.updater
+        .checkForUpdates(providerId)
+        .then((res) => {
+          if (res.ok && res.hasUpdate) {
+            void oboxApi.window.showNotification({
+              title: 'obox',
+              body: settingsState.t('settings.updates.newVersion', {
+                latest: res.latestVersion,
+                current: res.currentVersion,
+              }),
+              tone: 'info',
+            });
+          }
+        })
+        .catch(() => {});
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [
+    isMainWorkbenchWindow,
+    oboxApi,
+    registeredUpdateProviders,
+    settingsState.settings['updater.autoCheck'],
+    settingsState.settings['updater.providerId'],
+    settingsState.t,
+  ]);
 
   useEffect(() => {
     const disposables = registerBuiltinCommands(oboxApi, () => ({
@@ -1015,6 +1090,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     deactivateAllExtensions: lifecycle.deactivateAllExtensions,
     ...contributions,
     registeredSearchProviders,
+    registeredMarketplaceProviders,
+    registeredUpdateProviders,
     ...keybindingsState,
     registeredTrayMenuItems: trayMenuState.registeredTrayMenuItems,
     activeTheme,

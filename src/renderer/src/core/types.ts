@@ -307,6 +307,113 @@ export interface TrayMenuContribution {
   extensionName?: LocalizedText;
 }
 
+export interface MarketplaceProviderContribution {
+  id: string;
+  name: LocalizedText;
+  description?: LocalizedText;
+  icon?: string;
+  /** Command returning `MarketplaceListResponse` or `MarketplaceExtensionItem[]` */
+  listCommand: string;
+  /** Optional command returning `{ readme: string }` or `string` for an extension item */
+  readmeCommand?: string;
+  /** Command that prepares/downloads an extension `.oix` and returns `{ ok, filePath?, bytesBase64?, fileName?, downloadUrl?, expectedSha256?, installed?, error? }` */
+  installCommand: string;
+  priority?: number;
+  /** Automatically attached by the host from the owning extension */
+  extensionId?: string;
+  /** Automatically attached by the host from the owning extension */
+  extensionName?: LocalizedText;
+}
+
+export interface MarketplaceExtensionItem {
+  id: string;
+  name: LocalizedText;
+  author: string;
+  version: string;
+  description: LocalizedText;
+  category?: ExtensionCategory;
+  icon?: string;
+  runtime?: ExtensionRuntime;
+  tags?: string[];
+  homepage?: string;
+  repository?: string;
+  readme?: string;
+  readmeUrl?: string;
+  downloadUrl?: string;
+  fileName?: string;
+  expectedSha256?: string;
+  size?: number;
+  updatedAt?: string;
+  providerId?: string;
+  extra?: Record<string, unknown>;
+}
+
+export interface MarketplaceListResponse {
+  ok?: boolean;
+  items: MarketplaceExtensionItem[];
+  total?: number;
+  error?: string;
+}
+
+export interface MarketplaceInstallResponse {
+  ok: boolean;
+  extensionId?: string;
+  isUpdate?: boolean;
+  requiresRestart?: boolean;
+  error?: string;
+}
+
+export interface UpdateProviderContribution {
+  id: string;
+  name: LocalizedText;
+  description?: LocalizedText;
+  icon?: string;
+  /** Command checking for updates -> returns `AppUpdateCheckResult` */
+  checkCommand: string;
+  /** Command downloading an update asset -> returns `AppUpdateDownloadResult` */
+  downloadCommand: string;
+  priority?: number;
+  /** Automatically attached by the host from the owning extension */
+  extensionId?: string;
+  /** Automatically attached by the host from the owning extension */
+  extensionName?: LocalizedText;
+}
+
+export interface AppUpdateAsset {
+  name: string;
+  downloadUrl: string;
+  size?: number;
+  platform?: string;
+  arch?: string;
+  sha256?: string;
+  contentType?: string;
+}
+
+export interface AppUpdateCheckResult {
+  ok: boolean;
+  providerId?: string;
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName?: string;
+  releaseNotes?: string;
+  publishedAt?: string;
+  releaseUrl?: string;
+  recommendedAsset?: AppUpdateAsset;
+  assets?: AppUpdateAsset[];
+  error?: string;
+}
+
+export interface AppUpdateDownloadResult {
+  ok: boolean;
+  filePath?: string;
+  fileName?: string;
+  size?: number;
+  sha256?: string;
+  verified?: boolean;
+  error?: string;
+}
+
 export interface ExtensionContributes {
   activityBar?: ActivityBarContribution[];
   views?: ViewContribution[];
@@ -316,6 +423,8 @@ export interface ExtensionContributes {
   themes?: ThemeContribution[];
   settings?: SettingSchemaContribution[];
   searchProviders?: SearchProviderContribution[];
+  marketplaceProviders?: MarketplaceProviderContribution[];
+  updateProviders?: UpdateProviderContribution[];
   keybindings?: KeybindingContribution[];
   trayMenus?: TrayMenuContribution[];
 }
@@ -414,6 +523,8 @@ export interface WorkbenchSettings {
   'web.host': string;
   'web.port': number;
   'web.commandApiEnabled': boolean;
+  'updater.providerId': string;
+  'updater.autoCheck': boolean;
   [customKey: string]: unknown;
 }
 

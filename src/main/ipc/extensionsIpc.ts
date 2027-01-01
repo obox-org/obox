@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import {
   installOixBufferToDiskAsync,
@@ -232,6 +233,139 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
       bytes,
     );
     return finalizeOixResult(result, wasReleased);
+  });
+
+  ipcMain.handle('extensions:install-oix-file', async (_event, rawFilePath) => {
+    const rawPath = String(rawFilePath ?? '').trim();
+    if (!rawPath) {
+      return { ok: false, error: '无效的 .oix 文件路径。' };
+    }
+    let resolvedFile: string;
+    try {
+      resolvedFile = fs.realpathSync(path.resolve(rawPath));
+    } catch {
+      return { ok: false, error: '找不到指定的 .oix 文件。' };
+    }
+    if (!resolvedFile.toLowerCase().endsWith('.oix')) {
+      return { ok: false, error: '仅支持安装 .oix 扩展包文件。' };
+    }
+
+    // Confine programmatic `.oix` path installs to `<oboxHome>/updates` or `<userExtensionsDir>/*/(storage|data)`
+    const currentHome = getCurrentOboxHome();
+    const updatesBase = path.resolve(currentHome, 'updates');
+    const userExtsBase = path.resolve(deps.getUserExtensionsDir());
+    const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+    const inDir = (target: string, base: string) => {
+      let realBase = base;
+      try {
+        realBase = fs.realpathSync(base);
+      } catch {
+        // ignore
+      }
+      const b = norm(realBase);
+      return norm(target).startsWith(b.endsWith(path.sep) ? b : `${b}${path.sep}`);
+    };
+
+    let allowed = inDir(resolvedFile, updatesBase);
+    if (!allowed && inDir(resolvedFile, userExtsBase)) {
+      let realUserBase = userExtsBase;
+      try {
+        realUserBase = fs.realpathSync(userExtsBase);
+      } catch {
+        // ignore
+      }
+      const rel = path.relative(realUserBase, resolvedFile).split(path.sep);
+      if (rel.length >= 3 && (rel[1] === 'storage' || rel[1] === 'data')) {
+        allowed = true;
+      }
+    }
+    if (!allowed) {
+      return {
+        ok: false,
+        error: '安全策略拦截：仅允许安装位于 obox 更新目录或扩展存储目录中的 .oix 文件。',
+      };
+    }
+
+    const targetExtId = peekOixExtensionIdFromFile(resolvedFile);
+    const wasReleased = targetExtId
+      ? await deps.nativeExtManager.releaseForOverwrite(targetExtId).catch(() => false)
+      : false;
+    const result = await installOixFileFromDiskAsync(deps.getUserExtensionsDir(), resolvedFile);
+    return finalizeOixResult(result, wasReleased);
+  });
+
+  ipcMain.handle('extensions:read-readme', async (_event, rawTarget) => {
+    const query =
+      typeof rawTarget === 'string'
+        ? { extensionId: rawTarget.trim(), folderName: rawTarget.trim() }
+        : asRecord<{ extensionId?: string; folderName?: string }>(rawTarget);
+    const rawId = String(query.extensionId ?? '').trim();
+    const rawFolder = String(query.folderName ?? '').trim();
+    const clean = (s: string) => s.replace(/[^a-zA-Z0-9._-]/g, '');
+    const candidates = new Set<string>();
+    if (clean(rawFolder)) candidates.add(clean(rawFolder));
+    if (clean(rawId)) {
+      candidates.add(clean(rawId));
+      if (rawId.endsWith('.obox')) {
+        candidates.add(clean(rawId.slice(0, -'.obox'.length)));
+      }
+    }
+    if (candidates.size === 0) {
+      return { ok: false, found: false, content: '' };
+    }
+
+    const roots = [deps.getUserExtensionsDir(), deps.systemExtensionsDir];
+    const readmeNames = ['README.md', 'readme.md', 'Readme.md', 'README.MD'];
+    const MAX_README_BYTES = 512 * 1024;
+
+    for (const rootDir of roots) {
+      let realRoot: string;
+      try {
+        realRoot = fs.realpathSync(path.resolve(rootDir));
+      } catch {
+        continue;
+      }
+      for (const folder of candidates) {
+        if (!folder || folder === '.' || folder === '..') continue;
+        const candidateDir = path.join(realRoot, folder);
+        let realDir: string;
+        try {
+          realDir = fs.realpathSync(candidateDir);
+        } catch {
+          continue;
+        }
+        const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
+        if (
+          process.platform === 'win32'
+            ? !realDir.toLowerCase().startsWith(rootPrefix.toLowerCase())
+            : !realDir.startsWith(rootPrefix)
+        ) {
+          continue;
+        }
+        for (const name of readmeNames) {
+          const filePath = path.join(realDir, name);
+          try {
+            const realFile = fs.realpathSync(filePath);
+            const dirPrefix = realDir.endsWith(path.sep) ? realDir : `${realDir}${path.sep}`;
+            if (
+              process.platform === 'win32'
+                ? !realFile.toLowerCase().startsWith(dirPrefix.toLowerCase())
+                : !realFile.startsWith(dirPrefix)
+            ) {
+              continue;
+            }
+            const stat = await fs.promises.stat(realFile);
+            if (!stat.isFile() || stat.size > MAX_README_BYTES) continue;
+            const content = await fs.promises.readFile(realFile, 'utf-8');
+            return { ok: true, found: true, content, path: realFile };
+          } catch {
+            // Try next candidate filename
+          }
+        }
+      }
+    }
+
+    return { ok: true, found: false, content: '' };
   });
 
   ipcMain.handle('extensions:uninstall-user-extension', async (_event, rawTarget) => {

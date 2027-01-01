@@ -8,6 +8,7 @@ import { createEnvNamespace } from '../namespaces/env';
 import { createExtensionsNamespace } from '../namespaces/extensions';
 import { createKeybindingsNamespace } from '../namespaces/keybindings';
 import { createScopedL10n } from '../namespaces/l10n';
+import { createMarketplaceNamespace } from '../namespaces/marketplace';
 import { createNativeNamespace } from '../namespaces/native';
 import { createNetNamespace } from '../namespaces/net';
 import { createPermissionsNamespace } from '../namespaces/permissions';
@@ -15,6 +16,7 @@ import { createPythonNamespace } from '../namespaces/python';
 import { createSearchNamespace } from '../namespaces/search';
 import { createThemesNamespace } from '../namespaces/themes';
 import { createTrayNamespace } from '../namespaces/tray';
+import { createUpdaterNamespace } from '../namespaces/updater';
 import { createWindowNamespace } from '../namespaces/window';
 import { createWorkspaceNamespace } from '../namespaces/workspace';
 import {
@@ -48,6 +50,8 @@ export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
   const nativeNs = createNativeNamespace();
   const dbNs = createDbNamespace(host);
   const permissionsNs = createPermissionsNamespace(host);
+  const marketplaceNs = createMarketplaceNamespace(host, commands);
+  const updaterNs = createUpdaterNamespace(host, commands);
 
   const api: OboxAPI = {
     version: '1.0.0',
@@ -76,6 +80,8 @@ export function createOboxRuntime(host: OboxHostBridge): OboxRuntimeController {
     native: nativeNs.native,
     db: dbNs.db,
     permissions: permissionsNs.permissions,
+    marketplace: marketplaceNs.marketplace,
+    updater: updaterNs.updater,
   };
 
   return {

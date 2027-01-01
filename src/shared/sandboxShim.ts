@@ -632,7 +632,29 @@ export const SANDBOX_OBOX_SHIM = `<script>
     },
     net: {
       fetch: function(url, options) { return call('net.fetch', [url, options]); },
+      downloadFile: function(url, destPath, options) { return call('net.downloadFile', [url, destPath, options], 300000); },
       getProxyConfig: function() { return call('net.getProxyConfig', []); }
+    },
+    extensions: {
+      readReadme: function(target) { return call('extensions.readReadme', [target]); }
+    },
+    marketplace: {
+      getProviders: function() { return call('marketplace.getProviders', []); },
+      registerProvider: function(provider) { return call('marketplace.registerProvider', [provider]); },
+      listExtensions: function(providerId, query) { return call('marketplace.listExtensions', [providerId, query], 60000); },
+      getReadme: function(item, providerId) { return call('marketplace.getReadme', [item, providerId], 30000); },
+      installExtension: function(item, providerId) { return call('marketplace.installExtension', [item, providerId], 240000); }
+    },
+    updater: {
+      getProviders: function() { return call('updater.getProviders', []); },
+      registerProvider: function(provider) { return call('updater.registerProvider', [provider]); },
+      getAppInfo: function() { return call('updater.getAppInfo', []); },
+      getConfiguredProviderId: function() { return call('updater.getConfiguredProviderId', []); },
+      setConfiguredProviderId: function(providerId) { return call('updater.setConfiguredProviderId', [providerId]); },
+      checkForUpdates: function(providerId) { return call('updater.checkForUpdates', [providerId], 60000); },
+      downloadToStaging: function(options) { return call('updater.downloadToStaging', [options], 300000); },
+      downloadUpdate: function(options) { return call('updater.downloadUpdate', [options], 300000); },
+      installDownloadedUpdate: function(options) { return call('updater.installDownloadedUpdate', [options], 60000); }
     },
     ai: {
       chat: function(request) { return call('ai.chat', [request]); },
