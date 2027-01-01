@@ -140,6 +140,20 @@ export interface LauncherActionPayload {
   restoreMain?: boolean;
 }
 
+export interface OixAutoInstallEvent {
+  ok: boolean;
+  filePath?: string;
+  fileName?: string;
+  extensionId?: string;
+  folderName?: string;
+  manifestRaw?: string;
+  entryFiles?: Record<string, string>;
+  i18nFiles?: Record<string, string>;
+  isUpdate?: boolean;
+  requiresRestart?: boolean;
+  error?: string;
+}
+
 export interface OboxElectronAPI {
   isElectron: boolean;
   platform: string;
@@ -227,6 +241,10 @@ export interface OboxElectronAPI {
   // Custom `obox://` OS Protocol Deep-Link API
   consumePendingProtocolUrls: () => Promise<string[]>;
   onProtocolUrl: (callback: (url: string) => void) => () => void;
+
+  // OS `.oix` file association double-click auto-install events
+  consumePendingOixAutoInstalls: () => Promise<OixAutoInstallEvent[]>;
+  onOixAutoInstalled: (callback: (payload: OixAutoInstallEvent) => void) => () => void;
 
   // Bottom-right Desktop Reminder / Notification Window API (`obox.window.showNotification`)
   showNotification: (options: DesktopNotificationOptions) => Promise<{ ok: boolean; id: string }>;

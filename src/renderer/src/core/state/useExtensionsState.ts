@@ -86,8 +86,17 @@ export function useExtensionsState(deps: {
   rt: (value: LocalizedText) => string;
   notify: (message: string, tone?: WorkbenchToast['tone']) => void;
   skipScan?: boolean;
+  onExternalOixInstalled?: (extensionId: string) => void;
 }) {
-  const { electronBridge, locale, t, rt, notify, skipScan = false } = deps;
+  const {
+    electronBridge,
+    locale,
+    t,
+    rt,
+    notify,
+    skipScan = false,
+    onExternalOixInstalled,
+  } = deps;
   const [extFlags, setExtFlags] = useState<PersistedExtFlags>(loadStoredExtFlags);
   const [oixManifests, setOixManifests] = useState<ExtensionManifest[]>(() =>
     electronBridge.isElectron ? [] : loadStoredOixManifests(),
@@ -401,6 +410,57 @@ export function useExtensionsState(deps: {
       requiresRestart: res.requiresRestart,
     });
   }, [electronBridge, notify, registerInstalledOixManifest, t]);
+
+  useEffect(() => {
+    if (skipScan || !electronBridge.isElectron) return;
+    let active = true;
+
+    const handleAutoInstallEvent = (evt: {
+      ok: boolean;
+      fileName?: string;
+      extensionId?: string;
+      folderName?: string;
+      manifestRaw?: string;
+      entryFiles?: Record<string, string>;
+      i18nFiles?: Record<string, string>;
+      isUpdate?: boolean;
+      requiresRestart?: boolean;
+      error?: string;
+    }) => {
+      if (!active || !evt) return;
+      if (!evt.ok || !evt.manifestRaw) {
+        notify(evt.error || t('ext.oix.invalidFile'), 'error');
+        return;
+      }
+      const res = registerInstalledOixManifest({
+        folderName: evt.folderName,
+        manifestRaw: evt.manifestRaw,
+        entryFiles: evt.entryFiles,
+        i18nFiles: evt.i18nFiles,
+        isUpdate: evt.isUpdate,
+        requiresRestart: evt.requiresRestart,
+      });
+      if (res.ok && res.extensionId) {
+        onExternalOixInstalled?.(res.extensionId);
+      }
+    };
+
+    const unsub = electronBridge.onOixAutoInstalled?.(handleAutoInstallEvent);
+    void electronBridge
+      .consumePendingOixAutoInstalls?.()
+      .then((list) => {
+        if (!active || !Array.isArray(list)) return;
+        for (const item of list) {
+          handleAutoInstallEvent(item);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [electronBridge, notify, onExternalOixInstalled, registerInstalledOixManifest, skipScan, t]);
 
   const restartApp = useCallback(async () => {
     try {

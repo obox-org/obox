@@ -15,6 +15,10 @@ import { resolveAppIcons, type ResolvedAppIcons } from './assets/iconResolver';
 import { createExtensionSqliteManager } from './db/sqliteManager';
 import { createNativeExtensionManager } from './extensions/nativeExtManager';
 import {
+  installOixFileFromDiskAsync,
+  peekOixExtensionIdFromFile,
+} from './extensions/oixInstaller';
+import {
   invalidateExtensionScanCache,
   resolveSystemExtensionsDir,
   scanExtensionsDirectoryOnDiskAsync,
@@ -1169,11 +1173,45 @@ export async function bootstrapOboxMain(): Promise<void> {
     }
   }
 
+  const extractOixFilePathsFromArgv = (argv: readonly unknown[]): string[] => {
+    const found: string[] = [];
+    const seen = new Set<string>();
+    for (let i = 1; i < argv.length; i++) {
+      const raw = argv[i];
+      if (typeof raw !== 'string') continue;
+      let candidate = raw.trim().replace(/^["']|["']$/g, '');
+      if (!candidate || candidate.startsWith('-') || /^obox:\/\//i.test(candidate)) continue;
+      if (/^file:\/\//i.test(candidate)) {
+        try {
+          candidate = fileURLToPath(candidate);
+        } catch {
+          continue;
+        }
+      }
+      if (!candidate.toLowerCase().endsWith('.oix')) continue;
+      try {
+        const resolved = fs.realpathSync(path.resolve(candidate));
+        const st = fs.statSync(resolved);
+        if (!st.isFile()) continue;
+        const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        found.push(resolved);
+      } catch {
+        // Ignore non-existent or inaccessible paths
+      }
+    }
+    return found;
+  };
+
   let mainWindow: ElectronBrowserWindow | null = null;
   let isQuitting = false;
   let activeWatcher: DirectoryWatcherHandle | null = null;
   let protocolRendererReady = false;
+  let oixAutoInstallRendererReady = false;
   const pendingProtocolUrls: string[] = [];
+  const pendingExternalOixPaths: string[] = [];
+  const pendingOixAutoInstallEvents: Record<string, unknown>[] = [];
   const MAX_PENDING_PROTOCOL_URLS = 16;
 
   const enqueuePendingProtocolUrl = (rawUrl: string) => {
@@ -1185,19 +1223,39 @@ export async function bootstrapOboxMain(): Promise<void> {
     pendingProtocolUrls.push(parsed.rawUrl);
   };
 
-  // Capture initial `obox://...` URL on cold start (Windows / Linux)
+  const enqueuePendingExternalOixPath = (rawFilePath: string) => {
+    const trimmed = String(rawFilePath ?? '').trim();
+    if (!trimmed || !trimmed.toLowerCase().endsWith('.oix')) return;
+    if (pendingExternalOixPaths.length >= MAX_PENDING_PROTOCOL_URLS) {
+      pendingExternalOixPaths.shift();
+    }
+    pendingExternalOixPaths.push(trimmed);
+  };
+
+  // Capture initial `obox://...` URL and double-clicked `.oix` files on cold start (Windows / Linux)
   const initialProtocolUrl = extractOboxProtocolUrlFromArgv(process.argv);
   if (initialProtocolUrl) {
     enqueuePendingProtocolUrl(initialProtocolUrl);
   }
+  for (const oixPath of extractOixFilePathsFromArgv(process.argv)) {
+    enqueuePendingExternalOixPath(oixPath);
+  }
 
-  // Capture macOS `open-url` events before `whenReady()` resolves as well as at runtime
+  // Capture macOS `open-url` and `open-file` events before `whenReady()` resolves as well as at runtime
   let dispatchProtocolUrl: (rawUrl: string) => void = enqueuePendingProtocolUrl;
+  let dispatchExternalOixFile: (rawPath: string) => void = enqueuePendingExternalOixPath;
   app.on('open-url', (rawEvent, rawUrl) => {
     const evt = rawEvent as { preventDefault?: () => void } | undefined;
     evt?.preventDefault?.();
     if (typeof rawUrl === 'string') {
       dispatchProtocolUrl(rawUrl);
+    }
+  });
+  app.on('open-file', (rawEvent, rawFilePath) => {
+    if (typeof rawFilePath === 'string' && rawFilePath.toLowerCase().endsWith('.oix')) {
+      const evt = rawEvent as { preventDefault?: () => void } | undefined;
+      evt?.preventDefault?.();
+      dispatchExternalOixFile(rawFilePath);
     }
   });
 
@@ -1558,6 +1616,7 @@ export async function bootstrapOboxMain(): Promise<void> {
 
   const openMainWindow = () => {
     protocolRendererReady = false;
+    oixAutoInstallRendererReady = false;
     mainWindow = createMainBrowserWindow({
       app,
       BrowserWindow,
@@ -1582,6 +1641,7 @@ export async function bootstrapOboxMain(): Promise<void> {
     }
     if (mainWindow.webContents.isCrashed?.()) {
       protocolRendererReady = false;
+      oixAutoInstallRendererReady = false;
       if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
         void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);
       } else {
@@ -1612,6 +1672,108 @@ export async function bootstrapOboxMain(): Promise<void> {
     protocolRendererReady = true;
     if (pendingProtocolUrls.length === 0) return [];
     return pendingProtocolUrls.splice(0, pendingProtocolUrls.length);
+  };
+
+  const emitOixAutoInstallEvent = (payload: Record<string, unknown>) => {
+    if (oixAutoInstallRendererReady && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.webContents.send('extensions:oix-auto-installed', payload);
+        return;
+      } catch {
+        // Fall through to queue if mainWindow is mid-reload
+      }
+    }
+    if (pendingOixAutoInstallEvents.length >= MAX_PENDING_PROTOCOL_URLS) {
+      pendingOixAutoInstallEvents.shift();
+    }
+    pendingOixAutoInstallEvents.push(payload);
+  };
+
+  let externalOixInstallChain: Promise<void> = Promise.resolve();
+  const handleIncomingExternalOixFile = (rawFilePath: string) => {
+    if (isQuitting) return;
+    let candidate = String(rawFilePath ?? '').trim().replace(/^["']|["']$/g, '');
+    if (!candidate) return;
+    if (/^file:\/\//i.test(candidate)) {
+      try {
+        candidate = fileURLToPath(candidate);
+      } catch {
+        return;
+      }
+    }
+    if (!candidate.toLowerCase().endsWith('.oix')) return;
+    showMainWindow();
+
+    externalOixInstallChain = externalOixInstallChain
+      .then(async () => {
+        let resolvedFile: string;
+        try {
+          resolvedFile = fs.realpathSync(path.resolve(candidate));
+          if (!fs.statSync(resolvedFile).isFile()) {
+            emitOixAutoInstallEvent({
+              ok: false,
+              filePath: candidate,
+              fileName: path.basename(candidate),
+              error: '找不到指定的 .oix 文件。',
+            });
+            return;
+          }
+        } catch {
+          emitOixAutoInstallEvent({
+            ok: false,
+            filePath: candidate,
+            fileName: path.basename(candidate),
+            error: '找不到指定的 .oix 文件。',
+          });
+          return;
+        }
+
+        const fileName = path.basename(resolvedFile);
+        try {
+          const targetExtId = peekOixExtensionIdFromFile(resolvedFile);
+          const wasReleased = targetExtId
+            ? await nativeExtManager.releaseForOverwrite(targetExtId).catch(() => false)
+            : false;
+          const result = await installOixFileFromDiskAsync(activeUserExtensionsDir, resolvedFile);
+          if (!result.ok) {
+            emitOixAutoInstallEvent({
+              ok: false,
+              filePath: resolvedFile,
+              fileName,
+              error: result.error || '安装 .oix 扩展失败。',
+            });
+            return;
+          }
+          const extId = result.extensionId || result.folderName || '';
+          const wasLoadedNative = Boolean(
+            wasReleased || (extId && nativeExtManager.isLoaded(extId)),
+          );
+          const requiresRestart = Boolean(result.requiresRestart || wasLoadedNative);
+          invalidateExtensionScanCache();
+          broadcastToAllWindows('extensions:changed', await collectAllExtensions());
+          emitOixAutoInstallEvent({
+            ...result,
+            filePath: resolvedFile,
+            fileName,
+            requiresRestart,
+          });
+        } catch (err) {
+          emitOixAutoInstallEvent({
+            ok: false,
+            filePath: resolvedFile,
+            fileName,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      })
+      .catch(() => {});
+  };
+  dispatchExternalOixFile = handleIncomingExternalOixFile;
+
+  const consumePendingOixAutoInstalls = (): Record<string, unknown>[] => {
+    oixAutoInstallRendererReady = true;
+    if (pendingOixAutoInstallEvents.length === 0) return [];
+    return pendingOixAutoInstallEvents.splice(0, pendingOixAutoInstallEvents.length);
   };
 
   const shortcutManager = createGlobalShortcutManager({
@@ -1754,11 +1916,20 @@ export async function bootstrapOboxMain(): Promise<void> {
     replyWebServerCommandResult,
     onConsumePendingProtocolUrls: consumePendingProtocolUrls,
     onOpenProtocolUrl: handleIncomingProtocolUrl,
+    onConsumePendingOixAutoInstalls: consumePendingOixAutoInstalls,
   });
 
   // Create & load the main window FIRST to minimize time-to-first-frame, then defer
   // non-critical background initialization (tray, dock icon, fs watcher, memory sweeper).
   openMainWindow();
+
+  // Process any `.oix` files opened via cold-start argv or early macOS `open-file`
+  if (pendingExternalOixPaths.length > 0) {
+    const queuedOixFiles = pendingExternalOixPaths.splice(0, pendingExternalOixPaths.length);
+    for (const oixPath of queuedOixFiles) {
+      handleIncomingExternalOixFile(oixPath);
+    }
+  }
 
   setImmediate(() => {
     if (isQuitting) return;
@@ -1791,9 +1962,15 @@ export async function bootstrapOboxMain(): Promise<void> {
 
   app.on('second-instance', (_event, rawCommandLine) => {
     if (isQuitting) return;
-    const protocolUrl = extractOboxProtocolUrlFromArgv(
-      Array.isArray(rawCommandLine) ? rawCommandLine : [],
-    );
+    const argv = Array.isArray(rawCommandLine) ? rawCommandLine : [];
+    const oixFiles = extractOixFilePathsFromArgv(argv);
+    if (oixFiles.length > 0) {
+      for (const oixPath of oixFiles) {
+        handleIncomingExternalOixFile(oixPath);
+      }
+      return;
+    }
+    const protocolUrl = extractOboxProtocolUrlFromArgv(argv);
     if (protocolUrl) {
       handleIncomingProtocolUrl(protocolUrl);
       return;

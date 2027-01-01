@@ -95,6 +95,7 @@ export interface RegisterIpcDeps {
   }) => boolean;
   onConsumePendingProtocolUrls?: () => string[];
   onOpenProtocolUrl?: (rawUrl: string) => void;
+  onConsumePendingOixAutoInstalls?: () => unknown[];
 }
 
 export function asRecord<T extends object>(value: unknown): Partial<T> {

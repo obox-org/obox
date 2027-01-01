@@ -135,6 +135,19 @@ const api = {
     return () => ipcRenderer.removeListener('protocol:open-url', handler);
   },
 
+  // OS `.oix` file association double-click auto-install events
+  consumePendingOixAutoInstalls: () =>
+    ipcRenderer.invoke('extensions:consume-pending-oix-installs'),
+  onOixAutoInstalled: (callback: (payload: unknown) => void) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      if (payload && typeof payload === 'object') {
+        callback(payload);
+      }
+    };
+    ipcRenderer.on('extensions:oix-auto-installed', handler);
+    return () => ipcRenderer.removeListener('extensions:oix-auto-installed', handler);
+  },
+
   // Bottom-right Desktop Reminder / Notification Window API (`obox.window.showNotification`)
   showNotification: (options: Record<string, unknown>) =>
     ipcRenderer.invoke('notification:show', options ?? {}),

@@ -126,6 +126,8 @@ function createWebWindowFallback() {
     onChildWindowMessage: () => () => {},
     consumePendingProtocolUrls: async () => [],
     onProtocolUrl: () => () => {},
+    consumePendingOixAutoInstalls: async () => [],
+    onOixAutoInstalled: () => () => {},
     showNotification: async (options: DesktopNotificationOptions) => {
       const id =
         options.id && options.id.trim()

@@ -206,6 +206,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   const settingsState = useSettingsState();
   const overlays = useOverlaysState();
+  const handleExternalOixInstalled = useCallback(() => {
+    setActiveView('extensions');
+  }, []);
+
   const extState = useExtensionsState({
     electronBridge,
     locale: settingsState.locale,
@@ -213,6 +217,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     rt: settingsState.rt,
     notify: overlays.notify,
     skipScan: isOverlayUtilityWindow,
+    onExternalOixInstalled: handleExternalOixInstalled,
   });
 
   // Live ref bridge so singleton OboxRuntime always reads fresh React state

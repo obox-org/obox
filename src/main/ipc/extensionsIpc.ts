@@ -38,6 +38,10 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
   ipcMain.handle('extensions:get-directory', () => deps.systemExtensionsDir);
   ipcMain.handle('extensions:get-user-directory', () => deps.getUserExtensionsDir());
   ipcMain.handle('extensions:scan', async () => deps.collectAllExtensions());
+  ipcMain.handle(
+    'extensions:consume-pending-oix-installs',
+    () => deps.onConsumePendingOixAutoInstalls?.() ?? [],
+  );
 
   const getCurrentOboxHome = () =>
     deps.getOboxHomeDir?.() ?? path.dirname(deps.getUserExtensionsDir());

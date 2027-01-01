@@ -78,6 +78,7 @@ fileAssociations:
   - ext: oix
     name: obox Extension Package
     description: obox User Extension Archive (.oix)
+    mimeType: application/x-obox-extension
     role: Viewer
 protocols:
   - name: obox Protocol

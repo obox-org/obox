@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   MoreHorizontal,
+  PackagePlus,
   Palette,
   PanelRight,
   PictureInPicture2,
@@ -187,25 +188,31 @@ function MarketplaceCard({
   const categoryKey = isTheme ? 'themes' : item.category || 'custom';
 
   return (
-    <div className="group rounded-lg border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:border-[var(--wb-border-strong)] transition-colors p-4 flex flex-col justify-between gap-4">
+    <div className="group rounded-xl border border-[var(--wb-border)] bg-[var(--wb-surface)] hover:border-[var(--wb-accent)]/40 transition-all p-4 flex flex-col justify-between gap-4">
       <button
         type="button"
         onClick={onInspectDetail}
         className="flex items-start gap-3 text-left min-w-0 cursor-pointer"
       >
-        <div className="w-10 h-10 rounded-lg bg-[var(--wb-surface-elevated)] border border-[var(--wb-border)] flex items-center justify-center text-[var(--wb-accent)] shrink-0">
+        <div
+          className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+            isTheme
+              ? 'bg-[var(--wb-accent-soft)] border-[var(--wb-accent)]/25 text-[var(--wb-accent)]'
+              : 'bg-[var(--wb-surface-elevated)] border-[var(--wb-border)] text-[var(--wb-accent)]'
+          }`}
+        >
           <WorkbenchIcon name={item.icon || (isTheme ? 'Palette' : 'Package')} className="w-5 h-5" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-[var(--wb-text)] group-hover:text-[var(--wb-accent)] transition-colors truncate">
+            <h3 className="text-sm font-semibold text-[var(--wb-text)] group-hover:text-[var(--wb-accent)] transition-colors truncate m-0">
               {rt(item.name)}
             </h3>
             <span className="font-mono text-[11px] text-[var(--wb-text-muted)] shrink-0">
               v{item.version}
             </span>
           </div>
-          <p className="text-xs text-[var(--wb-text-secondary)] mt-1 line-clamp-2 leading-relaxed">
+          <p className="text-xs text-[var(--wb-text-secondary)] mt-1 line-clamp-2 leading-relaxed m-0">
             {rt(item.description)}
           </p>
         </div>
@@ -219,7 +226,7 @@ function MarketplaceCard({
               {t('apps.market.themeBadge')}
             </obox-tag>
           )}
-          <span className="truncate">{item.author}</span>
+          <span className="truncate font-mono">{item.author}</span>
           {!isTheme && (
             <>
               <span>·</span>
@@ -289,8 +296,18 @@ export default function AppsView() {
     rt,
   } = useWorkbench();
 
+  const hasMarketplaceProviders = registeredMarketplaceProviders.length > 0;
   const [viewMode, setViewMode] = useState<'installed' | 'marketplace'>('installed');
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (!hasMarketplaceProviders && viewMode === 'marketplace') {
+      setViewMode('installed');
+    }
+  }, [hasMarketplaceProviders, viewMode]);
+
+  const effectiveViewMode: 'installed' | 'marketplace' =
+    hasMarketplaceProviders && viewMode === 'marketplace' ? 'marketplace' : 'installed';
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('all');
   const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
   const [resolvedMarketDetail, setResolvedMarketDetail] = useState<MarketplaceExtensionItem | null>(
@@ -363,9 +380,9 @@ export default function AppsView() {
   );
 
   useEffect(() => {
-    if (viewMode !== 'marketplace' || !activeProviderId) return;
+    if (effectiveViewMode !== 'marketplace' || !activeProviderId) return;
     void loadMarketplaceItems(activeProviderId, false);
-  }, [activeProviderId, loadMarketplaceItems, viewMode]);
+  }, [activeProviderId, effectiveViewMode, loadMarketplaceItems]);
 
   useEffect(() => {
     if (!detailTarget) {
@@ -914,24 +931,20 @@ export default function AppsView() {
             <h1 className="text-xl font-semibold tracking-tight text-[var(--wb-text)]">
               {t('apps.title')}
             </h1>
-            <obox-segmented
-              size="sm"
-              value={viewMode}
-              options={[
-                { value: 'installed', label: t('apps.tab.installed') },
-                {
-                  value: 'marketplace',
-                  label:
-                    registeredMarketplaceProviders.length > 0
-                      ? `${t('apps.tab.marketplace')} (${registeredMarketplaceProviders.length})`
-                      : t('apps.tab.marketplace'),
-                },
-              ]}
-              onobox-change={(e) => {
-                const next = String(e.detail?.value ?? 'installed');
-                if (next === 'installed' || next === 'marketplace') setViewMode(next);
-              }}
-            />
+            {hasMarketplaceProviders && (
+              <obox-segmented
+                size="sm"
+                value={effectiveViewMode}
+                options={[
+                  { value: 'installed', label: t('apps.tab.installed') },
+                  { value: 'marketplace', label: t('apps.tab.marketplace') },
+                ]}
+                onobox-change={(e) => {
+                  const next = String(e.detail?.value ?? 'installed');
+                  if (next === 'installed' || next === 'marketplace') setViewMode(next);
+                }}
+              />
+            )}
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
@@ -939,25 +952,35 @@ export default function AppsView() {
               <obox-input
                 allow-clear
                 size="sm"
-                value={viewMode === 'installed' ? query : marketQuery}
+                value={effectiveViewMode === 'installed' ? query : marketQuery}
                 placeholder={
-                  viewMode === 'installed'
+                  effectiveViewMode === 'installed'
                     ? t('apps.searchPlaceholder')
                     : t('apps.market.searchPlaceholder')
                 }
                 onobox-input={(e) => {
                   const val = String(e.detail?.value ?? '');
-                  if (viewMode === 'installed') setQuery(val);
+                  if (effectiveViewMode === 'installed') setQuery(val);
                   else setMarketQuery(val);
                 }}
                 onobox-clear={() => {
-                  if (viewMode === 'installed') setQuery('');
+                  if (effectiveViewMode === 'installed') setQuery('');
                   else setMarketQuery('');
                 }}
               >
                 <Search slot="prefix" className="w-3.5 h-3.5" />
               </obox-input>
             </div>
+            {!hasMarketplaceProviders && (
+              <obox-button
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleInstallFromOixClick()}
+              >
+                <PackagePlus className="w-3.5 h-3.5 text-[var(--wb-accent)]" />
+                {t('apps.installOix')}
+              </obox-button>
+            )}
             <input
               ref={oixInputRef}
               type="file"
@@ -992,34 +1015,30 @@ export default function AppsView() {
           </obox-alert>
         )}
 
-        {viewMode === 'marketplace' ? (
+        {effectiveViewMode === 'marketplace' ? (
           <div className="flex flex-col gap-5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-3 flex-wrap">
-                {registeredMarketplaceProviders.length > 0 && (
-                  <>
-                    <Store className="w-4 h-4 text-[var(--wb-accent)] shrink-0" />
-                    <div className="w-64">
-                      <obox-select
-                        size="sm"
-                        value={activeProviderId}
-                        options={registeredMarketplaceProviders.map((p) => ({
-                          value: p.id,
-                          label: rt(p.name),
-                        }))}
-                        onobox-change={(e) => setSelectedProviderId(String(e.detail?.value ?? ''))}
-                      />
-                    </div>
-                  </>
-                )}
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="w-7 h-7 rounded-md bg-[var(--wb-accent-soft)] text-[var(--wb-accent)] flex items-center justify-center shrink-0">
+                  <Store className="w-3.5 h-3.5" />
+                </div>
+                <div className="w-64">
+                  <obox-select
+                    size="sm"
+                    value={activeProviderId}
+                    options={registeredMarketplaceProviders.map((p) => ({
+                      value: p.id,
+                      label: rt(p.name),
+                    }))}
+                    onobox-change={(e) => setSelectedProviderId(String(e.detail?.value ?? ''))}
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
-                {registeredMarketplaceProviders.length > 0 && (
-                  <span className="text-xs text-[var(--wb-text-muted)] font-mono tabular-nums">
-                    {filteredMarketItems.length} / {marketItems.length}
-                  </span>
-                )}
+                <span className="text-xs text-[var(--wb-text-muted)] font-mono tabular-nums">
+                  {filteredMarketItems.length} / {marketItems.length}
+                </span>
                 <obox-dropdown
                   placement="bottom-end"
                   items={marketDropdownItems}
@@ -1043,57 +1062,49 @@ export default function AppsView() {
               </div>
             </div>
 
-            {registeredMarketplaceProviders.length === 0 ? (
+            <obox-tabs
+              value={marketCategory}
+              onobox-change={(e) => {
+                const next = String(e.detail?.value ?? 'all') as MarketCategory;
+                if ((MARKET_CATEGORIES as readonly string[]).includes(next)) {
+                  setMarketCategory(next);
+                }
+              }}
+            >
+              {MARKET_CATEGORIES.map((cat) => (
+                <obox-tab key={cat} value={cat}>
+                  {marketItems.length > 0
+                    ? `${t(`apps.category.${cat}`)} (${marketCategoryCounts[cat]})`
+                    : t(`apps.category.${cat}`)}
+                </obox-tab>
+              ))}
+            </obox-tabs>
+
+            {marketError && <obox-alert tone="error">{marketError}</obox-alert>}
+
+            {marketLoading ? (
               <obox-card padding="lg">
-                <obox-empty title={t('apps.market.noProvidersTitle')} />
+                <div className="py-10 flex items-center justify-center">
+                  <obox-spin tip={t('apps.market.loading')} />
+                </div>
+              </obox-card>
+            ) : filteredMarketItems.length === 0 ? (
+              <obox-card padding="lg">
+                <obox-empty title={t('apps.market.empty')} />
               </obox-card>
             ) : (
-              <>
-                <obox-tabs
-                  value={marketCategory}
-                  onobox-change={(e) => {
-                    const next = String(e.detail?.value ?? 'all') as MarketCategory;
-                    if ((MARKET_CATEGORIES as readonly string[]).includes(next)) {
-                      setMarketCategory(next);
-                    }
-                  }}
-                >
-                  {MARKET_CATEGORIES.map((cat) => (
-                    <obox-tab key={cat} value={cat}>
-                      {marketItems.length > 0
-                        ? `${t(`apps.category.${cat}`)} (${marketCategoryCounts[cat]})`
-                        : t(`apps.category.${cat}`)}
-                    </obox-tab>
-                  ))}
-                </obox-tabs>
-
-                {marketError && <obox-alert tone="error">{marketError}</obox-alert>}
-
-                {marketLoading ? (
-                  <obox-card padding="lg">
-                    <div className="py-10 flex items-center justify-center">
-                      <obox-spin tip={t('apps.market.loading')} />
-                    </div>
-                  </obox-card>
-                ) : filteredMarketItems.length === 0 ? (
-                  <obox-card padding="lg">
-                    <obox-empty title={t('apps.market.empty')} />
-                  </obox-card>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {filteredMarketItems.map((item) => (
-                      <MarketplaceCard
-                        key={`${item.providerId || activeProviderId}:${item.id}`}
-                        item={item}
-                        installedVersion={installedVersionMap.get(item.id)}
-                        installing={installingId === item.id}
-                        onInspectDetail={() => setDetailTarget({ kind: 'marketplace', item })}
-                        onInstall={() => void handleInstallMarketplaceItem(item)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredMarketItems.map((item) => (
+                  <MarketplaceCard
+                    key={`${item.providerId || activeProviderId}:${item.id}`}
+                    item={item}
+                    installedVersion={installedVersionMap.get(item.id)}
+                    installing={installingId === item.id}
+                    onInspectDetail={() => setDetailTarget({ kind: 'marketplace', item })}
+                    onInstall={() => void handleInstallMarketplaceItem(item)}
+                  />
+                ))}
+              </div>
             )}
           </div>
         ) : (

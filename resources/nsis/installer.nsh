@@ -7,10 +7,18 @@
   WriteRegStr HKCU "Software\Classes\obox" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\obox\DefaultIcon" "" "$INSTDIR\obox.exe,0"
   WriteRegStr HKCU "Software\Classes\obox\shell\open\command" "" '"$INSTDIR\obox.exe" "%1"'
+
+  WriteRegStr HKCU "Software\Classes\.oix" "" "obox.oix"
+  WriteRegStr HKCU "Software\Classes\.oix" "Content Type" "application/x-obox-extension"
+  WriteRegStr HKCU "Software\Classes\obox.oix" "" "obox Extension Package"
+  WriteRegStr HKCU "Software\Classes\obox.oix\DefaultIcon" "" "$INSTDIR\obox.exe,0"
+  WriteRegStr HKCU "Software\Classes\obox.oix\shell\open\command" "" '"$INSTDIR\obox.exe" "%1"'
 !macroend
 
 !macro customUnInstall
   DeleteRegKey HKCU "Software\Classes\obox"
+  DeleteRegKey HKCU "Software\Classes\.oix"
+  DeleteRegKey HKCU "Software\Classes\obox.oix"
 !macroend
 
 !macro customUnInit
