@@ -285,6 +285,7 @@ const api = {
     extensionId: string;
     commandId: string;
     args?: unknown[];
+    settings?: Record<string, unknown>;
   }) => ipcRenderer.invoke('sandbox-ext:invoke-command', payload),
   sandboxDeactivateExtension: (extensionId: string) =>
     ipcRenderer.invoke('sandbox-ext:deactivate', extensionId),

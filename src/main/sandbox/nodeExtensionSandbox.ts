@@ -89,6 +89,7 @@ interface ActiveSandboxedExtension {
   subscriptions: Array<{ dispose?: () => void }>;
   deactivateFn?: () => unknown;
   activatedAt: number;
+  settings: Record<string, unknown>;
 }
 
 const MAX_TIMERS_PER_EXTENSION = 64;
@@ -408,7 +409,8 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
         Object.freeze({
           get: <T,>(key: string, defaultValue?: T): T => {
             const fullKey = section ? `${section}.${key}` : key;
-            return (fullKey in initialSettings ? initialSettings[fullKey] : defaultValue) as T;
+            const currentSettings = entry.settings;
+            return (fullKey in currentSettings ? currentSettings[fullKey] : defaultValue) as T;
           },
         }),
     });
@@ -515,6 +517,7 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
       intervals: new Set(),
       subscriptions: [],
       activatedAt: Date.now(),
+      settings: payload.settings ? { ...payload.settings } : {},
     };
 
     const scopedObox = buildScopedOboxApi(
@@ -929,10 +932,14 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
     extensionId: string,
     commandId: string,
     args: unknown[] = [],
+    settings?: Record<string, unknown>,
   ): Promise<NodeSandboxCommandOutcome> => {
     const entry = activeExtensions.get(extensionId);
     if (!entry) {
       return { ok: false, error: `Sandboxed extension "${extensionId}" is not active` };
+    }
+    if (settings && typeof settings === 'object') {
+      entry.settings = { ...settings };
     }
     const handler = entry.commands.get(commandId);
     if (!handler) {

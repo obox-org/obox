@@ -152,11 +152,13 @@ export function registerSecurityIpcHandlers(deps: RegisterIpcDeps): void {
         extensionId: string;
         commandId: string;
         args?: unknown[];
+        settings?: Record<string, unknown>;
       }>(rawPayload);
       return nodeSandbox.invokeCommand(
         String(payload.extensionId ?? ''),
         String(payload.commandId ?? ''),
         Array.isArray(payload.args) ? payload.args : [],
+        payload.settings && typeof payload.settings === 'object' ? payload.settings : undefined,
       );
     });
 

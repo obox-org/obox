@@ -358,6 +358,7 @@ export interface OboxElectronAPI {
     extensionId: string;
     commandId: string;
     args?: unknown[];
+    settings?: Record<string, unknown>;
   }) => Promise<NodeSandboxInvokeResult>;
   sandboxDeactivateExtension: (extensionId: string) => Promise<boolean>;
   sandboxListActive: () => Promise<string[]>;
@@ -1653,6 +1654,8 @@ export interface NodeSandboxActivateRequest {
   locale?: string;
   version?: string;
   isSystem?: boolean;
+  permissions?: string[];
+  settings?: Record<string, unknown>;
 }
 
 export interface NodeSandboxActivateResult {

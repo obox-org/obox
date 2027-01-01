@@ -16,9 +16,11 @@ import type {
   ExtensionSource,
   LocaleCode,
   LocalizedText,
+  MarketplaceProviderContribution,
   SearchProviderContribution,
   StatusBarContribution,
   ThemeContribution,
+  UpdateProviderContribution,
   ViewContribution,
 } from './types';
 
@@ -688,12 +690,14 @@ export function parseExtensionManifest(
                   | 'directory'
                   | 'timeList')
               : ('string' as const),
-          defaultValue:
-            typeof item.defaultValue === 'boolean' ||
-            typeof item.defaultValue === 'number' ||
-            typeof item.defaultValue === 'string'
-              ? item.defaultValue
-              : '',
+          defaultValue: (() => {
+            const rawDefault = item.defaultValue !== undefined ? item.defaultValue : item.default;
+            return typeof rawDefault === 'boolean' ||
+              typeof rawDefault === 'number' ||
+              typeof rawDefault === 'string'
+              ? rawDefault
+              : '';
+          })(),
           options: Array.isArray(item.options)
             ? item.options
                 .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
@@ -736,6 +740,64 @@ export function parseExtensionManifest(
           extensionId: id,
         }))
     : [];
+
+  // 8. Marketplace Providers (pluggable Apps Center catalog extensions)
+  const marketplaceProviders: MarketplaceProviderContribution[] = Array.isArray(
+    rawContributes.marketplaceProviders,
+  )
+    ? rawContributes.marketplaceProviders
+        .filter((item): item is Record<string, unknown> =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof item.id === 'string' &&
+              typeof item.listCommand === 'string' &&
+              typeof item.installCommand === 'string',
+          ),
+        )
+        .map((item) => ({
+          id: String(item.id),
+          name: resolveNlsValue(item.name, i18nBundles, name),
+          description: item.description ? resolveNlsValue(item.description, i18nBundles) : undefined,
+          icon: typeof item.icon === 'string' ? item.icon : undefined,
+          listCommand: String(item.listCommand),
+          detailCommand: typeof item.detailCommand === 'string' ? item.detailCommand : undefined,
+          readmeCommand: typeof item.readmeCommand === 'string' ? item.readmeCommand : undefined,
+          installCommand: String(item.installCommand),
+          priority: typeof item.priority === 'number' ? item.priority : 10,
+          extensionId: id,
+        }))
+    : [];
+
+  // 9. Update Providers (pluggable obox app update extensions)
+  const updateProviders: UpdateProviderContribution[] = Array.isArray(
+    rawContributes.updateProviders,
+  )
+    ? rawContributes.updateProviders
+        .filter((item): item is Record<string, unknown> =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof item.id === 'string' &&
+              typeof item.checkCommand === 'string' &&
+              typeof item.downloadCommand === 'string',
+          ),
+        )
+        .map((item) => ({
+          id: String(item.id),
+          name: resolveNlsValue(item.name, i18nBundles, name),
+          description: item.description ? resolveNlsValue(item.description, i18nBundles) : undefined,
+          icon: typeof item.icon === 'string' ? item.icon : undefined,
+          checkCommand: String(item.checkCommand),
+          downloadCommand: String(item.downloadCommand),
+          priority: typeof item.priority === 'number' ? item.priority : 10,
+          extensionId: id,
+        }))
+    : [];
+
+  const declaredPermissions = Array.isArray(raw.permissions)
+    ? raw.permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+    : undefined;
 
   const rawRuntime = typeof raw.runtime === 'string' ? raw.runtime.trim().toLowerCase() : '';
   const runtime: ExtensionRuntime | undefined =
@@ -799,6 +861,8 @@ export function parseExtensionManifest(
     system: isSystem,
     locked,
     requiresRestart: raw.requiresRestart === true ? true : undefined,
+    permissions:
+      declaredPermissions && declaredPermissions.length > 0 ? declaredPermissions : undefined,
     i18nBundles: Object.keys(i18nBundles).length > 0 ? i18nBundles : undefined,
     contributes: {
       activityBar: activityBar.length > 0 ? activityBar : undefined,
@@ -809,6 +873,8 @@ export function parseExtensionManifest(
       themes: themes.length > 0 ? themes : undefined,
       settings: settingsSchemas.length > 0 ? settingsSchemas : undefined,
       searchProviders: searchProviders.length > 0 ? searchProviders : undefined,
+      marketplaceProviders: marketplaceProviders.length > 0 ? marketplaceProviders : undefined,
+      updateProviders: updateProviders.length > 0 ? updateProviders : undefined,
     },
   };
 }

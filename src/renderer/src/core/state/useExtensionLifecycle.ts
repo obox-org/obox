@@ -1180,6 +1180,11 @@ export function useExtensionLifecycle(deps: {
         !extId.endsWith('.obox')
       ) {
         try {
+          const buildSafeSettings = () => {
+            const safe: Record<string, unknown> = { ...settingsRef.current };
+            delete safe['ai.apiKey'];
+            return safe;
+          };
           const outcome = await electronBridge.sandboxActivateExtension({
             extensionId: extId,
             extensionName: displayExtName,
@@ -1188,6 +1193,8 @@ export function useExtensionLifecycle(deps: {
             locale: oboxApi.env.language,
             version: rec.manifest.version,
             isSystem: false,
+            permissions: rec.manifest.permissions,
+            settings: buildSafeSettings(),
           });
           if (!outcome.ok) {
             return failActivation(
@@ -1202,6 +1209,7 @@ export function useExtensionLifecycle(deps: {
                 extensionId: extId,
                 commandId: cmdId,
                 args,
+                settings: buildSafeSettings(),
               });
               if (!cmdRes.ok) {
                 throw new Error(cmdRes.error || `Sandboxed command "${cmdId}" failed`);
