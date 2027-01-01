@@ -324,8 +324,12 @@ export interface OboxMarketplaceAPI {
   getProviders(): readonly MarketplaceProviderContribution[];
   listExtensions(
     providerId?: string,
-    query?: { search?: string; category?: string },
+    query?: { search?: string; category?: string; forceRefresh?: boolean },
   ): Promise<MarketplaceListResponse>;
+  getDetail(
+    item: MarketplaceExtensionItem,
+    providerId?: string,
+  ): Promise<{ ok: boolean; item: MarketplaceExtensionItem; readme: string; error?: string }>;
   getReadme(
     item: MarketplaceExtensionItem,
     providerId?: string,

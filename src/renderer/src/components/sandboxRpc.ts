@@ -502,7 +502,12 @@ export async function dispatchSandboxRpc(
     case 'marketplace.listExtensions':
       return obox.marketplace.listExtensions(
         typeof args[0] === 'string' ? args[0] : undefined,
-        args[1] as { search?: string; category?: string } | undefined,
+        args[1] as { search?: string; category?: string; forceRefresh?: boolean } | undefined,
+      );
+    case 'marketplace.getDetail':
+      return obox.marketplace.getDetail(
+        (args[0] ?? {}) as MarketplaceExtensionItem,
+        typeof args[1] === 'string' ? args[1] : undefined,
       );
     case 'marketplace.getReadme':
       return obox.marketplace.getReadme(

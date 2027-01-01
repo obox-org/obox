@@ -314,10 +314,14 @@ export interface MarketplaceProviderContribution {
   icon?: string;
   /** Command returning `MarketplaceListResponse` or `MarketplaceExtensionItem[]` */
   listCommand: string;
+  /** Optional command returning enriched item detail and/or README markdown */
+  detailCommand?: string;
   /** Optional command returning `{ readme: string }` or `string` for an extension item */
   readmeCommand?: string;
   /** Command that prepares/downloads an extension `.oix` and returns `{ ok, filePath?, bytesBase64?, fileName?, downloadUrl?, expectedSha256?, installed?, error? }` */
-  installCommand: string;
+  downloadCommand?: string;
+  /** Alias for `downloadCommand` (backwards-compatible) */
+  installCommand?: string;
   priority?: number;
   /** Automatically attached by the host from the owning extension */
   extensionId?: string;
@@ -332,6 +336,10 @@ export interface MarketplaceExtensionItem {
   version: string;
   description: LocalizedText;
   category?: ExtensionCategory;
+  /** Whether this extension is a theme package */
+  isTheme?: boolean;
+  /** Supported OS platforms if platform-specific (e.g. ['win32', 'darwin', 'linux']) */
+  platforms?: string[];
   icon?: string;
   runtime?: ExtensionRuntime;
   tags?: string[];

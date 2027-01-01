@@ -639,28 +639,34 @@ function replayNativeHostCalls(
 
       // ---------------- Marketplace & Updater Providers ----------------
       case 'marketplace.registerProvider': {
-        const id = String(params.id ?? '');
-        const listCommand = String(params.listCommand ?? '');
-        const installCommand = String(params.installCommand ?? '');
-        if (id && listCommand && installCommand) {
+        const raw =
+          params.provider && typeof params.provider === 'object'
+            ? (params.provider as Record<string, unknown>)
+            : params;
+        const id = String(raw.id ?? '');
+        const listCommand = String(raw.listCommand ?? '');
+        const downloadCommand = String(raw.downloadCommand ?? raw.installCommand ?? '');
+        const installCommand = String(raw.installCommand ?? raw.downloadCommand ?? '');
+        if (id && listCommand && (downloadCommand || installCommand)) {
           handles.marketplaceDisposables.get(id)?.dispose();
           const provider: MarketplaceProviderContribution = {
             id,
             name:
-              typeof params.name === 'string' || (params.name && typeof params.name === 'object')
-                ? (params.name as MarketplaceProviderContribution['name'])
+              typeof raw.name === 'string' || (raw.name && typeof raw.name === 'object')
+                ? (raw.name as MarketplaceProviderContribution['name'])
                 : id,
             description:
-              typeof params.description === 'string' ||
-              (params.description && typeof params.description === 'object')
-                ? (params.description as MarketplaceProviderContribution['description'])
+              typeof raw.description === 'string' ||
+              (raw.description && typeof raw.description === 'object')
+                ? (raw.description as MarketplaceProviderContribution['description'])
                 : undefined,
-            icon: typeof params.icon === 'string' ? params.icon : undefined,
+            icon: typeof raw.icon === 'string' ? raw.icon : undefined,
             listCommand,
+            detailCommand: typeof raw.detailCommand === 'string' ? raw.detailCommand : undefined,
+            readmeCommand: typeof raw.readmeCommand === 'string' ? raw.readmeCommand : undefined,
+            downloadCommand,
             installCommand,
-            readmeCommand:
-              typeof params.readmeCommand === 'string' ? params.readmeCommand : undefined,
-            priority: typeof params.priority === 'number' ? params.priority : 10,
+            priority: typeof raw.priority === 'number' ? raw.priority : 10,
             extensionId: extId,
           };
           const disp = oboxApi.marketplace.registerProvider(provider);
@@ -676,26 +682,30 @@ function replayNativeHostCalls(
         break;
       }
       case 'updater.registerProvider': {
-        const id = String(params.id ?? '');
-        const checkCommand = String(params.checkCommand ?? '');
-        const downloadCommand = String(params.downloadCommand ?? '');
+        const raw =
+          params.provider && typeof params.provider === 'object'
+            ? (params.provider as Record<string, unknown>)
+            : params;
+        const id = String(raw.id ?? '');
+        const checkCommand = String(raw.checkCommand ?? '');
+        const downloadCommand = String(raw.downloadCommand ?? '');
         if (id && checkCommand && downloadCommand) {
           handles.updaterDisposables.get(id)?.dispose();
           const provider: UpdateProviderContribution = {
             id,
             name:
-              typeof params.name === 'string' || (params.name && typeof params.name === 'object')
-                ? (params.name as UpdateProviderContribution['name'])
+              typeof raw.name === 'string' || (raw.name && typeof raw.name === 'object')
+                ? (raw.name as UpdateProviderContribution['name'])
                 : id,
             description:
-              typeof params.description === 'string' ||
-              (params.description && typeof params.description === 'object')
-                ? (params.description as UpdateProviderContribution['description'])
+              typeof raw.description === 'string' ||
+              (raw.description && typeof raw.description === 'object')
+                ? (raw.description as UpdateProviderContribution['description'])
                 : undefined,
-            icon: typeof params.icon === 'string' ? params.icon : undefined,
+            icon: typeof raw.icon === 'string' ? raw.icon : undefined,
             checkCommand,
             downloadCommand,
-            priority: typeof params.priority === 'number' ? params.priority : 10,
+            priority: typeof raw.priority === 'number' ? raw.priority : 10,
             extensionId: extId,
           };
           const disp = oboxApi.updater.registerProvider(provider);

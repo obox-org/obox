@@ -752,21 +752,30 @@ export function parseExtensionManifest(
               typeof item === 'object' &&
               typeof item.id === 'string' &&
               typeof item.listCommand === 'string' &&
-              typeof item.installCommand === 'string',
+              (typeof item.downloadCommand === 'string' || typeof item.installCommand === 'string'),
           ),
         )
-        .map((item) => ({
-          id: String(item.id),
-          name: resolveNlsValue(item.name, i18nBundles, name),
-          description: item.description ? resolveNlsValue(item.description, i18nBundles) : undefined,
-          icon: typeof item.icon === 'string' ? item.icon : undefined,
-          listCommand: String(item.listCommand),
-          detailCommand: typeof item.detailCommand === 'string' ? item.detailCommand : undefined,
-          readmeCommand: typeof item.readmeCommand === 'string' ? item.readmeCommand : undefined,
-          installCommand: String(item.installCommand),
-          priority: typeof item.priority === 'number' ? item.priority : 10,
-          extensionId: id,
-        }))
+        .map((item) => {
+          const dlCmd =
+            typeof item.downloadCommand === 'string'
+              ? item.downloadCommand
+              : typeof item.installCommand === 'string'
+                ? item.installCommand
+                : '';
+          return {
+            id: String(item.id),
+            name: resolveNlsValue(item.name, i18nBundles, name),
+            description: item.description ? resolveNlsValue(item.description, i18nBundles) : undefined,
+            icon: typeof item.icon === 'string' ? item.icon : undefined,
+            listCommand: String(item.listCommand),
+            detailCommand: typeof item.detailCommand === 'string' ? item.detailCommand : undefined,
+            readmeCommand: typeof item.readmeCommand === 'string' ? item.readmeCommand : undefined,
+            downloadCommand: dlCmd,
+            installCommand: typeof item.installCommand === 'string' ? item.installCommand : dlCmd,
+            priority: typeof item.priority === 'number' ? item.priority : 10,
+            extensionId: id,
+          };
+        })
     : [];
 
   // 9. Update Providers (pluggable obox app update extensions)

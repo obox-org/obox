@@ -114,7 +114,7 @@ export function collectExtensionContributions(
     }
     if (c.marketplaceProviders) {
       for (const provider of c.marketplaceProviders) {
-        if (!provider?.id || !provider.listCommand || !provider.installCommand) continue;
+        if (!provider?.id || !provider.listCommand || !(provider.downloadCommand || provider.installCommand)) continue;
         manifestMarketplaceProviders.push({ ...provider, extensionId: rec.manifest.id });
       }
     }
