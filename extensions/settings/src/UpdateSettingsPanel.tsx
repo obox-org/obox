@@ -34,7 +34,6 @@ export function UpdateSettingsPanel() {
     settings,
     updateSetting,
     registeredUpdateProviders,
-    extensionSettingSchemas,
     openUpdatePrompt,
     oboxApi,
     setActiveView,
@@ -70,19 +69,6 @@ export function UpdateSettingsPanel() {
     }
     return '';
   }, [configuredProviderId, registeredUpdateProviders]);
-
-  const activeProvider = useMemo(
-    () =>
-      registeredUpdateProviders.find(
-        (p) => p.id === effectiveProviderId || p.extensionId === effectiveProviderId,
-      ),
-    [effectiveProviderId, registeredUpdateProviders],
-  );
-
-  const providerSettingSchemas = useMemo(() => {
-    if (!activeProvider?.extensionId) return [];
-    return extensionSettingSchemas.filter((s) => s.extensionId === activeProvider.extensionId);
-  }, [activeProvider?.extensionId, extensionSettingSchemas]);
 
   useEffect(() => {
     let mounted = true;
@@ -348,86 +334,6 @@ export function UpdateSettingsPanel() {
               onobox-change={(e) => updateSetting('updater.autoCheck', Boolean(e.detail?.checked))}
             />
           </div>
-
-          {providerSettingSchemas.length > 0 && (
-            <div className="pt-3 border-t border-[var(--wb-border)] flex flex-col gap-3">
-              {providerSettingSchemas.map((schema) => {
-                const rawVal = settings[schema.key];
-                const currentVal = rawVal !== undefined ? rawVal : schema.defaultValue;
-                if (schema.type === 'boolean') {
-                  return (
-                    <div key={schema.key} className="flex items-center justify-between gap-4">
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-[var(--wb-text)]">
-                          {rt(schema.title)}
-                        </div>
-                        {schema.description && (
-                          <div className="text-[11px] text-[var(--wb-text-muted)] mt-0.5">
-                            {rt(schema.description)}
-                          </div>
-                        )}
-                      </div>
-                      <obox-switch
-                        checked={Boolean(currentVal)}
-                        onobox-change={(e) =>
-                          updateSetting(schema.key, Boolean(e.detail?.checked))
-                        }
-                      />
-                    </div>
-                  );
-                }
-                if (schema.type === 'select' && schema.options) {
-                  return (
-                    <div key={schema.key} className="flex flex-col gap-1">
-                      <div className="text-xs font-medium text-[var(--wb-text)]">
-                        {rt(schema.title)}
-                      </div>
-                      {schema.description && (
-                        <div className="text-[11px] text-[var(--wb-text-muted)]">
-                          {rt(schema.description)}
-                        </div>
-                      )}
-                      <div className="w-full sm:w-80">
-                        <obox-select
-                          size="sm"
-                          value={String(currentVal ?? '')}
-                          options={schema.options.map((opt) => ({
-                            value: opt.value,
-                            label: rt(opt.label),
-                          }))}
-                          onobox-change={(e) =>
-                            updateSetting(schema.key, String(e.detail?.value ?? ''))
-                          }
-                        />
-                      </div>
-                    </div>
-                  );
-                }
-                return (
-                  <div key={schema.key} className="flex flex-col gap-1">
-                    <div className="text-xs font-medium text-[var(--wb-text)]">
-                      {rt(schema.title)}
-                    </div>
-                    {schema.description && (
-                      <div className="text-[11px] text-[var(--wb-text-muted)]">
-                        {rt(schema.description)}
-                      </div>
-                    )}
-                    <div className="w-full sm:w-96">
-                      <obox-input
-                        size="sm"
-                        value={String(currentVal ?? '')}
-                        placeholder={schema.placeholder ? rt(schema.placeholder) : undefined}
-                        onobox-input={(e) =>
-                          updateSetting(schema.key, String(e.detail?.value ?? ''))
-                        }
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </div>
       </obox-card>
 
