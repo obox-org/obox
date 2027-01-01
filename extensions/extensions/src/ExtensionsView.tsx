@@ -1,33 +1,85 @@
 import {
-  AlertCircle,
-  CheckCircle2,
-  FileArchive,
-  PackagePlus,
-  RefreshCw,
+  ChevronDown,
+  Download,
+  ExternalLink,
+  MoreHorizontal,
+  Palette,
   RotateCw,
   Search,
+  Store,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { MarkdownView, useWorkbench, VirtualList, WorkbenchIcon } from '@obox/api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  MarkdownView,
+  useWorkbench,
+  VirtualList,
+  WorkbenchIcon,
+  type MarketplaceExtensionItem,
+} from '@obox/api';
 
 type ExtensionFilter = 'all' | 'system' | 'user';
+const MARKET_CATEGORIES = [
+  'all',
+  'themes',
+  'developer',
+  'utilities',
+  'productivity',
+  'custom',
+] as const;
+type MarketCategory = (typeof MARKET_CATEGORIES)[number];
+
+function compareSemver(a: string, b: string): number {
+  const pa = String(a || '0.0.0')
+    .replace(/^v/i, '')
+    .split(/[.+-]/)
+    .slice(0, 3)
+    .map((x) => Number(x) || 0);
+  const pb = String(b || '0.0.0')
+    .replace(/^v/i, '')
+    .split(/[.+-]/)
+    .slice(0, 3)
+    .map((x) => Number(x) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  }
+  return 0;
+}
+
+function isThemeMarketplaceItem(item: MarketplaceExtensionItem): boolean {
+  return Boolean(item.isTheme || item.category === 'themes');
+}
+
+function matchesMarketCategory(item: MarketplaceExtensionItem, cat: MarketCategory): boolean {
+  if (cat === 'all') return true;
+  const isTheme = isThemeMarketplaceItem(item);
+  if (cat === 'themes') return isTheme;
+  if (isTheme) return false;
+  if (cat === 'custom') {
+    return (
+      item.category !== 'developer' &&
+      item.category !== 'utilities' &&
+      item.category !== 'productivity'
+    );
+  }
+  return item.category === cat;
+}
 
 export default function ExtensionsView() {
   const {
     extensions,
+    registeredApps,
+    registeredMarketplaceProviders,
     toggleExtensionEnabled,
     installOixFile,
     pickAndInstallOixFile,
     uninstallExtension,
-    extensionsDirectory,
-    userExtensionsDirectory,
-    extensionDiagnostics,
     restartRequiredExtIds,
     restartApp,
     rescanLocalExtensions,
     electronBridge,
     oboxApi,
+    notify,
     openApp,
     updateSetting,
     locale,
@@ -36,7 +88,7 @@ export default function ExtensionsView() {
   } = useWorkbench();
 
   const isZh = locale === 'zh-CN';
-  const [tab, setTab] = useState<'installed' | 'oix'>('installed');
+  const [tab, setTab] = useState<'installed' | 'marketplace'>('installed');
   const [filter, setFilter] = useState<ExtensionFilter>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>('apps.obox');
@@ -45,20 +97,49 @@ export default function ExtensionsView() {
   const [readmeContent, setReadmeContent] = useState('');
   const [readmeError, setReadmeError] = useState('');
 
-  const [isDragging, setIsDragging] = useState(false);
+  // Marketplace state (powered by registered marketplace provider extensions, e.g. obox-marketplace)
+  const [selectedProviderId, setSelectedProviderId] = useState<string>('');
+  const [marketQuery, setMarketQuery] = useState('');
+  const [marketCategory, setMarketCategory] = useState<MarketCategory>('all');
+  const [marketItems, setMarketItems] = useState<MarketplaceExtensionItem[]>([]);
+  const [marketLoading, setMarketLoading] = useState(false);
+  const [marketError, setMarketError] = useState('');
+  const [selectedMarketId, setSelectedMarketId] = useState<string>('');
+  const [resolvedMarketDetail, setResolvedMarketDetail] = useState<MarketplaceExtensionItem | null>(
+    null,
+  );
+  const [marketReadmeLoading, setMarketReadmeLoading] = useState(false);
+  const [marketReadmeContent, setMarketReadmeContent] = useState('');
+  const [marketReadmeError, setMarketReadmeError] = useState('');
+  const [installingId, setInstallingId] = useState<string | null>(null);
+
   const [pendingUninstall, setPendingUninstall] = useState<{
     id: string;
     name: string;
     version: string;
   } | null>(null);
   const [uninstalling, setUninstalling] = useState(false);
-  const [oixStatus, setOixStatus] = useState<{
-    tone: 'error' | 'success' | 'warning';
-    message: string;
-    extensionId?: string;
-    requiresRestart?: boolean;
-  } | null>(null);
   const oixInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeProviderId = useMemo(() => {
+    if (
+      selectedProviderId &&
+      registeredMarketplaceProviders.some((p) => p.id === selectedProviderId)
+    ) {
+      return selectedProviderId;
+    }
+    return registeredMarketplaceProviders[0]?.id ?? '';
+  }, [registeredMarketplaceProviders, selectedProviderId]);
+
+  const installedVersionMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const rec of extensions) {
+      if (rec.installed) {
+        map.set(rec.manifest.id, rec.manifest.version);
+      }
+    }
+    return map;
+  }, [extensions]);
 
   const handleConfirmUninstall = async () => {
     if (!pendingUninstall || uninstalling) return;
@@ -70,6 +151,42 @@ export default function ExtensionsView() {
       setUninstalling(false);
     }
   };
+
+  const loadMarketplaceItems = useCallback(
+    async (providerId: string, forceRefresh = false) => {
+      if (!providerId) {
+        setMarketItems([]);
+        setMarketError('');
+        return;
+      }
+      setMarketLoading(true);
+      setMarketError('');
+      try {
+        const res = await oboxApi.marketplace.listExtensions(providerId, {
+          search: '',
+          category: 'all',
+          forceRefresh,
+        });
+        if (!res.ok) {
+          setMarketItems([]);
+          setMarketError(res.error || t('apps.market.loadFailed'));
+        } else {
+          setMarketItems(res.items);
+        }
+      } catch (err) {
+        setMarketItems([]);
+        setMarketError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setMarketLoading(false);
+      }
+    },
+    [oboxApi, t],
+  );
+
+  useEffect(() => {
+    if (tab !== 'marketplace' || !activeProviderId) return;
+    void loadMarketplaceItems(activeProviderId, false);
+  }, [activeProviderId, loadMarketplaceItems, tab]);
 
   const filteredExtensions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -96,8 +213,56 @@ export default function ExtensionsView() {
     [extensions, filteredExtensions, selectedId],
   );
 
+  const marketCategoryCounts = useMemo(() => {
+    const counts: Record<MarketCategory, number> = {
+      all: marketItems.length,
+      themes: 0,
+      developer: 0,
+      utilities: 0,
+      productivity: 0,
+      custom: 0,
+    };
+    for (const item of marketItems) {
+      if (isThemeMarketplaceItem(item)) {
+        counts.themes += 1;
+      } else if (item.category === 'developer') {
+        counts.developer += 1;
+      } else if (item.category === 'utilities') {
+        counts.utilities += 1;
+      } else if (item.category === 'productivity') {
+        counts.productivity += 1;
+      } else {
+        counts.custom += 1;
+      }
+    }
+    return counts;
+  }, [marketItems]);
+
+  const filteredMarketItems = useMemo(() => {
+    const q = marketQuery.trim().toLowerCase();
+    return marketItems.filter((item) => {
+      if (!matchesMarketCategory(item, marketCategory)) return false;
+      if (!q) return true;
+      return (
+        rt(item.name).toLowerCase().includes(q) ||
+        rt(item.description).toLowerCase().includes(q) ||
+        item.id.toLowerCase().includes(q) ||
+        item.author.toLowerCase().includes(q) ||
+        (item.tags ?? []).some((tag) => tag.toLowerCase().includes(q))
+      );
+    });
+  }, [marketCategory, marketItems, marketQuery, rt]);
+
+  const selectedMarketItem = useMemo(
+    () =>
+      filteredMarketItems.find((item) => item.id === selectedMarketId) ??
+      filteredMarketItems[0] ??
+      null,
+    [filteredMarketItems, selectedMarketId],
+  );
+
   useEffect(() => {
-    if (!selectedRecord) {
+    if (tab !== 'installed' || !selectedRecord) {
       setReadmeContent('');
       setReadmeError('');
       setReadmeLoading(false);
@@ -131,26 +296,92 @@ export default function ExtensionsView() {
     return () => {
       cancelled = true;
     };
-  }, [oboxApi, selectedRecord]);
+  }, [oboxApi, selectedRecord, tab]);
+
+  useEffect(() => {
+    if (tab !== 'marketplace' || !selectedMarketItem) {
+      setResolvedMarketDetail(null);
+      setMarketReadmeContent('');
+      setMarketReadmeError('');
+      setMarketReadmeLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setMarketReadmeLoading(true);
+    setMarketReadmeContent('');
+    setMarketReadmeError('');
+    setResolvedMarketDetail(selectedMarketItem);
+
+    void oboxApi.marketplace
+      .getDetail(selectedMarketItem, selectedMarketItem.providerId || activeProviderId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.item) {
+          setResolvedMarketDetail(res.item);
+        }
+        if (res.ok) {
+          setMarketReadmeContent(res.readme);
+          if (res.error && !res.readme) {
+            setMarketReadmeError(res.error);
+          }
+        } else if (res.error) {
+          setMarketReadmeError(res.error);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setMarketReadmeError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMarketReadmeLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProviderId, oboxApi, selectedMarketItem, tab]);
+
+  const handleInstallMarketplaceItem = async (item: MarketplaceExtensionItem) => {
+    if (installingId) return;
+    setInstallingId(item.id);
+    try {
+      const res = await oboxApi.marketplace.installExtension(
+        item,
+        item.providerId || activeProviderId,
+      );
+      if (!res.ok) {
+        notify(res.error || t('apps.market.installFailed'), 'error');
+      } else if (res.requiresRestart) {
+        notify(
+          t('ext.oix.installedRestartRequired', { name: res.extensionId || rt(item.name) }),
+          'warning',
+        );
+      } else {
+        notify(
+          t('ext.oix.installedSuccess', { name: res.extensionId || rt(item.name) }),
+          'success',
+        );
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setInstallingId(null);
+    }
+  };
 
   const handleOixFiles = async (file: File | undefined) => {
     if (!file) return;
-    setOixStatus(null);
     const res = await installOixFile(file);
     if (!res.ok) {
-      setOixStatus({
-        tone: 'error',
-        message: res.error || t('ext.oix.invalidFile'),
-      });
+      notify(res.error || t('ext.oix.invalidFile'), 'error');
+    } else if (res.requiresRestart) {
+      notify(
+        t('ext.oix.installedRestartRequired', { name: res.extensionId ?? file.name }),
+        'warning',
+      );
     } else {
-      setOixStatus({
-        tone: res.requiresRestart ? 'warning' : 'success',
-        message: res.requiresRestart
-          ? t('ext.oix.installedRestartRequired', { name: res.extensionId ?? file.name })
-          : t('ext.oix.installedSuccess', { name: res.extensionId ?? file.name }),
-        extensionId: res.extensionId,
-        requiresRestart: res.requiresRestart,
-      });
+      notify(t('ext.oix.installedSuccess', { name: res.extensionId ?? file.name }), 'success');
       if (res.extensionId) {
         setSelectedId(res.extensionId);
       }
@@ -158,24 +389,15 @@ export default function ExtensionsView() {
   };
 
   const handlePickOixClick = async () => {
-    setOixStatus(null);
     if (electronBridge.isElectron) {
       const res = await pickAndInstallOixFile();
       if (res.canceled) return;
       if (!res.ok) {
-        setOixStatus({
-          tone: 'error',
-          message: res.error || t('ext.oix.invalidFile'),
-        });
+        notify(res.error || t('ext.oix.invalidFile'), 'error');
+      } else if (res.requiresRestart) {
+        notify(t('ext.oix.installedRestartRequired', { name: res.extensionId ?? '' }), 'warning');
       } else {
-        setOixStatus({
-          tone: res.requiresRestart ? 'warning' : 'success',
-          message: res.requiresRestart
-            ? t('ext.oix.installedRestartRequired', { name: res.extensionId ?? '' })
-            : t('ext.oix.installedSuccess', { name: res.extensionId ?? '' }),
-          extensionId: res.extensionId,
-          requiresRestart: res.requiresRestart,
-        });
+        notify(t('ext.oix.installedSuccess', { name: res.extensionId ?? '' }), 'success');
         if (res.extensionId) {
           setSelectedId(res.extensionId);
         }
@@ -185,25 +407,69 @@ export default function ExtensionsView() {
     }
   };
 
+  const dropdownItems = useMemo(() => {
+    const items: Array<{ key: string; label: string; disabled?: boolean }> = [
+      { key: 'install-oix', label: t('apps.installOix') },
+    ];
+    if (tab === 'marketplace' && activeProviderId) {
+      items.push({
+        key: 'refresh-market',
+        label: t('apps.market.refresh'),
+        disabled: marketLoading,
+      });
+    }
+    items.push({
+      key: 'rescan',
+      label: isZh ? '重新扫描扩展目录' : 'Rescan Directories',
+    });
+    return items;
+  }, [activeProviderId, isZh, marketLoading, t, tab]);
+
+  const activeMarketDetail = resolvedMarketDetail ?? selectedMarketItem;
+
   return (
     <div className="h-full flex bg-[var(--wb-bg)] text-[var(--wb-text)] overflow-hidden">
       <aside className="w-80 lg:w-96 shrink-0 flex flex-col border-r border-[var(--wb-border)] bg-[var(--wb-sidebar)]">
         <div className="p-4 border-b border-[var(--wb-border)] flex flex-col gap-3">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h1 className="text-base font-semibold tracking-tight">{t('ext.title')}</h1>
-              <p className="text-xs text-[var(--wb-text-muted)] mt-0.5">{t('ext.subtitle')}</p>
-            </div>
-            {restartRequiredExtIds.length > 0 && (
-              <obox-button
-                variant="primary"
-                size="xs"
-                onClick={() => void restartApp()}
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-base font-semibold tracking-tight truncate">{t('ext.title')}</h1>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {restartRequiredExtIds.length > 0 && (
+                <obox-button variant="primary" size="xs" onClick={() => void restartApp()}>
+                  <RotateCw className="w-3 h-3" />
+                  {t('ext.restartApp')}
+                </obox-button>
+              )}
+              <obox-dropdown
+                placement="bottom-end"
+                items={dropdownItems}
+                onobox-select={(e) => {
+                  const key = String(e.detail?.key ?? '');
+                  if (key === 'install-oix') {
+                    void handlePickOixClick();
+                  } else if (key === 'refresh-market' && activeProviderId) {
+                    void loadMarketplaceItems(activeProviderId, true);
+                  } else if (key === 'rescan') {
+                    void rescanLocalExtensions();
+                  }
+                }}
               >
-                <RotateCw className="w-3 h-3" />
-                {t('ext.restartApp')}
-              </obox-button>
-            )}
+                <obox-button variant="secondary" size="xs" aria-label={t('apps.market.actions')}>
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                  <ChevronDown className="w-3 h-3" />
+                </obox-button>
+              </obox-dropdown>
+              <input
+                ref={oixInputRef}
+                type="file"
+                accept=".oix"
+                className="hidden"
+                onChange={(e) => {
+                  void handleOixFiles(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+            </div>
           </div>
 
           <obox-tabs
@@ -211,14 +477,18 @@ export default function ExtensionsView() {
             value={tab}
             onobox-change={(e) => {
               const next = String(e.detail?.value ?? 'installed');
-              if (next === 'installed' || next === 'oix') setTab(next);
+              if (next === 'installed' || next === 'marketplace') setTab(next);
             }}
           >
             <obox-tab value="installed">{t('ext.tab.installed')}</obox-tab>
-            <obox-tab value="oix">{t('ext.tab.oix')}</obox-tab>
+            <obox-tab value="marketplace">
+              {registeredMarketplaceProviders.length > 0
+                ? `${t('ext.tab.marketplace')} (${registeredMarketplaceProviders.length})`
+                : t('ext.tab.marketplace')}
+            </obox-tab>
           </obox-tabs>
 
-          {tab === 'installed' && (
+          {tab === 'installed' ? (
             <>
               <obox-input
                 allow-clear
@@ -245,81 +515,141 @@ export default function ExtensionsView() {
                 }}
               />
             </>
-          )}
+          ) : registeredMarketplaceProviders.length > 0 ? (
+            <>
+              <div className="flex items-center gap-2">
+                <Store className="w-4 h-4 text-[var(--wb-accent)] shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <obox-select
+                    size="sm"
+                    value={activeProviderId}
+                    options={registeredMarketplaceProviders.map((p) => ({
+                      value: p.id,
+                      label: rt(p.name),
+                    }))}
+                    onobox-change={(e) => setSelectedProviderId(String(e.detail?.value ?? ''))}
+                  />
+                </div>
+              </div>
+
+              <obox-input
+                allow-clear
+                size="sm"
+                value={marketQuery}
+                placeholder={t('apps.market.searchPlaceholder')}
+                onobox-input={(e) => setMarketQuery(String(e.detail?.value ?? ''))}
+                onobox-clear={() => setMarketQuery('')}
+              >
+                <Search slot="prefix" className="w-3.5 h-3.5" />
+              </obox-input>
+
+              <obox-select
+                size="sm"
+                value={marketCategory}
+                options={MARKET_CATEGORIES.map((cat) => ({
+                  value: cat,
+                  label:
+                    marketItems.length > 0
+                      ? `${t(`apps.category.${cat}`)} (${marketCategoryCounts[cat]})`
+                      : t(`apps.category.${cat}`),
+                }))}
+                onobox-change={(e) => {
+                  const next = String(e.detail?.value ?? 'all') as MarketCategory;
+                  if ((MARKET_CATEGORIES as readonly string[]).includes(next)) {
+                    setMarketCategory(next);
+                  }
+                }}
+              />
+            </>
+          ) : null}
         </div>
 
-        {tab === 'oix' ? (
-          <div className="flex-1 overflow-auto p-4 flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <div className="text-xs font-semibold text-[var(--wb-text)]">
-                {isZh ? '本地扩展目录' : 'Local Extension Directories'}
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--wb-text-muted)]">
-                  {isZh
-                    ? '系统扩展目录 (author: obox · 只读内置)'
-                    : 'System Extensions (author: obox · Built-in Only)'}
-                </span>
-                <div className="px-2.5 py-1.5 rounded-md bg-[var(--wb-input-bg)] border border-[var(--wb-border)] font-mono text-[11px] text-[var(--wb-text-secondary)] truncate">
-                  {extensionsDirectory}
-                </div>
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--wb-text-muted)]">
-                  {isZh
-                    ? '用户扩展安装目录 (.oix 安装目标)'
-                    : 'User Extensions Directory (.oix Target)'}
-                </span>
-                <div className="px-2.5 py-1.5 rounded-md bg-[var(--wb-input-bg)] border border-[var(--wb-border)] font-mono text-[11px] text-[var(--wb-text-secondary)] truncate">
-                  {userExtensionsDirectory}
-                </div>
-              </div>
-              <obox-button
-                block
-                variant="secondary"
-                size="sm"
-                onClick={() => void rescanLocalExtensions()}
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                {isZh ? '重新扫描扩展目录' : 'Rescan Directories'}
-              </obox-button>
+        {tab === 'marketplace' ? (
+          registeredMarketplaceProviders.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center p-6">
+              <obox-empty title={t('apps.market.noProvidersTitle')} />
             </div>
-
-            <div className="flex flex-col gap-2 pt-3 border-t border-[var(--wb-border)]">
-              <div className="text-xs font-semibold text-[var(--wb-text-secondary)]">
-                {isZh ? '已加载扩展包' : 'Loaded Extension Packages'} ({extensionDiagnostics.length})
-              </div>
-              <div className="flex flex-col gap-2">
-                {extensionDiagnostics.map((diag) => (
-                  <div
-                    key={diag.manifestPath}
-                    className="p-2.5 rounded-md border border-[var(--wb-border)] bg-[var(--wb-surface)] flex flex-col gap-1"
+          ) : marketLoading ? (
+            <div className="flex-1 flex items-center justify-center p-6">
+              <obox-spin tip={t('apps.market.loading')} />
+            </div>
+          ) : marketError ? (
+            <div className="p-4">
+              <obox-alert tone="error">{marketError}</obox-alert>
+            </div>
+          ) : filteredMarketItems.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center p-6">
+              <obox-empty title={t('apps.market.empty')} />
+            </div>
+          ) : (
+            <VirtualList
+              items={filteredMarketItems}
+              itemHeight={78}
+              className="flex-1 min-h-0"
+              getKey={(item) => `${item.providerId || activeProviderId}:${item.id}`}
+              renderItem={(item) => {
+                const active = selectedMarketItem?.id === item.id;
+                const isTheme = isThemeMarketplaceItem(item);
+                const categoryKey = isTheme ? 'themes' : item.category || 'custom';
+                const installedVer = installedVersionMap.get(item.id);
+                const hasUpdate = Boolean(
+                  installedVer && compareSemver(item.version, installedVer) > 0,
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMarketId(item.id)}
+                    className={`w-full h-full px-4 py-2.5 text-left flex items-start gap-3 border-b border-[var(--wb-border)] transition-colors cursor-pointer ${
+                      active ? 'bg-[var(--wb-accent-soft)]' : 'hover:bg-[var(--wb-surface-hover)]'
+                    }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-medium text-[var(--wb-text)] truncate">
-                        {diag.folderName}
-                      </span>
-                      {diag.status === 'loaded' ? (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                      ) : (
-                        <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                      )}
+                    <div className="w-9 h-9 rounded-lg bg-[var(--wb-surface)] border border-[var(--wb-border)] flex items-center justify-center text-[var(--wb-accent)] shrink-0">
+                      <WorkbenchIcon
+                        name={item.icon || (isTheme ? 'Palette' : 'Package')}
+                        className="w-4 h-4"
+                      />
                     </div>
-                    <div className="text-[11px] font-mono text-[var(--wb-text-muted)] truncate">
-                      {diag.installPath ?? diag.manifestPath}
-                    </div>
-                    {diag.author && (
-                      <div className="text-[11px] text-[var(--wb-text-secondary)]">
-                        {diag.isSystem ? t('ext.systemLabel') : t('ext.userLabel')} · author:{' '}
-                        {diag.author}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--wb-text)] truncate">
+                          {rt(item.name)}
+                        </span>
+                        <span className="font-mono text-[11px] text-[var(--wb-text-muted)] shrink-0">
+                          v{item.version}
+                        </span>
                       </div>
-                    )}
-                    {diag.error && <div className="text-[11px] text-red-400">{diag.error}</div>}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+                      <p className="text-[11px] text-[var(--wb-text-secondary)] line-clamp-1 mt-0.5">
+                        {rt(item.description)}
+                      </p>
+                      <div className="text-[11px] text-[var(--wb-text-muted)] mt-1 flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex items-center gap-1.5 truncate">
+                          {isTheme ? (
+                            <span className="inline-flex items-center gap-0.5 text-[var(--wb-accent)] font-medium shrink-0">
+                              <Palette className="w-3 h-3" />
+                              {t('apps.market.themeBadge')}
+                            </span>
+                          ) : (
+                            <span className="truncate">{t(`apps.category.${categoryKey}`)}</span>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate font-mono">{item.author}</span>
+                        </div>
+                        {installedVer && (
+                          <span
+                            className={`shrink-0 ml-auto font-medium ${
+                              hasUpdate ? 'text-amber-500' : 'text-emerald-500'
+                            }`}
+                          >
+                            {hasUpdate ? t('apps.market.update') : t('apps.market.installedBadge')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              }}
+            />
+          )
         ) : (
           <VirtualList
             items={filteredExtensions}
@@ -401,123 +731,165 @@ export default function ExtensionsView() {
       </aside>
 
       <main className="flex-1 min-w-0 overflow-auto">
-        {tab === 'oix' ? (
-          <div className="max-w-3xl mx-auto p-6 flex flex-col gap-5">
-            <div className="pb-4 border-b border-[var(--wb-border)]">
-              <h2 className="text-lg font-semibold">{t('ext.oix.title')}</h2>
-              <p className="text-xs text-[var(--wb-text-secondary)] mt-1">{t('ext.oix.desc')}</p>
+        {tab === 'marketplace' ? (
+          activeMarketDetail ? (
+            (() => {
+              const isThemeDetail = isThemeMarketplaceItem(activeMarketDetail);
+              const categoryKey = isThemeDetail ? 'themes' : activeMarketDetail.category || 'custom';
+              const installedVer = installedVersionMap.get(activeMarketDetail.id);
+              const hasUpdate = Boolean(
+                installedVer && compareSemver(activeMarketDetail.version, installedVer) > 0,
+              );
+              const homepageUrl = activeMarketDetail.homepage || activeMarketDetail.repository;
+              const matchingApp = registeredApps.find(
+                (entry) => entry.extensionId === activeMarketDetail.id && !entry.app.hidden,
+              );
+              return (
+                <div className="max-w-4xl mx-auto p-6 flex flex-col gap-6">
+                  {restartRequiredExtIds.length > 0 && (
+                    <obox-alert tone="warning">
+                      <span className="leading-relaxed">
+                        {t('ext.restartBanner', { count: restartRequiredExtIds.length })}
+                      </span>
+                      <obox-button
+                        slot="actions"
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void restartApp()}
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        {t('ext.restartApp')}
+                      </obox-button>
+                    </obox-alert>
+                  )}
+
+                  <div className="flex items-start justify-between gap-4 pb-5 border-b border-[var(--wb-border)] flex-wrap">
+                    <div className="flex items-start gap-4 min-w-0">
+                      <div className="w-14 h-14 rounded-xl bg-[var(--wb-surface)] border border-[var(--wb-border)] flex items-center justify-center text-[var(--wb-accent)] shrink-0">
+                        <WorkbenchIcon
+                          name={activeMarketDetail.icon || (isThemeDetail ? 'Palette' : 'Package')}
+                          className="w-7 h-7"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="text-lg font-semibold text-[var(--wb-text)] m-0">
+                            {rt(activeMarketDetail.name)}
+                          </h2>
+                          <obox-tag tone="neutral">v{activeMarketDetail.version}</obox-tag>
+                          {isThemeDetail ? (
+                            <obox-tag tone="accent">
+                              <Palette className="w-3 h-3 inline mr-0.5" />
+                              {t('apps.market.themeBadge')}
+                            </obox-tag>
+                          ) : (
+                            <obox-tag tone="accent">{t(`apps.category.${categoryKey}`)}</obox-tag>
+                          )}
+                          {installedVer && (
+                            <obox-tag tone={hasUpdate ? 'warning' : 'success'}>
+                              {hasUpdate
+                                ? t('apps.market.updateAvailable', { version: installedVer })
+                                : t('apps.market.installedBadge')}
+                            </obox-tag>
+                          )}
+                        </div>
+                        <div className="text-xs text-[var(--wb-text-muted)] mt-1 flex items-center gap-2 flex-wrap font-mono">
+                          <span>{activeMarketDetail.id}</span>
+                          {activeMarketDetail.author && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>author: {activeMarketDetail.author}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {activeMarketDetail.runtime === 'rust'
+                              ? t('ext.runtime.rust')
+                              : activeMarketDetail.runtime === 'python'
+                                ? t('ext.runtime.python')
+                                : t('ext.runtime.js')}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--wb-text-secondary)] mt-2.5 leading-relaxed max-w-2xl m-0">
+                          {rt(activeMarketDetail.description)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      <obox-button
+                        variant={hasUpdate || !installedVer ? 'primary' : 'secondary'}
+                        size="sm"
+                        loading={installingId === activeMarketDetail.id}
+                        disabled={installingId !== null}
+                        onClick={() => void handleInstallMarketplaceItem(activeMarketDetail)}
+                      >
+                        {installingId !== activeMarketDetail.id && (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        {installingId === activeMarketDetail.id
+                          ? t('apps.market.installing')
+                          : hasUpdate
+                            ? t('apps.market.update')
+                            : installedVer
+                              ? t('apps.market.reinstall')
+                              : t('apps.market.install')}
+                      </obox-button>
+                      {matchingApp && (
+                        <obox-button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => openApp(matchingApp.app.id)}
+                        >
+                          {t('apps.launchDefault')}
+                        </obox-button>
+                      )}
+                      {homepageUrl && /^https?:\/\//i.test(homepageUrl) && (
+                        <obox-button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void oboxApi.env.openExternal(homepageUrl)}
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </obox-button>
+                      )}
+                    </div>
+                  </div>
+
+                  <obox-card title={t('apps.detail.readmeTitle')} padding="lg">
+                    {marketReadmeLoading ? (
+                      <div className="py-10 flex items-center justify-center">
+                        <obox-spin tip={t('apps.detail.loadingReadme')} />
+                      </div>
+                    ) : marketReadmeError ? (
+                      <obox-alert tone="warning">{marketReadmeError}</obox-alert>
+                    ) : marketReadmeContent.trim() ? (
+                      <MarkdownView
+                        content={marketReadmeContent}
+                        onOpenLink={(url) => void oboxApi.env.openExternal(url)}
+                      />
+                    ) : (
+                      <obox-empty title={t('apps.detail.noReadme')} />
+                    )}
+                  </obox-card>
+                </div>
+              );
+            })()
+          ) : (
+            <div className="h-full flex items-center justify-center p-6">
+              {marketLoading ? (
+                <obox-spin tip={t('apps.market.loading')} />
+              ) : (
+                <obox-empty
+                  title={
+                    registeredMarketplaceProviders.length === 0
+                      ? t('apps.market.noProvidersTitle')
+                      : t('apps.market.empty')
+                  }
+                />
+              )}
             </div>
-
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDragging(false);
-                const droppedFile = e.dataTransfer.files?.[0];
-                if (droppedFile) void handleOixFiles(droppedFile);
-              }}
-              className={`rounded-xl border-2 border-dashed p-10 flex flex-col items-center justify-center text-center gap-3 transition-colors ${
-                isDragging
-                  ? 'border-[var(--wb-accent)] bg-[var(--wb-accent-soft)]'
-                  : 'border-[var(--wb-border-strong)] bg-[var(--wb-surface)]'
-              }`}
-            >
-              <div className="w-12 h-12 rounded-xl bg-[var(--wb-surface-elevated)] border border-[var(--wb-border)] flex items-center justify-center text-[var(--wb-accent)]">
-                <FileArchive className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-[var(--wb-text)]">{t('ext.oix.dropTitle')}</p>
-                <p className="text-xs text-[var(--wb-text-muted)] mt-1">{t('ext.oix.dropHint')}</p>
-              </div>
-              <obox-button
-                variant="primary"
-                size="md"
-                onClick={() => void handlePickOixClick()}
-              >
-                <PackagePlus className="w-4 h-4" />
-                {t('ext.oix.selectBtn')}
-              </obox-button>
-              <input
-                ref={oixInputRef}
-                type="file"
-                accept=".oix"
-                className="hidden"
-                onChange={(e) => {
-                  void handleOixFiles(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-              />
-            </div>
-
-            {oixStatus && (
-              <obox-alert tone={oixStatus.tone}>
-                <span className="break-all leading-relaxed">{oixStatus.message}</span>
-                {oixStatus.requiresRestart && (
-                  <obox-button
-                    slot="actions"
-                    variant="primary"
-                    size="sm"
-                    onClick={() => void restartApp()}
-                  >
-                    <RotateCw className="w-3.5 h-3.5" />
-                    {t('ext.restartApp')}
-                  </obox-button>
-                )}
-                {oixStatus.tone !== 'error' && oixStatus.extensionId && (
-                  <obox-button
-                    slot="actions"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setSelectedId(oixStatus.extensionId!);
-                      setTab('installed');
-                    }}
-                  >
-                    {isZh ? '查看扩展' : 'Inspect'}
-                  </obox-button>
-                )}
-              </obox-alert>
-            )}
-
-            <obox-card title={t('ext.oix.policyTitle')} padding="md">
-              <ul className="text-xs text-[var(--wb-text-secondary)] space-y-1.5 list-disc pl-5 leading-relaxed m-0">
-                <li>{t('ext.oix.policyRule1')}</li>
-                <li>{t('ext.oix.policyRule2')}</li>
-                <li>{t('ext.oix.policyRule3')}</li>
-              </ul>
-            </obox-card>
-
-            <obox-card
-              title={
-                isZh
-                  ? '.oix 扩展包结构与打包命令 (TS/JS · Python · Rust)'
-                  : '.oix Package Layout & CLI (TS/JS · Python · Rust)'
-              }
-              padding="md"
-            >
-              <pre className="font-mono text-[11px] leading-5 text-[var(--wb-text-muted)] overflow-auto m-0 select-text">
-{`# TS / JS 扩展（无需声明 target）：
-my-tool.acme-1.0.0.oix (ZIP)
-├── manifest.json       # author ≠ "obox"
-├── index.html          # 微前端入口（可选）
-└── i18n/{zh-CN,en-US}.json
-
-# Python 扩展（Nuitka 编译为 index.pyd / index.so，必须声明 target）：
-# target: win32-x64 | win32-arm64 | linux | macos
-python3 scripts/build_ext.py <name> --target win32-x64
-
-# Rust 扩展（编译为 index.dll / index.so / index.dylib / index.rlib，必须声明 target）：
-python3 scripts/build_ext.py <name> --target win32-x64 --rust-target x86_64-pc-windows-msvc
-
-# 打包 TS/JS 用户扩展：
-npm run pack:oix -- <extensionName>`}
-              </pre>
-            </obox-card>
-          </div>
+          )
         ) : selectedRecord ? (
           <div className="max-w-4xl mx-auto p-6 flex flex-col gap-6">
             {restartRequiredExtIds.length > 0 && (
@@ -587,11 +959,7 @@ npm run pack:oix -- <extensionName>`}
 
               <div className="flex items-center gap-2 shrink-0">
                 {restartRequiredExtIds.includes(selectedRecord.manifest.id) && (
-                  <obox-button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => void restartApp()}
-                  >
+                  <obox-button variant="primary" size="sm" onClick={() => void restartApp()}>
                     <RotateCw className="w-3.5 h-3.5" />
                     {t('ext.restartApp')}
                   </obox-button>
@@ -657,10 +1025,7 @@ npm run pack:oix -- <extensionName>`}
                     onOpenLink={(url) => void oboxApi.env.openExternal(url)}
                   />
                 ) : (
-                  <obox-empty
-                    title={t('ext.readmeEmpty')}
-                    description={rt(selectedRecord.manifest.description)}
-                  />
+                  <obox-empty title={t('ext.readmeEmpty')} />
                 )}
               </obox-card>
             ) : detailTab === 'overview' ? (
@@ -849,7 +1214,7 @@ npm run pack:oix -- <extensionName>`}
                           >
                             <span className="font-medium">{rt(provider.name)}</span>
                             <span className="font-mono text-[11px] text-[var(--wb-text-muted)] truncate">
-                              {provider.listCommand} · {provider.installCommand}
+                              {provider.listCommand} · {provider.downloadCommand || provider.installCommand}
                             </span>
                           </div>
                         ))}
