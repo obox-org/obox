@@ -16,6 +16,7 @@ import {
   RotateCw,
   Search,
   Store,
+  Trash2,
 } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -173,15 +174,21 @@ function AppCard({
 function MarketplaceCard({
   item,
   installedVersion,
+  canUninstall,
   installing,
+  disabled,
   onInspectDetail,
   onInstall,
+  onUninstall,
 }: {
   item: MarketplaceExtensionItem;
   installedVersion?: string;
+  canUninstall?: boolean;
   installing: boolean;
+  disabled?: boolean;
   onInspectDetail: () => void;
   onInstall: () => void;
+  onUninstall?: () => void;
 }) {
   const { t, rt } = useWorkbench();
   const hasUpdate = Boolean(installedVersion && compareSemver(item.version, installedVersion) > 0);
@@ -246,11 +253,23 @@ function MarketplaceCard({
           >
             <BookOpen className="w-3.5 h-3.5" />
           </obox-button>
+          {isInstalled && canUninstall && onUninstall && (
+            <obox-button
+              variant="text"
+              size="xs"
+              disabled={installing || disabled}
+              onClick={onUninstall}
+              title={t('ext.uninstall')}
+              aria-label={t('ext.uninstall')}
+            >
+              <Trash2 className="w-3.5 h-3.5 text-red-400" />
+            </obox-button>
+          )}
           <obox-button
             variant={hasUpdate || !isInstalled ? 'primary' : 'secondary'}
             size="xs"
             loading={installing}
-            disabled={installing}
+            disabled={installing || disabled}
             onClick={onInstall}
           >
             {!installing && <Download className="w-3 h-3" />}
@@ -286,6 +305,7 @@ export default function AppsView() {
     setActiveView,
     installOixFile,
     pickAndInstallOixFile,
+    uninstallExtension,
     restartRequiredExtIds,
     restartApp,
     electronBridge,
@@ -297,6 +317,8 @@ export default function AppsView() {
     t,
     rt,
   } = useWorkbench();
+
+  const isZh = locale === 'zh-CN';
 
   const hasMarketplaceProviders = registeredMarketplaceProviders.length > 0;
   const [viewMode, setViewMode] = useState<'installed' | 'marketplace'>('installed');
@@ -332,6 +354,12 @@ export default function AppsView() {
   >({});
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updatingAll, setUpdatingAll] = useState(false);
+  const [pendingUninstall, setPendingUninstall] = useState<{
+    id: string;
+    name: string;
+    version: string;
+  } | null>(null);
+  const [uninstalling, setUninstalling] = useState(false);
 
   const oixInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -345,21 +373,51 @@ export default function AppsView() {
     return registeredMarketplaceProviders[0]?.id ?? '';
   }, [registeredMarketplaceProviders, selectedProviderId]);
 
-  const installedVersionMap = useMemo(() => {
-    const map = new Map<string, string>();
+  const installedRecordMap = useMemo(() => {
+    const map = new Map<string, (typeof extensions)[number]>();
     for (const rec of extensions) {
       if (rec.installed) {
-        map.set(rec.manifest.id, rec.manifest.version);
-        map.set(rec.manifest.id.toLowerCase(), rec.manifest.version);
+        map.set(rec.manifest.id, rec);
+        map.set(rec.manifest.id.toLowerCase(), rec);
       }
     }
     return map;
   }, [extensions]);
 
-  const getInstalledVersion = useCallback(
-    (id: string) => installedVersionMap.get(id) ?? installedVersionMap.get(id.toLowerCase()),
-    [installedVersionMap],
+  const getInstalledRecord = useCallback(
+    (id: string) => installedRecordMap.get(id) ?? installedRecordMap.get(id.toLowerCase()),
+    [installedRecordMap],
   );
+
+  const getInstalledVersion = useCallback(
+    (id: string) => getInstalledRecord(id)?.manifest.version,
+    [getInstalledRecord],
+  );
+
+  const handleConfirmUninstall = async () => {
+    if (!pendingUninstall || uninstalling) return;
+    setUninstalling(true);
+    try {
+      const targetId = pendingUninstall.id;
+      await uninstallExtension(targetId);
+      setAvailableUpdates((prev) => {
+        const key = targetId.toLowerCase();
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      if (
+        detailTarget?.kind === 'installed' &&
+        detailTarget.item.extensionId.toLowerCase() === targetId.toLowerCase()
+      ) {
+        setDetailTarget(null);
+      }
+      setPendingUninstall(null);
+    } finally {
+      setUninstalling(false);
+    }
+  };
 
   const checkExtensionUpdates = useCallback(
     async (forceRefresh = false, showFeedback = false) => {
@@ -851,6 +909,51 @@ export default function AppsView() {
     );
   }
 
+  const uninstallConfirmModal = (
+    <obox-modal
+      open={Boolean(pendingUninstall)}
+      title={isZh ? '确认卸载扩展' : 'Confirm Extension Uninstall'}
+      width={440}
+      onobox-cancel={() => {
+        if (!uninstalling) setPendingUninstall(null);
+      }}
+    >
+      {pendingUninstall && (
+        <p className="text-xs text-[var(--wb-text-secondary)] leading-relaxed m-0">
+          {isZh
+            ? `确定要卸载「${pendingUninstall.name}」（v${pendingUninstall.version}）吗？卸载后将移除该扩展程序文件，是否继续？`
+            : `Are you sure you want to uninstall "${pendingUninstall.name}" (v${pendingUninstall.version})? Its extension files will be removed. Continue?`}
+        </p>
+      )}
+      <div slot="footer" className="flex items-center justify-end gap-2">
+        <obox-button
+          variant="secondary"
+          size="sm"
+          disabled={uninstalling}
+          onClick={() => setPendingUninstall(null)}
+        >
+          {isZh ? '取消' : 'Cancel'}
+        </obox-button>
+        <obox-button
+          variant="danger"
+          size="sm"
+          loading={uninstalling}
+          disabled={uninstalling}
+          onClick={() => void handleConfirmUninstall()}
+        >
+          {!uninstalling && <Trash2 className="w-3.5 h-3.5" />}
+          {uninstalling
+            ? isZh
+              ? '正在卸载...'
+              : 'Uninstalling...'
+            : isZh
+              ? '继续卸载'
+              : 'Continue Uninstall'}
+        </obox-button>
+      </div>
+    </obox-modal>
+  );
+
   // App Detail Page (renders README.md for both Installed Apps and Marketplace Extensions)
   if (detailTarget) {
     const isInstalledDetail = detailTarget.kind === 'installed';
@@ -858,9 +961,11 @@ export default function AppsView() {
       detailTarget.kind === 'marketplace'
         ? resolvedMarketDetail ?? detailTarget.item
         : null;
-    const extRecord = isInstalledDetail
-      ? extensions.find((e) => e.manifest.id === detailTarget.item.extensionId)
-      : extensions.find((e) => e.manifest.id === (marketDetailItem?.id ?? ''));
+    const extId = isInstalledDetail ? detailTarget.item.extensionId : marketDetailItem!.id;
+    const extRecord = getInstalledRecord(extId);
+    const canUninstallDetail = Boolean(
+      extRecord && !extRecord.manifest.system && !extRecord.manifest.locked,
+    );
     const isThemeDetail = marketDetailItem ? isThemeMarketplaceItem(marketDetailItem) : false;
     const title = isInstalledDetail
       ? rt(detailTarget.item.app.name)
@@ -877,7 +982,6 @@ export default function AppsView() {
     const author = isInstalledDetail
       ? extRecord?.manifest.author ?? ''
       : marketDetailItem!.author;
-    const extId = isInstalledDetail ? detailTarget.item.extensionId : marketDetailItem!.id;
     const runtime = isInstalledDetail
       ? extRecord?.manifest.runtime ?? 'js'
       : marketDetailItem!.runtime ?? 'js';
@@ -889,7 +993,7 @@ export default function AppsView() {
     const homepageUrl = marketDetailItem
       ? marketDetailItem.homepage || marketDetailItem.repository
       : undefined;
-    const installedVer = getInstalledVersion(extId);
+    const installedVer = extRecord?.manifest.version;
     const pendingExtUpdate = availableUpdates[extId.toLowerCase()];
     const hasUpdate = Boolean(
       marketDetailItem && installedVer && compareSemver(marketDetailItem.version, installedVer) > 0,
@@ -898,7 +1002,10 @@ export default function AppsView() {
       detailTarget.kind === 'installed'
         ? detailTarget.item
         : registeredApps.find(
-            (entry) => entry.extensionId === marketDetailItem!.id && !entry.app.hidden,
+            (entry) =>
+              (entry.extensionId === marketDetailItem!.id ||
+                entry.extensionId.toLowerCase() === marketDetailItem!.id.toLowerCase()) &&
+              !entry.app.hidden,
           );
 
     return (
@@ -1000,7 +1107,7 @@ export default function AppsView() {
                     variant={hasUpdate || !installedVer ? 'primary' : 'secondary'}
                     size="sm"
                     loading={installingId === marketDetailItem.id}
-                    disabled={installingId !== null || updatingAll}
+                    disabled={installingId !== null || updatingAll || uninstalling}
                     onClick={() => void handleInstallMarketplaceItem(marketDetailItem)}
                   >
                     {installingId !== marketDetailItem.id && <Download className="w-3.5 h-3.5" />}
@@ -1014,12 +1121,30 @@ export default function AppsView() {
                   </obox-button>
                 )}
 
+                {marketDetailItem && canUninstallDetail && extRecord && (
+                  <obox-button
+                    variant="danger"
+                    size="sm"
+                    disabled={installingId !== null || updatingAll || uninstalling}
+                    onClick={() =>
+                      setPendingUninstall({
+                        id: extRecord.manifest.id,
+                        name: rt(extRecord.manifest.name),
+                        version: extRecord.manifest.version,
+                      })
+                    }
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {t('ext.uninstall')}
+                  </obox-button>
+                )}
+
                 {isInstalledDetail && pendingExtUpdate && (
                   <obox-button
                     variant="primary"
                     size="sm"
                     loading={installingId === pendingExtUpdate.id}
-                    disabled={installingId !== null || updatingAll}
+                    disabled={installingId !== null || updatingAll || uninstalling}
                     onClick={() => void handleUpdateInstalledExtension(pendingExtUpdate)}
                   >
                     {installingId !== pendingExtUpdate.id && (
@@ -1106,6 +1231,7 @@ export default function AppsView() {
             )}
           </obox-card>
         </div>
+        {uninstallConfirmModal}
       </div>
     );
   }
@@ -1285,16 +1411,34 @@ export default function AppsView() {
               </obox-card>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredMarketItems.map((item) => (
-                  <MarketplaceCard
-                    key={`${item.providerId || activeProviderId}:${item.id}`}
-                    item={item}
-                    installedVersion={getInstalledVersion(item.id)}
-                    installing={installingId === item.id}
-                    onInspectDetail={() => setDetailTarget({ kind: 'marketplace', item })}
-                    onInstall={() => void handleInstallMarketplaceItem(item)}
-                  />
-                ))}
+                {filteredMarketItems.map((item) => {
+                  const installedRec = getInstalledRecord(item.id);
+                  const canUninstall = Boolean(
+                    installedRec && !installedRec.manifest.system && !installedRec.manifest.locked,
+                  );
+                  return (
+                    <MarketplaceCard
+                      key={`${item.providerId || activeProviderId}:${item.id}`}
+                      item={item}
+                      installedVersion={installedRec?.manifest.version}
+                      canUninstall={canUninstall}
+                      installing={installingId === item.id}
+                      disabled={installingId !== null || updatingAll || uninstalling}
+                      onInspectDetail={() => setDetailTarget({ kind: 'marketplace', item })}
+                      onInstall={() => void handleInstallMarketplaceItem(item)}
+                      onUninstall={
+                        installedRec && canUninstall
+                          ? () =>
+                              setPendingUninstall({
+                                id: installedRec.manifest.id,
+                                name: rt(installedRec.manifest.name),
+                                version: installedRec.manifest.version,
+                              })
+                          : undefined
+                      }
+                    />
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1389,6 +1533,7 @@ export default function AppsView() {
           </>
         )}
       </div>
+      {uninstallConfirmModal}
     </div>
   );
 }

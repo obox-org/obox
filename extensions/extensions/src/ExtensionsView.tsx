@@ -238,7 +238,15 @@ export default function ExtensionsView() {
     if (!pendingUninstall || uninstalling) return;
     setUninstalling(true);
     try {
-      await uninstallExtension(pendingUninstall.id);
+      const targetId = pendingUninstall.id;
+      await uninstallExtension(targetId);
+      setAvailableUpdates((prev) => {
+        const key = targetId.toLowerCase();
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
       setPendingUninstall(null);
     } finally {
       setUninstalling(false);
@@ -1128,13 +1136,25 @@ export default function ExtensionsView() {
             (() => {
               const isThemeDetail = isThemeMarketplaceItem(activeMarketDetail);
               const categoryKey = isThemeDetail ? 'themes' : activeMarketDetail.category || 'custom';
-              const installedVer = getInstalledVersion(activeMarketDetail.id);
+              const installedRecord = extensions.find(
+                (e) =>
+                  e.installed &&
+                  (e.manifest.id === activeMarketDetail.id ||
+                    e.manifest.id.toLowerCase() === activeMarketDetail.id.toLowerCase()),
+              );
+              const installedVer = installedRecord?.manifest.version ?? getInstalledVersion(activeMarketDetail.id);
+              const canUninstall = Boolean(
+                installedRecord && !installedRecord.manifest.system && !installedRecord.manifest.locked,
+              );
               const hasUpdate = Boolean(
                 installedVer && compareSemver(activeMarketDetail.version, installedVer) > 0,
               );
               const homepageUrl = activeMarketDetail.homepage || activeMarketDetail.repository;
               const matchingApp = registeredApps.find(
-                (entry) => entry.extensionId === activeMarketDetail.id && !entry.app.hidden,
+                (entry) =>
+                  (entry.extensionId === activeMarketDetail.id ||
+                    entry.extensionId.toLowerCase() === activeMarketDetail.id.toLowerCase()) &&
+                  !entry.app.hidden,
               );
               return (
                 <div className="max-w-4xl mx-auto p-6 flex flex-col gap-5">
@@ -1219,7 +1239,7 @@ export default function ExtensionsView() {
                         variant={hasUpdate || !installedVer ? 'primary' : 'secondary'}
                         size="sm"
                         loading={installingId === activeMarketDetail.id}
-                        disabled={installingId !== null}
+                        disabled={installingId !== null || updatingAll || uninstalling}
                         onClick={() => void handleInstallMarketplaceItem(activeMarketDetail)}
                       >
                         {installingId !== activeMarketDetail.id && (
@@ -1233,6 +1253,23 @@ export default function ExtensionsView() {
                               ? t('apps.market.reinstall')
                               : t('apps.market.install')}
                       </obox-button>
+                      {canUninstall && installedRecord && (
+                        <obox-button
+                          variant="danger"
+                          size="sm"
+                          disabled={installingId !== null || updatingAll || uninstalling}
+                          onClick={() =>
+                            setPendingUninstall({
+                              id: installedRecord.manifest.id,
+                              name: rt(installedRecord.manifest.name),
+                              version: installedRecord.manifest.version,
+                            })
+                          }
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {t('ext.uninstall')}
+                        </obox-button>
+                      )}
                       {matchingApp && (
                         <obox-button
                           variant="secondary"
