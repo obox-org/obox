@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  ArrowUpCircle,
   CheckCircle2,
   ChevronDown,
   Download,
@@ -21,6 +22,7 @@ import {
   VirtualList,
   WorkbenchIcon,
   type MarketplaceExtensionItem,
+  type MarketplaceExtensionUpdateInfo,
 } from '@obox/api';
 
 type ExtensionFilter = 'all' | 'system' | 'user';
@@ -131,6 +133,11 @@ export default function ExtensionsView() {
   const [marketReadmeContent, setMarketReadmeContent] = useState('');
   const [marketReadmeError, setMarketReadmeError] = useState('');
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [availableUpdates, setAvailableUpdates] = useState<
+    Record<string, MarketplaceExtensionUpdateInfo>
+  >({});
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updatingAll, setUpdatingAll] = useState(false);
 
   const [pendingUninstall, setPendingUninstall] = useState<{
     id: string;
@@ -167,10 +174,65 @@ export default function ExtensionsView() {
     for (const rec of extensions) {
       if (rec.installed) {
         map.set(rec.manifest.id, rec.manifest.version);
+        map.set(rec.manifest.id.toLowerCase(), rec.manifest.version);
       }
     }
     return map;
   }, [extensions]);
+
+  const getInstalledVersion = useCallback(
+    (id: string) => installedVersionMap.get(id) ?? installedVersionMap.get(id.toLowerCase()),
+    [installedVersionMap],
+  );
+
+  const checkExtensionUpdates = useCallback(
+    async (forceRefresh = false, showFeedback = false) => {
+      if (!hasMarketplaceProviders) {
+        setAvailableUpdates({});
+        return;
+      }
+      setCheckingUpdates(true);
+      try {
+        const res = await oboxApi.marketplace.checkUpdates(activeProviderId || undefined, {
+          forceRefresh,
+        });
+        const next: Record<string, MarketplaceExtensionUpdateInfo> = {};
+        for (const upd of res.updates) {
+          next[upd.id.toLowerCase()] = upd;
+        }
+        setAvailableUpdates(next);
+        if (showFeedback) {
+          if (!res.ok && res.error) {
+            notify(res.error, 'error');
+          } else if (res.updates.length > 0) {
+            notify(t('ext.market.updatesAvailable', { count: res.updates.length }), 'info');
+          } else {
+            notify(t('ext.market.upToDate'), 'success');
+          }
+        }
+      } catch (err) {
+        if (showFeedback) {
+          notify(err instanceof Error ? err.message : String(err), 'error');
+        }
+      } finally {
+        setCheckingUpdates(false);
+      }
+    },
+    [activeProviderId, hasMarketplaceProviders, notify, oboxApi, t],
+  );
+
+  useEffect(() => {
+    if (!hasMarketplaceProviders || !activeProviderId) {
+      setAvailableUpdates({});
+      return;
+    }
+    void checkExtensionUpdates(false, false);
+  }, [activeProviderId, checkExtensionUpdates, hasMarketplaceProviders]);
+
+  const availableUpdateCount = useMemo(
+    () => Object.keys(availableUpdates).length,
+    [availableUpdates],
+  );
 
   const handleConfirmUninstall = async () => {
     if (!pendingUninstall || uninstalling) return;
@@ -374,30 +436,112 @@ export default function ExtensionsView() {
   }, [activeProviderId, effectiveTab, oboxApi, selectedMarketItem]);
 
   const handleInstallMarketplaceItem = async (item: MarketplaceExtensionItem) => {
-    if (installingId) return;
+    if (installingId || updatingAll) return;
     setInstallingId(item.id);
+    const installedVer = getInstalledVersion(item.id);
+    const isUpgrade = Boolean(installedVer && compareSemver(item.version, installedVer) > 0);
     try {
-      const res = await oboxApi.marketplace.installExtension(
-        item,
-        item.providerId || activeProviderId,
-      );
+      const res = isUpgrade
+        ? await oboxApi.marketplace.updateExtension(item, item.providerId || activeProviderId)
+        : await oboxApi.marketplace.installExtension(item, item.providerId || activeProviderId);
       if (!res.ok) {
         notify(res.error || t('apps.market.installFailed'), 'error');
-      } else if (res.requiresRestart) {
-        notify(
-          t('ext.oix.installedRestartRequired', { name: res.extensionId || rt(item.name) }),
-          'warning',
-        );
       } else {
-        notify(
-          t('ext.oix.installedSuccess', { name: res.extensionId || rt(item.name) }),
-          'success',
-        );
+        setAvailableUpdates((prev) => {
+          const key = item.id.toLowerCase();
+          if (!(key in prev)) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+        if (res.requiresRestart) {
+          notify(
+            t('ext.oix.installedRestartRequired', { name: res.extensionId || rt(item.name) }),
+            'warning',
+          );
+        } else if (isUpgrade) {
+          notify(
+            t('ext.market.updatedSuccess', { name: res.extensionId || rt(item.name) }),
+            'success',
+          );
+        } else {
+          notify(
+            t('ext.oix.installedSuccess', { name: res.extensionId || rt(item.name) }),
+            'success',
+          );
+        }
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
     } finally {
       setInstallingId(null);
+    }
+  };
+
+  const handleUpdateInstalledExtension = async (upd: MarketplaceExtensionUpdateInfo) => {
+    if (installingId || updatingAll) return;
+    setInstallingId(upd.id);
+    try {
+      const res = await oboxApi.marketplace.updateExtension(
+        upd,
+        upd.providerId || activeProviderId,
+      );
+      if (!res.ok) {
+        notify(res.error || t('apps.market.installFailed'), 'error');
+      } else {
+        setAvailableUpdates((prev) => {
+          const next = { ...prev };
+          delete next[upd.id.toLowerCase()];
+          return next;
+        });
+        const label = upd.name ? rt(upd.name) : res.extensionId || upd.id;
+        if (res.requiresRestart) {
+          notify(t('ext.oix.installedRestartRequired', { name: label }), 'warning');
+        } else {
+          notify(t('ext.market.updatedSuccess', { name: label }), 'success');
+        }
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setInstallingId(null);
+    }
+  };
+
+  const handleUpdateAllExtensions = async () => {
+    if (updatingAll || installingId || !hasMarketplaceProviders) return;
+    setUpdatingAll(true);
+    try {
+      const res = await oboxApi.marketplace.updateAllExtensions(activeProviderId || undefined, {
+        forceRefresh: false,
+      });
+      if (res.updated.length > 0) {
+        setAvailableUpdates((prev) => {
+          const next = { ...prev };
+          for (const id of res.updated) {
+            delete next[id.toLowerCase()];
+          }
+          return next;
+        });
+      }
+      if (!res.ok && res.failed.length > 0) {
+        notify(res.error || t('apps.market.installFailed'), 'error');
+      } else if (res.updated.length > 0) {
+        notify(
+          res.requiresRestart
+            ? t('ext.restartBanner', { count: res.updated.length })
+            : t('ext.market.updateAllDone', { count: res.updated.length }),
+          res.requiresRestart ? 'warning' : 'success',
+        );
+      } else if (!res.ok && res.error) {
+        notify(res.error, 'error');
+      } else {
+        notify(t('ext.market.upToDate'), 'success');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setUpdatingAll(false);
     }
   };
 
@@ -456,7 +600,21 @@ export default function ExtensionsView() {
   const marketplaceDropdownItems = useMemo(() => {
     const items: Array<{ key: string; label: string; disabled?: boolean }> = [
       { key: 'install-oix', label: t('apps.installOix') },
+      {
+        key: 'check-updates',
+        label: checkingUpdates ? t('ext.market.checkingUpdates') : t('ext.market.checkUpdates'),
+        disabled: checkingUpdates || updatingAll,
+      },
     ];
+    if (availableUpdateCount > 0) {
+      items.push({
+        key: 'update-all',
+        label: updatingAll
+          ? t('ext.market.updatingAll')
+          : `${t('ext.market.updateAll')} (${availableUpdateCount})`,
+        disabled: updatingAll || installingId !== null,
+      });
+    }
     if (effectiveTab === 'marketplace' && activeProviderId) {
       items.push({
         key: 'refresh-market',
@@ -469,7 +627,17 @@ export default function ExtensionsView() {
       label: isZh ? '重新扫描扩展目录' : 'Rescan Directories',
     });
     return items;
-  }, [activeProviderId, effectiveTab, isZh, marketLoading, t]);
+  }, [
+    activeProviderId,
+    availableUpdateCount,
+    checkingUpdates,
+    effectiveTab,
+    installingId,
+    isZh,
+    marketLoading,
+    t,
+    updatingAll,
+  ]);
 
   const activeMarketDetail = resolvedMarketDetail ?? selectedMarketItem;
 
@@ -494,6 +662,10 @@ export default function ExtensionsView() {
                     const key = String(e.detail?.key ?? '');
                     if (key === 'install-oix') {
                       void handlePickOixClick();
+                    } else if (key === 'check-updates') {
+                      void checkExtensionUpdates(true, true);
+                    } else if (key === 'update-all') {
+                      void handleUpdateAllExtensions();
                     } else if (key === 'refresh-market' && activeProviderId) {
                       void loadMarketplaceItems(activeProviderId, true);
                     } else if (key === 'rescan') {
@@ -573,6 +745,24 @@ export default function ExtensionsView() {
                   if (next === 'all' || next === 'system' || next === 'user') setFilter(next);
                 }}
               />
+
+              {hasMarketplaceProviders && availableUpdateCount > 0 && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-amber-500/30 bg-amber-500/10">
+                  <span className="text-[11px] font-medium text-amber-500 truncate">
+                    {t('ext.market.updatesAvailable', { count: availableUpdateCount })}
+                  </span>
+                  <obox-button
+                    variant="primary"
+                    size="xs"
+                    loading={updatingAll}
+                    disabled={updatingAll || installingId !== null}
+                    onClick={() => void handleUpdateAllExtensions()}
+                  >
+                    {!updatingAll && <ArrowUpCircle className="w-3 h-3" />}
+                    {updatingAll ? t('ext.market.updatingAll') : t('ext.market.updateAll')}
+                  </obox-button>
+                </div>
+              )}
             </>
           )}
 
@@ -717,7 +907,7 @@ export default function ExtensionsView() {
                 const active = selectedMarketItem?.id === item.id;
                 const isTheme = isThemeMarketplaceItem(item);
                 const categoryKey = isTheme ? 'themes' : item.category || 'custom';
-                const installedVer = installedVersionMap.get(item.id);
+                const installedVer = getInstalledVersion(item.id);
                 const hasUpdate = Boolean(
                   installedVer && compareSemver(item.version, installedVer) > 0,
                 );
@@ -798,6 +988,7 @@ export default function ExtensionsView() {
             renderItem={(rec) => {
               const active = selectedRecord?.manifest.id === rec.manifest.id;
               const needsRestart = restartRequiredExtIds.includes(rec.manifest.id);
+              const pendingUpdate = availableUpdates[rec.manifest.id.toLowerCase()];
               return (
                 <button
                   type="button"
@@ -836,8 +1027,8 @@ export default function ExtensionsView() {
                         </span>
                       </div>
                       <span
-                        className={`shrink-0 ml-auto font-sans font-medium ${
-                          needsRestart
+                        className={`shrink-0 ml-auto font-sans font-medium inline-flex items-center gap-1 ${
+                          needsRestart || pendingUpdate
                             ? 'text-amber-500'
                             : rec.manifest.locked
                               ? 'text-[var(--wb-text-secondary)]'
@@ -848,11 +1039,13 @@ export default function ExtensionsView() {
                       >
                         {needsRestart
                           ? t('ext.restartRequired')
-                          : rec.manifest.locked
-                            ? t('ext.coreLocked')
-                            : rec.enabled
-                              ? t('ext.enabledState')
-                              : t('ext.disabledState')}
+                          : pendingUpdate
+                            ? `↑ v${pendingUpdate.latestVersion}`
+                            : rec.manifest.locked
+                              ? t('ext.coreLocked')
+                              : rec.enabled
+                                ? t('ext.enabledState')
+                                : t('ext.disabledState')}
                       </span>
                     </div>
                   </div>
@@ -935,7 +1128,7 @@ export default function ExtensionsView() {
             (() => {
               const isThemeDetail = isThemeMarketplaceItem(activeMarketDetail);
               const categoryKey = isThemeDetail ? 'themes' : activeMarketDetail.category || 'custom';
-              const installedVer = installedVersionMap.get(activeMarketDetail.id);
+              const installedVer = getInstalledVersion(activeMarketDetail.id);
               const hasUpdate = Boolean(
                 installedVer && compareSemver(activeMarketDetail.version, installedVer) > 0,
               );
@@ -1119,6 +1312,11 @@ export default function ExtensionsView() {
                       {rt(selectedRecord.manifest.name)}
                     </h2>
                     <obox-tag tone="neutral">v{selectedRecord.manifest.version}</obox-tag>
+                    {availableUpdates[selectedRecord.manifest.id.toLowerCase()] && (
+                      <obox-tag tone="warning">
+                        → v{availableUpdates[selectedRecord.manifest.id.toLowerCase()].latestVersion}
+                      </obox-tag>
+                    )}
                   </div>
                   <div className="text-xs text-[var(--wb-text-muted)] mt-1.5 flex items-center gap-2 flex-wrap font-mono">
                     <span>
@@ -1153,11 +1351,35 @@ export default function ExtensionsView() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
                 {restartRequiredExtIds.includes(selectedRecord.manifest.id) && (
                   <obox-button variant="primary" size="sm" onClick={() => void restartApp()}>
                     <RotateCw className="w-3.5 h-3.5" />
                     {t('ext.restartApp')}
+                  </obox-button>
+                )}
+                {availableUpdates[selectedRecord.manifest.id.toLowerCase()] && (
+                  <obox-button
+                    variant="primary"
+                    size="sm"
+                    loading={installingId === selectedRecord.manifest.id}
+                    disabled={installingId !== null || updatingAll}
+                    onClick={() =>
+                      void handleUpdateInstalledExtension(
+                        availableUpdates[selectedRecord.manifest.id.toLowerCase()],
+                      )
+                    }
+                  >
+                    {installingId !== selectedRecord.manifest.id && (
+                      <ArrowUpCircle className="w-3.5 h-3.5" />
+                    )}
+                    {installingId === selectedRecord.manifest.id
+                      ? t('apps.market.installing')
+                      : t('ext.market.updateTo', {
+                          version:
+                            availableUpdates[selectedRecord.manifest.id.toLowerCase()]
+                              .latestVersion,
+                        })}
                   </obox-button>
                 )}
                 {selectedRecord.manifest.locked ? (
@@ -1410,8 +1632,14 @@ export default function ExtensionsView() {
                           >
                             <span className="font-medium">{rt(provider.name)}</span>
                             <span className="font-mono text-[11px] text-[var(--wb-text-muted)] truncate">
-                              {provider.listCommand} ·{' '}
-                              {provider.downloadCommand || provider.installCommand}
+                              {[
+                                provider.listCommand,
+                                provider.downloadCommand || provider.installCommand,
+                                provider.checkUpdatesCommand,
+                                provider.updateCommand,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </span>
                           </div>
                         ))}

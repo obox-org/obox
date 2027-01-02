@@ -36,6 +36,7 @@ import type {
   KeybindingContribution,
   LocaleCode,
   MarketplaceExtensionItem,
+  MarketplaceExtensionUpdateInfo,
   MarketplaceProviderContribution,
   ThemeContribution,
   TrayMenuContribution,
@@ -518,6 +519,21 @@ export async function dispatchSandboxRpc(
       return obox.marketplace.installExtension(
         (args[0] ?? {}) as MarketplaceExtensionItem,
         typeof args[1] === 'string' ? args[1] : undefined,
+      );
+    case 'marketplace.checkUpdates':
+      return obox.marketplace.checkUpdates(
+        typeof args[0] === 'string' ? args[0] : undefined,
+        args[1] as { forceRefresh?: boolean; extensionIds?: string[] } | undefined,
+      );
+    case 'marketplace.updateExtension':
+      return obox.marketplace.updateExtension(
+        (args[0] ?? '') as string | MarketplaceExtensionItem | MarketplaceExtensionUpdateInfo,
+        typeof args[1] === 'string' ? args[1] : undefined,
+      );
+    case 'marketplace.updateAllExtensions':
+      return obox.marketplace.updateAllExtensions(
+        typeof args[0] === 'string' ? args[0] : undefined,
+        args[1] as { forceRefresh?: boolean; extensionIds?: string[] } | undefined,
       );
     case 'updater.getProviders':
       return obox.updater.getProviders();

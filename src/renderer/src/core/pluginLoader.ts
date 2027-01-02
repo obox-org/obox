@@ -772,6 +772,9 @@ export function parseExtensionManifest(
             readmeCommand: typeof item.readmeCommand === 'string' ? item.readmeCommand : undefined,
             downloadCommand: dlCmd,
             installCommand: typeof item.installCommand === 'string' ? item.installCommand : dlCmd,
+            checkUpdatesCommand:
+              typeof item.checkUpdatesCommand === 'string' ? item.checkUpdatesCommand : undefined,
+            updateCommand: typeof item.updateCommand === 'string' ? item.updateCommand : undefined,
             priority: typeof item.priority === 'number' ? item.priority : 10,
             extensionId: id,
           };

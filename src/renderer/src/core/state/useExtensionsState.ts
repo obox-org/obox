@@ -318,6 +318,7 @@ export function useExtensionsState(deps: {
       i18nFiles?: Record<string, string>;
       isUpdate?: boolean;
       requiresRestart?: boolean;
+      silent?: boolean;
     }): OixInstallActionResult => {
       const manifest = parseExtensionManifest(payload.manifestRaw, {
         ...payload,
@@ -325,7 +326,7 @@ export function useExtensionsState(deps: {
       });
       if (manifest.system || manifest.author.toLowerCase() === 'obox' || manifest.locked) {
         const error = t('ext.oix.systemForbidden');
-        notify(error, 'error');
+        if (!payload.silent) notify(error, 'error');
         return { ok: false, error };
       }
       const alreadyInstalled = extensions.some((rec) => rec.manifest.id === manifest.id && rec.installed);
@@ -350,8 +351,10 @@ export function useExtensionsState(deps: {
         setRestartRequiredExtIds((prev) =>
           prev.includes(manifest.id) ? prev : [...prev, manifest.id],
         );
-        notify(t('ext.oix.installedRestartRequired', { name: rt(manifest.name) }), 'warning');
-      } else {
+        if (!payload.silent) {
+          notify(t('ext.oix.installedRestartRequired', { name: rt(manifest.name) }), 'warning');
+        }
+      } else if (!payload.silent) {
         notify(t('ext.oix.installedSuccess', { name: rt(manifest.name) }), 'success');
       }
       return { ok: true, extensionId: manifest.id, isUpdate, requiresRestart };
@@ -531,6 +534,7 @@ export function useExtensionsState(deps: {
     restartRequiredExtIds,
     restartApp,
     rescanLocalExtensions,
+    registerInstalledOixManifest,
     toggleExtensionEnabled,
     installOixFile,
     pickAndInstallOixFile,

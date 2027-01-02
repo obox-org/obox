@@ -249,6 +249,15 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     openWorkbenchWindow: ReturnType<typeof useWindowState>['openWorkbenchWindow'];
     updateSetting: <K extends keyof WorkbenchSettings>(key: K, value: WorkbenchSettings[K]) => void;
     rescanLocalExtensions: (silent?: boolean) => Promise<void>;
+    registerInstalledOixManifest: (payload: {
+      folderName?: string;
+      manifestRaw: string;
+      entryFiles?: Record<string, string>;
+      i18nFiles?: Record<string, string>;
+      isUpdate?: boolean;
+      requiresRestart?: boolean;
+      silent?: boolean;
+    }) => unknown;
     setActiveView: (viewId: string) => void;
     openSettingsSection: (section: string) => void;
     cycleLocale: () => void;
@@ -281,6 +290,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     }),
     updateSetting: settingsState.updateSetting,
     rescanLocalExtensions: extState.rescanLocalExtensions,
+    registerInstalledOixManifest: extState.registerInstalledOixManifest,
     setActiveView,
     openSettingsSection,
     cycleLocale: settingsState.cycleLocale,
@@ -322,7 +332,20 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         }),
       getExtensionsDirectory: () => bridgeRef.current.extensionsDirectory,
       getUserExtensionsDirectory: () => bridgeRef.current.userExtensionsDirectory,
-      rescanExtensions: () => bridgeRef.current.rescanLocalExtensions(),
+      rescanExtensions: (silent = false) => bridgeRef.current.rescanLocalExtensions(silent),
+      onOixInstalled: (payload) => {
+        if (payload?.manifestRaw) {
+          bridgeRef.current.registerInstalledOixManifest({
+            folderName: payload.folderName,
+            manifestRaw: payload.manifestRaw,
+            entryFiles: payload.entryFiles,
+            i18nFiles: payload.i18nFiles,
+            isUpdate: payload.isUpdate,
+            requiresRestart: payload.requiresRestart,
+            silent: true,
+          });
+        }
+      },
       getWindowState: () => ({
         focused: typeof document !== 'undefined' ? document.hasFocus() : true,
         maximized: true,
@@ -875,6 +898,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     openWorkbenchWindow: winState.openWorkbenchWindow,
     updateSetting: settingsState.updateSetting,
     rescanLocalExtensions: extState.rescanLocalExtensions,
+    registerInstalledOixManifest: extState.registerInstalledOixManifest,
     setActiveView,
     openSettingsSection,
     cycleLocale: settingsState.cycleLocale,

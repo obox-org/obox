@@ -7,7 +7,10 @@ import type {
   KeybindingContribution,
   LocaleCode,
   LocalizedText,
+  MarketplaceBatchUpdateResponse,
+  MarketplaceCheckUpdatesResponse,
   MarketplaceExtensionItem,
+  MarketplaceExtensionUpdateInfo,
   MarketplaceInstallResponse,
   MarketplaceListResponse,
   MarketplaceProviderContribution,
@@ -338,6 +341,18 @@ export interface OboxMarketplaceAPI {
     item: MarketplaceExtensionItem,
     providerId?: string,
   ): Promise<MarketplaceInstallResponse>;
+  checkUpdates(
+    providerId?: string,
+    options?: { forceRefresh?: boolean; extensionIds?: string[] },
+  ): Promise<MarketplaceCheckUpdatesResponse>;
+  updateExtension(
+    target: string | MarketplaceExtensionItem | MarketplaceExtensionUpdateInfo,
+    providerId?: string,
+  ): Promise<MarketplaceInstallResponse>;
+  updateAllExtensions(
+    providerId?: string,
+    options?: { forceRefresh?: boolean; extensionIds?: string[] },
+  ): Promise<MarketplaceBatchUpdateResponse>;
   readonly onDidChangeProviders: Event<void>;
 }
 

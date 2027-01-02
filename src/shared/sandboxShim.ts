@@ -642,8 +642,12 @@ export const SANDBOX_OBOX_SHIM = `<script>
       getProviders: function() { return call('marketplace.getProviders', []); },
       registerProvider: function(provider) { return call('marketplace.registerProvider', [provider]); },
       listExtensions: function(providerId, query) { return call('marketplace.listExtensions', [providerId, query], 60000); },
+      getDetail: function(item, providerId) { return call('marketplace.getDetail', [item, providerId], 45000); },
       getReadme: function(item, providerId) { return call('marketplace.getReadme', [item, providerId], 30000); },
-      installExtension: function(item, providerId) { return call('marketplace.installExtension', [item, providerId], 240000); }
+      installExtension: function(item, providerId) { return call('marketplace.installExtension', [item, providerId], 240000); },
+      checkUpdates: function(providerId, options) { return call('marketplace.checkUpdates', [providerId, options], 60000); },
+      updateExtension: function(target, providerId) { return call('marketplace.updateExtension', [target, providerId], 240000); },
+      updateAllExtensions: function(providerId, options) { return call('marketplace.updateAllExtensions', [providerId, options], 600000); }
     },
     updater: {
       getProviders: function() { return call('updater.getProviders', []); },

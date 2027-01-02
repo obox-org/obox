@@ -49,7 +49,15 @@ export interface OboxHostBridge {
   getExtensionsInfo: () => ExtensionInfo[];
   getExtensionsDirectory: () => string;
   getUserExtensionsDirectory: () => string;
-  rescanExtensions: () => Promise<void>;
+  rescanExtensions: (silent?: boolean) => Promise<void>;
+  onOixInstalled?: (payload: {
+    folderName?: string;
+    manifestRaw?: string;
+    entryFiles?: Record<string, string>;
+    i18nFiles?: Record<string, string>;
+    isUpdate?: boolean;
+    requiresRestart?: boolean;
+  }) => void;
   getWindowState: () => WindowState;
   showMessage: (
     tone: 'info' | 'warning' | 'error',

@@ -415,6 +415,14 @@ export interface OboxElectronAPI {
   pickAndInstallOix: () => Promise<OixInstallResponse>;
   installOixBuffer: (fileName: string, bytes: Uint8Array) => Promise<OixInstallResponse>;
   installOixFromPath: (filePath: string) => Promise<OixInstallResponse>;
+  downloadAndInstallOix?: (payload: {
+    url: string;
+    fileName?: string;
+    expectedSha256?: string;
+    headers?: Record<string, string>;
+    extensionId?: string;
+    timeoutMs?: number;
+  }) => Promise<OixInstallResponse>;
   readExtensionReadme: (
     target: string | { extensionId?: string; folderName?: string },
   ) => Promise<ExtensionReadmeResponse>;

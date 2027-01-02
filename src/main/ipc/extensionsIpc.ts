@@ -19,6 +19,8 @@ import {
   validateMigrationTarget,
   verifyIsGenuineOboxDirectory,
 } from '../system/oboxHome';
+import { proxiedDownloadFile } from '../system/netProxy';
+import { OBOX_PERMISSIONS } from '../system/permissionManager';
 import { asRecord, type RegisterIpcDeps } from './types';
 
 function toUint8Array(raw: Uint8Array | number[] | undefined): Uint8Array {
@@ -254,31 +256,28 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
       return { ok: false, error: '仅支持安装 .oix 扩展包文件。' };
     }
 
-    // Confine programmatic `.oix` path installs to `<oboxHome>/updates` or `<userExtensionsDir>/*/(storage|data)`
+    // Confine programmatic `.oix` path installs to `<oboxHome>/updates`, `<oboxHome>/storage/<extId>`, or `<userExtensionsDir>/*/(storage|data)`
     const currentHome = getCurrentOboxHome();
     const updatesBase = path.resolve(currentHome, 'updates');
+    const globalStorageBase = path.resolve(currentHome, 'storage');
     const userExtsBase = path.resolve(deps.getUserExtensionsDir());
     const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
-    const inDir = (target: string, base: string) => {
-      let realBase = base;
+    const resolveRealOrNormalized = (base: string) => {
       try {
-        realBase = fs.realpathSync(base);
+        return fs.realpathSync(base);
       } catch {
-        // ignore
+        return path.resolve(base);
       }
-      const b = norm(realBase);
+    };
+    const inDir = (target: string, base: string) => {
+      const b = norm(resolveRealOrNormalized(base));
       return norm(target).startsWith(b.endsWith(path.sep) ? b : `${b}${path.sep}`);
     };
 
-    let allowed = inDir(resolvedFile, updatesBase);
+    let allowed = inDir(resolvedFile, updatesBase) || inDir(resolvedFile, globalStorageBase);
     if (!allowed && inDir(resolvedFile, userExtsBase)) {
-      let realUserBase = userExtsBase;
-      try {
-        realUserBase = fs.realpathSync(userExtsBase);
-      } catch {
-        // ignore
-      }
-      const rel = path.relative(realUserBase, resolvedFile).split(path.sep);
+      const realUserBase = resolveRealOrNormalized(userExtsBase);
+      const rel = path.relative(norm(realUserBase), norm(resolvedFile)).split(path.sep);
       if (rel.length >= 3 && (rel[1] === 'storage' || rel[1] === 'data')) {
         allowed = true;
       }
@@ -299,6 +298,96 @@ export function registerExtensionsIpcHandlers(deps: RegisterIpcDeps): void {
       await fs.promises.unlink(resolvedFile).catch(() => {});
     }
     return finalizeOixResult(result, wasReleased);
+  });
+
+  ipcMain.handle('extensions:download-and-install-oix', async (_event, rawPayload) => {
+    const payload = asRecord<{
+      url?: string;
+      fileName?: string;
+      expectedSha256?: string;
+      headers?: Record<string, string>;
+      extensionId?: string;
+      timeoutMs?: number;
+    }>(rawPayload);
+    const cleanUrl = String(payload.url ?? '').trim();
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+      return { ok: false, error: '无效的扩展下载地址（仅支持 HTTP/HTTPS）。' };
+    }
+
+    const callerExtId =
+      typeof payload.extensionId === 'string' && payload.extensionId.trim()
+        ? payload.extensionId.trim()
+        : undefined;
+    if (callerExtId && deps.permissionManager) {
+      try {
+        await deps.permissionManager.enforcePermission(callerExtId, OBOX_PERMISSIONS.NET_ACCESS, {
+          target: cleanUrl,
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    const rawFileName = String(payload.fileName ?? '').trim();
+    const cleanedName = rawFileName
+      .replace(/[/\\:*?"<>|\x00-\x1f]/g, '-')
+      .replace(/\.{2,}/g, '.')
+      .trim();
+    const safeFileName =
+      cleanedName && cleanedName !== '.' && cleanedName !== '..'
+        ? cleanedName.toLowerCase().endsWith('.oix')
+          ? cleanedName
+          : `${cleanedName}.oix`
+        : `extension-${Date.now()}.oix`;
+
+    const updatesDir = path.join(getCurrentOboxHome(), 'updates');
+    await fs.promises.mkdir(updatesDir, { recursive: true });
+    const stagedPath = path.join(
+      updatesDir,
+      `mkt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${safeFileName}`,
+    );
+
+    try {
+      const dlRes = await proxiedDownloadFile(cleanUrl, stagedPath, {
+        expectedSha256:
+          typeof payload.expectedSha256 === 'string' && payload.expectedSha256.trim()
+            ? payload.expectedSha256.trim()
+            : undefined,
+        headers: {
+          'User-Agent': 'obox-marketplace-installer/1.0',
+          ...(payload.headers && typeof payload.headers === 'object' ? payload.headers : {}),
+        },
+        timeoutMs: typeof payload.timeoutMs === 'number' ? payload.timeoutMs : 180_000,
+        extensionId: callerExtId,
+        permissionManager: deps.permissionManager,
+        onProgress: (progress) => {
+          deps.broadcastToAllWindows('net:download-progress', progress);
+        },
+      });
+      if (!dlRes.ok) {
+        return {
+          ok: false,
+          error: dlRes.error || `下载扩展安装包失败 (HTTP ${dlRes.status || 0})。`,
+        };
+      }
+
+      const targetExtId = peekOixExtensionIdFromFile(stagedPath);
+      const wasReleased = targetExtId
+        ? await deps.nativeExtManager.releaseForOverwrite(targetExtId).catch(() => false)
+        : false;
+      const result = await installOixFileFromDiskAsync(deps.getUserExtensionsDir(), stagedPath);
+      return finalizeOixResult(result, wasReleased);
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      await fs.promises.unlink(stagedPath).catch(() => {});
+    }
   });
 
   ipcMain.handle('extensions:read-readme', async (_event, rawTarget) => {

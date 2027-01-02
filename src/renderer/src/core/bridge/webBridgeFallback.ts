@@ -463,6 +463,10 @@ function createWebExtensionsFallback() {
       ok: false,
       error: 'Installing .oix from a disk path requires the Electron desktop obox runtime.',
     }),
+    downloadAndInstallOix: async () => ({
+      ok: false,
+      error: 'Downloading and installing .oix requires the Electron desktop obox runtime.',
+    }),
     readExtensionReadme: async (
       target: string | { extensionId?: string; folderName?: string },
     ) => {

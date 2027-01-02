@@ -527,9 +527,11 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
     );
 
     const storageDir = path.join(deps.getOboxHomeDir(), 'storage', extId);
+    const extStorageDir = resolvedExtPath ? path.join(resolvedExtPath, 'storage') : storageDir;
     const hostContextSpec = {
       extensionId: extId,
       extensionPath: resolvedExtPath,
+      storagePath: extStorageDir,
       globalStoragePath: storageDir,
       log: {
         info: (...args: unknown[]) => console.info(`[sandbox:${extId}]`, ...args),
@@ -770,6 +772,7 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
           const vmContextObj = Object.freeze({
             extensionId: vmContextBase.extensionId,
             extensionPath: vmContextBase.extensionPath,
+            storagePath: vmContextBase.storagePath,
             globalStoragePath: vmContextBase.globalStoragePath,
             subscriptions: [],
             log: vmContextBase.log,
@@ -892,15 +895,20 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
       activeExtensions.set(extId, entry);
 
       if (typeof activateFn === 'function') {
-        await Promise.race([
-          Promise.resolve(activateFn(vmContextObj, vmObox)),
-          new Promise((_, reject) =>
-            setTimeout(
-              () => reject(new Error(`Extension "${extId}" activate() timed out`)),
-              MAX_ACTIVATION_TIMEOUT_MS,
-            ),
-          ),
-        ]);
+        let activateTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.resolve(activateFn(vmContextObj, vmObox)),
+            new Promise((_, reject) => {
+              activateTimer = setTimeout(
+                () => reject(new Error(`Extension "${extId}" activate() timed out`)),
+                MAX_ACTIVATION_TIMEOUT_MS,
+              );
+            }),
+          ]);
+        } finally {
+          if (activateTimer) clearTimeout(activateTimer);
+        }
         if (Array.isArray(vmContextObj.subscriptions)) {
           for (const sub of vmContextObj.subscriptions) {
             if (sub && typeof sub.dispose === 'function') {
@@ -948,19 +956,22 @@ export function createNodeExtensionSandbox(deps: NodeSandboxDeps) {
         error: `Command "${commandId}" is not registered in sandboxed extension "${extensionId}"`,
       };
     }
+    let cmdTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
         Promise.resolve(handler(...args)),
-        new Promise((_, reject) =>
-          setTimeout(
+        new Promise((_, reject) => {
+          cmdTimer = setTimeout(
             () => reject(new Error(`Command "${commandId}" timed out after ${MAX_COMMAND_TIMEOUT_MS}ms`)),
             MAX_COMMAND_TIMEOUT_MS,
-          ),
-        ),
+          );
+        }),
       ]);
       return { ok: true, result: cloneSafeData(result) };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      if (cmdTimer) clearTimeout(cmdTimer);
     }
   };
 

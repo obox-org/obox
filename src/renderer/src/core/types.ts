@@ -322,6 +322,10 @@ export interface MarketplaceProviderContribution {
   downloadCommand?: string;
   /** Alias for `downloadCommand` (backwards-compatible) */
   installCommand?: string;
+  /** Optional command checking installed user extensions for available updates -> returns `MarketplaceCheckUpdatesResponse` or `MarketplaceExtensionUpdateInfo[]` */
+  checkUpdatesCommand?: string;
+  /** Optional command downloading/updating a specific installed extension -> returns the same download payload as `downloadCommand` */
+  updateCommand?: string;
   priority?: number;
   /** Automatically attached by the host from the owning extension */
   extensionId?: string;
@@ -368,6 +372,45 @@ export interface MarketplaceInstallResponse {
   extensionId?: string;
   isUpdate?: boolean;
   requiresRestart?: boolean;
+  error?: string;
+}
+
+export interface MarketplaceExtensionUpdateInfo {
+  id: string;
+  currentVersion: string;
+  latestVersion: string;
+  providerId: string;
+  name?: LocalizedText;
+  downloadUrl?: string;
+  fileName?: string;
+  expectedSha256?: string;
+  size?: number;
+  releaseNotes?: string;
+  updatedAt?: string;
+  item?: MarketplaceExtensionItem;
+}
+
+export interface MarketplaceCheckUpdatesResponse {
+  ok: boolean;
+  updates: MarketplaceExtensionUpdateInfo[];
+  checkedCount: number;
+  providerId?: string;
+  error?: string;
+}
+
+export interface MarketplaceBatchUpdateResponse {
+  ok: boolean;
+  updated: string[];
+  failed: Array<{ id: string; error: string }>;
+  requiresRestart: boolean;
+  results: Array<{
+    id: string;
+    ok: boolean;
+    fromVersion?: string;
+    toVersion?: string;
+    requiresRestart?: boolean;
+    error?: string;
+  }>;
   error?: string;
 }
 

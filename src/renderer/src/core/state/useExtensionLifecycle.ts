@@ -666,6 +666,9 @@ function replayNativeHostCalls(
             readmeCommand: typeof raw.readmeCommand === 'string' ? raw.readmeCommand : undefined,
             downloadCommand,
             installCommand,
+            checkUpdatesCommand:
+              typeof raw.checkUpdatesCommand === 'string' ? raw.checkUpdatesCommand : undefined,
+            updateCommand: typeof raw.updateCommand === 'string' ? raw.updateCommand : undefined,
             priority: typeof raw.priority === 'number' ? raw.priority : 10,
             extensionId: extId,
           };

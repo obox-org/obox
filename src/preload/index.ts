@@ -320,6 +320,14 @@ const api = {
     ipcRenderer.invoke('extensions:install-oix-buffer', { fileName, bytes }),
   installOixFromPath: (filePath: string) =>
     ipcRenderer.invoke('extensions:install-oix-file', filePath),
+  downloadAndInstallOix: (payload: {
+    url: string;
+    fileName?: string;
+    expectedSha256?: string;
+    headers?: Record<string, string>;
+    extensionId?: string;
+    timeoutMs?: number;
+  }) => ipcRenderer.invoke('extensions:download-and-install-oix', payload),
   readExtensionReadme: (target: string | { extensionId?: string; folderName?: string }) =>
     ipcRenderer.invoke('extensions:read-readme', target),
   uninstallUserExtension: (payload: string | Record<string, unknown>) =>
